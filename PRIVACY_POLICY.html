@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Mimidasu collects no data. Nothing about you, your audio, or your transcripts is ever sent to the developer — no servers, no analytics, no tracking, and no accounts."
+    />
+    <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0a09" media="(prefers-color-scheme: dark)" />
+    <title>Mimidasu Privacy Policy</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --paper: #faf9f6;
+        --surface: #ffffff;
+        --ink: #1c1917;
+        --muted: #57534e;
+        --rule: #e7e5e4;
+        --accent: #0f766e;
+        --accent-soft: #eefbf7;
+        --accent-line: #99f6e4;
+        --chip: #f5f5f4;
+        --focus: #0d9488;
+        --radius: 14px;
+        --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+          Roboto, Helvetica, Arial, sans-serif;
+        --font-serif: "New York", "Iowan Old Style", "Palatino Linotype", Palatino,
+          Georgia, serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #0c0a09;
+          --surface: #171412;
+          --ink: #f5f5f4;
+          --muted: #a8a29e;
+          --rule: #292524;
+          --accent: #5eead4;
+          --accent-soft: #10312d;
+          --accent-line: #134e4a;
+          --chip: #1c1917;
+          --focus: #5eead4;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        scroll-behavior: smooth;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 17px;
+        line-height: 1.7;
+        overflow-wrap: break-word;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      .page {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 64px 24px 72px;
+      }
+
+      a {
+        color: var(--accent);
+        overflow-wrap: anywhere;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 0.18em;
+      }
+
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 3px;
+        border-radius: 3px;
+      }
+
+      .skip-link {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--paper);
+        font-size: 0.9rem;
+        font-weight: 600;
+        text-decoration: none;
+        transform: translateY(-200%);
+      }
+
+      .skip-link:focus-visible {
+        transform: translateY(0);
+      }
+
+      /* ---------- masthead ---------- */
+
+      .masthead {
+        padding-bottom: 36px;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .eyebrow {
+        margin: 0 0 14px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+
+      h1 {
+        margin: 0;
+        font-family: var(--font-serif);
+        font-size: clamp(2.2rem, 6vw, 3.1rem);
+        font-weight: 600;
+        line-height: 1.1;
+        letter-spacing: -0.015em;
+      }
+
+      .meta {
+        margin: 18px 0 0;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+
+      .meta strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .lede {
+        margin: 22px 0 0;
+        font-size: 1.13rem;
+        line-height: 1.65;
+        max-width: 62ch;
+      }
+
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 26px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .facts li {
+        margin: 0;
+        padding: 5px 12px;
+        border: 1px solid var(--rule);
+        border-radius: 999px;
+        background: var(--surface);
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .facts li::before {
+        content: "✓";
+        margin-right: 6px;
+        color: var(--accent);
+      }
+
+      /* ---------- contents ---------- */
+
+      .toc {
+        margin: 36px 0 0;
+        padding: 18px 22px;
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+
+      .toc h2 {
+        margin: 0 0 10px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .toc ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 10px 28px;
+      }
+
+      .toc li {
+        margin: 0;
+      }
+
+      @media (min-width: 640px) {
+        .toc ol {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .toc a {
+        display: inline-block;
+        color: var(--ink);
+        font-size: 0.95rem;
+        text-decoration: none;
+      }
+
+      .toc a:hover {
+        color: var(--accent);
+        text-decoration: underline;
+      }
+
+      .toc .num {
+        display: inline-block;
+        min-width: 1.9em;
+        font-family: var(--font-mono);
+        font-size: 0.8em;
+        color: var(--accent);
+      }
+
+      /* ---------- policy body ---------- */
+
+      main {
+        margin-top: 12px;
+      }
+
+      section {
+        padding: 34px 0;
+        border-bottom: 1px solid var(--rule);
+        scroll-margin-top: 24px;
+      }
+
+      section:last-of-type {
+        border-bottom: 0;
+        padding-bottom: 8px;
+      }
+
+      h2 {
+        margin: 0 0 16px;
+        font-family: var(--font-serif);
+        font-size: 1.55rem;
+        font-weight: 600;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+      }
+
+      h2 .num {
+        margin-right: 0.55em;
+        font-family: var(--font-mono);
+        font-size: 0.62em;
+        font-weight: 500;
+        color: var(--accent);
+        vertical-align: 0.25em;
+      }
+
+      p {
+        margin: 0 0 16px;
+      }
+
+      p:last-child,
+      ul:last-child {
+        margin-bottom: 0;
+      }
+
+      strong {
+        font-weight: 600;
+      }
+
+      .callout {
+        margin: 32px 0 8px;
+        padding: 20px 24px;
+        border: 1px solid var(--accent-line);
+        border-left: 4px solid var(--accent);
+        border-radius: 0 var(--radius) var(--radius) 0;
+        background: var(--accent-soft);
+      }
+
+      .callout p {
+        margin: 0;
+        font-size: 1.03rem;
+        line-height: 1.6;
+      }
+
+      ul {
+        margin: 0 0 16px;
+        padding-left: 1.3em;
+      }
+
+      li {
+        margin: 0 0 10px;
+        padding-left: 0.15em;
+      }
+
+      li::marker {
+        color: var(--accent);
+      }
+
+      li:last-child {
+        margin-bottom: 0;
+      }
+
+      ul ul {
+        margin-top: 10px;
+        margin-bottom: 4px;
+      }
+
+      ul ul li {
+        font-size: 0.95rem;
+      }
+
+      .provider-name {
+        color: var(--muted);
+      }
+
+      .provider-link {
+        overflow-wrap: anywhere;
+      }
+
+      code {
+        padding: 0.12em 0.4em;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        background: var(--chip);
+        font-family: var(--font-mono);
+        font-size: 0.86em;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 22px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .actions li {
+        margin: 0;
+        padding: 0;
+      }
+
+      .actions a {
+        display: inline-block;
+        padding: 9px 16px;
+        border: 1px solid var(--accent);
+        border-radius: 999px;
+        background: var(--accent);
+        color: var(--paper);
+        font-size: 0.88rem;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .actions li + li a {
+        background: transparent;
+        color: var(--accent);
+      }
+
+      .actions a:hover {
+        opacity: 0.88;
+      }
+
+      /* ---------- footer ---------- */
+
+      footer {
+        margin-top: 44px;
+        padding-top: 22px;
+        border-top: 1px solid var(--rule);
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+
+      footer p {
+        margin: 0;
+      }
+
+      footer p + p {
+        margin-top: 6px;
+      }
+
+      /* ---------- print ---------- */
+
+      @page {
+        margin: 18mm;
+      }
+
+      @media print {
+        :root {
+          --paper: #ffffff;
+          --surface: #ffffff;
+          --ink: #000000;
+          --muted: #333333;
+          --rule: #cccccc;
+          --accent: #0f766e;
+          --accent-soft: #f4fbf9;
+          --accent-line: #cccccc;
+        }
+
+        body {
+          font-size: 11pt;
+          line-height: 1.5;
+        }
+
+        .page {
+          max-width: none;
+          padding: 0;
+        }
+
+        .skip-link,
+        .toc,
+        .facts {
+          display: none;
+        }
+
+        section {
+          padding: 22px 0;
+        }
+
+        .callout,
+        p,
+        li {
+          break-inside: avoid;
+        }
+
+        h2 {
+          break-after: avoid;
+        }
+
+        a {
+          color: inherit;
+          text-decoration: underline;
+        }
+
+        .actions a {
+          padding: 0;
+          border: 0;
+          background: transparent;
+          color: inherit;
+          text-decoration: underline;
+        }
+
+        .masthead {
+          border-bottom-color: #cccccc;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#policy">Skip to policy</a>
+    <div class="page">
+      <header class="masthead" id="top">
+        <p class="eyebrow">Mimidasu · Privacy</p>
+        <h1>Mimidasu Privacy Policy</h1>
+        <p class="meta"><strong>Effective date: November 18, 2026</strong></p>
+        <p class="lede">
+          Mimidasu is a macOS application that transcribes Japanese system audio in real
+          time and translates it to English. It is designed so that your data stays on
+          your machine. This policy explains exactly what the app does and does not do
+          with your data.
+        </p>
+        <ul class="facts" aria-label="Summary">
+          <li>No data collected</li>
+          <li>No analytics or tracking</li>
+          <li>No accounts</li>
+          <li>No developer servers</li>
+        </ul>
+      </header>
+
+      <nav class="toc" aria-label="Contents">
+        <h2>Contents</h2>
+        <ol>
+          <li><a href="#captures"><span class="num">01</span>What the app captures</a></li>
+          <li><a href="#transcription"><span class="num">02</span>Speech transcription</a></li>
+          <li><a href="#translation"><span class="num">03</span>Translation</a></li>
+          <li><a href="#storage"><span class="num">04</span>What is stored, and where</a></li>
+          <li><a href="#data-collection"><span class="num">05</span>Data the developer collects</a></li>
+          <li><a href="#third-party"><span class="num">06</span>Third-party components</a></li>
+          <li><a href="#changes"><span class="num">07</span>Changes to this policy</a></li>
+          <li><a href="#contact"><span class="num">08</span>Contact</a></li>
+        </ol>
+      </nav>
+
+      <main id="policy">
+        <div class="callout">
+          <p>
+            <strong
+              >Short version: Mimidasu collects no data. Nothing about you, your audio, or
+              your transcripts is ever sent to the developer — there are no servers, no
+              analytics, no tracking, and no accounts.</strong
+            >
+          </p>
+        </div>
+
+        <section id="captures" aria-labelledby="captures-heading">
+          <h2 id="captures-heading"><span class="num">01</span>What the app captures</h2>
+          <p>
+            With your explicit grant of system-audio recording permission in System
+            Settings, Mimidasu captures <strong>system audio only</strong> — no microphone
+            input and no screen images — using a Core Audio process tap. The audio exists
+            solely in app memory for the purpose of live transcription:
+          </p>
+          <ul>
+            <li>Audio is processed entirely <strong>on your device</strong>.</li>
+            <li>
+              Audio is never uploaded, and Mimidasu does not save audio or video
+              recordings to disk.
+            </li>
+            <li>
+              You can revoke permission at any time in
+              <strong
+                >System Settings → Privacy &amp; Security → Screen &amp; System Audio
+                Recording</strong
+              >
+            </li>
+          </ul>
+        </section>
+
+        <section id="transcription" aria-labelledby="transcription-heading">
+          <h2 id="transcription-heading"><span class="num">02</span>Speech transcription</h2>
+          <p>
+            Transcription runs <strong>on your device</strong> using a local
+            speech-recognition model. To make that possible, Mimidasu downloads a publicly
+            available open model file from <strong>Hugging Face</strong>
+            (huggingface.co) on first launch. That download is a plain HTTPS file request
+            for the model file only — it contains no audio, transcripts, or identifiers in
+            the request payload. Like any HTTPS download, standard network-level metadata
+            (such as your IP address) is visible to Hugging Face and its content-delivery
+            network during the transfer. The download is verified against a pinned
+            checksum before use.
+          </p>
+        </section>
+
+        <section id="translation" aria-labelledby="translation-heading">
+          <h2 id="translation-heading"><span class="num">03</span>Translation</h2>
+          <ul>
+            <li>
+              By default, translation uses Apple's
+              <strong>on-device Translation framework</strong>: the text never leaves your
+              machine. Using it may download language packs from Apple; that transfer is
+              between your device and Apple under Apple's privacy policy.
+            </li>
+            <li>
+              Optionally, you can connect a cloud translation provider — Google Translate,
+              DeepL, OpenRouter, OpenAI, Anthropic, Moonshot, Z.ai (GLM), DeepSeek, xAI,
+              OpenCode Go, or OpenCode Console — using <strong>your own API key</strong>.
+              When you do, finalized transcript <strong>text sentences only</strong> (no
+              audio) are sent over HTTPS
+              <strong>directly from your device to that provider</strong> to be translated.
+              The developer receives none of it. The app asks for your explicit
+              confirmation each time you switch to a cloud provider. Before enabling one,
+              please review that provider's privacy policy:
+              <ul>
+                <li>
+                  <span class="provider-name">Google Cloud Privacy Notice:</span>
+                  <span class="provider-link"
+                    ><a href="https://cloud.google.com/terms/cloud-privacy-notice"
+                      >https://cloud.google.com/terms/cloud-privacy-notice</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">DeepL Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://www.deepl.com/privacy"
+                      >https://www.deepl.com/privacy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">OpenRouter Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://openrouter.ai/privacy"
+                      >https://openrouter.ai/privacy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">OpenAI Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://openai.com/policies/privacy-policy/"
+                      >https://openai.com/policies/privacy-policy/</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">Anthropic Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://www.anthropic.com/legal/privacy"
+                      >https://www.anthropic.com/legal/privacy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">Moonshot Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://platform.moonshot.ai/docs/agreement/userprivacy"
+                      >https://platform.moonshot.ai/docs/agreement/userprivacy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">Z.ai Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://docs.z.ai/legal-agreement/privacy-policy"
+                      >https://docs.z.ai/legal-agreement/privacy-policy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">DeepSeek Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html"
+                      >https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name">xAI Privacy Policy:</span>
+                  <span class="provider-link"
+                    ><a href="https://x.ai/legal/privacy-policy"
+                      >https://x.ai/legal/privacy-policy</a
+                    ></span
+                  >
+                </li>
+                <li>
+                  <span class="provider-name"
+                    >OpenCode Go and OpenCode Console Privacy Policy:</span
+                  >
+                  <span class="provider-link"
+                    ><a href="https://opencode.ai/legal/privacy-policy"
+                      >https://opencode.ai/legal/privacy-policy</a
+                    ></span
+                  >
+                </li>
+              </ul>
+            </li>
+            <li>
+              Your provider API key is stored in your Mac's <strong>Keychain</strong> on
+              your device. It is shared only with the provider you chose, as
+              authentication, and is never transmitted to the developer or to any
+              developer-operated server.
+            </li>
+          </ul>
+        </section>
+
+        <section id="storage" aria-labelledby="storage-heading">
+          <h2 id="storage-heading">
+            <span class="num">04</span>What is stored, and where
+          </h2>
+          <p>All storage is local to your Mac:</p>
+          <ul>
+            <li>
+              <strong>Session transcripts and exports</strong> are files you create and
+              control through the standard save/export dialogs.
+            </li>
+            <li>
+              <strong>Settings and preferences</strong> are stored in the app's local
+              preferences.
+            </li>
+            <li>
+              <strong>API keys</strong> for optional cloud providers are stored in your
+              Keychain.
+            </li>
+            <li>
+              <strong>The downloaded ASR model and its checksum record</strong> are cached
+              in the app's Application Support folder. <strong>Dictionary data</strong>
+              ships inside the app itself and is extracted to Application Support on first
+              launch, so the app works offline after setup.
+            </li>
+          </ul>
+        </section>
+
+        <section id="data-collection" aria-labelledby="data-collection-heading">
+          <h2 id="data-collection-heading">
+            <span class="num">05</span>Data the developer collects
+          </h2>
+          <p>
+            <strong>None.</strong> Mimidasu has no telemetry, crash reporting, analytics,
+            advertising, user accounts, or developer-operated servers of any kind. The
+            app's privacy manifest declares no tracking and no collected data types. If the
+            app was installed from the Mac App Store and you choose to send crash reports
+            or diagnostics to Apple, that data goes to Apple under Apple's privacy policy.
+          </p>
+        </section>
+
+        <section id="third-party" aria-labelledby="third-party-heading">
+          <h2 id="third-party-heading"><span class="num">06</span>Third-party components</h2>
+          <p>
+            Mimidasu bundles open-source components licensed by their respective authors.
+            Their notices are included with the app in
+            <code>THIRD_PARTY_NOTICES.txt</code>.
+          </p>
+        </section>
+
+        <section id="changes" aria-labelledby="changes-heading">
+          <h2 id="changes-heading"><span class="num">07</span>Changes to this policy</h2>
+          <p>
+            If the app's data practices ever change, this policy will be updated and the
+            effective date at the top will change with it.
+          </p>
+        </section>
+
+        <section id="contact" aria-labelledby="contact-heading">
+          <h2 id="contact-heading"><span class="num">08</span>Contact</h2>
+          <p>
+            Questions about this policy: please open an issue at
+            <a href="https://github.com/buzzind99/Mimidasu/issues"
+              >https://github.com/buzzind99/Mimidasu/issues</a
+            >
+          </p>
+          <p>
+            Or email:
+            <a href="mailto:buzzind99@gmail.com">buzzind99@gmail.com</a>
+          </p>
+          <ul class="actions">
+            <li>
+              <a href="https://github.com/buzzind99/Mimidasu/issues"
+                >Open an issue on GitHub</a
+              >
+            </li>
+            <li><a href="mailto:buzzind99@gmail.com">Email the developer</a></li>
+          </ul>
+        </section>
+      </main>
+
+      <footer>
+        <p>
+          Canonical source:
+          <a href="https://github.com/buzzind99/Mimidasu/blob/main/PRIVACY_POLICY.md"
+            >PRIVACY_POLICY.md</a
+          >
+          in the Mimidasu repository. Effective date: November 18, 2026.
+        </p>
+        <p>
+          This page is self-contained — no scripts, fonts, or images are loaded from any
+          third party. <a href="#top">Back to top</a>
+        </p>
+      </footer>
+    </div>
+  </body>
+</html>
