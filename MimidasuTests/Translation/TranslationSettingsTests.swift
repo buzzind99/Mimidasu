@@ -380,14 +380,12 @@ struct TranslationSettingsTests {
         #expect(TranslationProvider.google.settingsIcon == "g.circle.fill")
         #expect(TranslationProvider.deepl.settingsIcon == "d.circle.fill")
         #expect(TranslationProvider.openrouter.settingsIcon == "o.circle.fill")
-        for provider in [TranslationProvider.openai, .anthropic, .moonshot, .zai, .deepseek, .xai] {
+        for provider in [
+            TranslationProvider.openai, .anthropic, .moonshot, .zai, .deepseek, .xai,
+            .opencodeGo, .opencodeConsole
+        ] {
             #expect(provider.settingsIcon == "\(provider.rawValue.prefix(1)).circle.fill")
         }
-        #expect(
-            TranslationProvider.opencodeGo.settingsIcon
-                == "chevron.left.forwardslash.chevron.right"
-        )
-        #expect(TranslationProvider.opencodeConsole.settingsIcon == "c.circle.fill")
         #expect(TranslationProvider.apple.settingsDetail(configured: false) == "On-device")
         #expect(TranslationProvider.google.settingsDetail(configured: false) == "External · API key")
         #expect(TranslationProvider.google.settingsDetail(configured: true) == "External · API key · Configured")

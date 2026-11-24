@@ -174,13 +174,13 @@ struct ProviderCatalogTests {
             ExpectedPresentation(
                 provider: .opencodeGo,
                 kind: .opencodeGo,
-                icon: "chevron.left.forwardslash.chevron.right",
+                icon: "o.circle.fill",
                 shortName: "OpenCode Go"
             ),
             ExpectedPresentation(
                 provider: .opencodeConsole,
                 kind: .opencodeConsole,
-                icon: "c.circle.fill",
+                icon: "o.circle.fill",
                 shortName: "OpenCode Console"
             )
         ]

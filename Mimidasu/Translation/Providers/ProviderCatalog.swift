@@ -290,7 +290,7 @@ enum ProviderCatalog {
             extraHeaders: [GatewaySession.header: GatewaySession.id]
         ),
         engineKind: .opencodeGo,
-        settingsIcon: "chevron.left.forwardslash.chevron.right",
+        settingsIcon: "o.circle.fill",
         shortName: "OpenCode Go"
     )
 
@@ -309,7 +309,7 @@ enum ProviderCatalog {
             treatsClientErrorsAsConfiguration: true
         ),
         engineKind: .opencodeConsole,
-        settingsIcon: "c.circle.fill",
+        settingsIcon: "o.circle.fill",
         shortName: "OpenCode Console"
     )
 
