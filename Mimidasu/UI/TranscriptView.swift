@@ -70,6 +70,9 @@ struct TranscriptView: View {
         // pass over the transcript per body evaluation.
         let pane = model.pane
         let entries = pane.entries
+        // The gutter's shared width: the transcript's widest timestamp, so the
+        // sentence column moves as one when the clock gains a digit.
+        let gutterTemplate = TranscriptGutter.template(for: entries)
         let mode = scrollMode
         let newestID = entries.last?.id
         // The opened record's identity gates the viewing override, and the
@@ -98,6 +101,7 @@ struct TranscriptView: View {
                 ForEach(entries) { entry in
                     TranscriptRow(
                         entry: entry,
+                        gutterTemplate: gutterTemplate,
                         translationCell: pane.translationCell(for: entry.sentence.index),
                         displayLanguage: displayLanguage,
                         annotation: readingAnnotation,

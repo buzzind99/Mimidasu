@@ -19,6 +19,11 @@ struct TranscriptRow: View {
     static let retryActionTitle = "Re-translate this line"
 
     let entry: SessionEntry
+    /// The transcript-wide gutter template (see `TranscriptGutter.template(for:)`):
+    /// every row renders it hidden and measures it, so all rows share one column
+    /// — `MM:SS` right-aligns inside an `HH:MM:SS` column rather than widening
+    /// its own row.
+    let gutterTemplate: String
     /// The row's landing cell: this sentence's translations, observed here
     /// and nowhere else. Reading it in this body is what makes a translation
     /// landing re-run one row instead of the whole transcript.
@@ -85,11 +90,26 @@ struct TranscriptRow: View {
             ? entry : entry.withTranslations(translations)
         let rowPlan = plan.row(for: rowEntry)
         return HStack(alignment: .top, spacing: 14) {
-            Text(entry.startTimestamp)
-                .font(.system(size: 11 * scale.factor, design: .monospaced))
-                .foregroundStyle(Theme.gutterText)
-                .frame(width: 40 * scale.factor, alignment: .trailing)
-                .padding(.top, 5)
+            // The column is the transcript's widest timestamp, measured in this
+            // row's own mono face: a session that is still under the hour keeps
+            // the legacy frame, and the first `HH:MM:SS` value (then the first
+            // 100-/1000-hour value) widens the one column every row shares, so
+            // no timestamp can wrap and the sentence column moves as a whole.
+            ZStack(alignment: .trailing) {
+                Text(verbatim: gutterTemplate)
+                    .hidden()
+                    .accessibilityHidden(true)
+                Text(entry.startTimestamp)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 11 * scale.factor, design: .monospaced))
+            .foregroundStyle(Theme.gutterText)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(
+                minWidth: TranscriptGutter.legacyWidth * scale.factor,
+                alignment: .trailing
+            )
+            .padding(.top, 5)
 
             VStack(alignment: .leading, spacing: 5) {
                 rubyText
@@ -184,12 +204,11 @@ struct TranscriptRow: View {
     /// it does not shift the button).
     ///
     /// That 32pt exceeds the 14pt gap between the timestamp column and the
-    /// text, so the disc deliberately overhangs the row's trailing timestamp
-    /// digits at every UI scale. Accepted: it is pointer-driven and transient,
-    /// it never touches the sentence or its translation, and the alternative —
+    /// text, so the disc deliberately overhangs the gutter's trailing digits
+    /// at every UI scale. Accepted: it is pointer-driven and transient, it
+    /// never touches the sentence or its translation, and the alternative —
     /// a gap wide enough to hold it — narrows the sentence column. It also
-    /// lands clear of the timestamp on any row whose timestamp is short of
-    /// its 40pt frame.
+    /// sits below the timestamp, which never leaves the row's first line.
     ///
     /// Rendered only while the row is hovered and the row plan enables the
     /// retry: gating the overlay's *content* rather than its opacity keeps
