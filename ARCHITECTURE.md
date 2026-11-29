@@ -1229,9 +1229,10 @@ built it.
 - **Host SQLite is a capability, not a version check:** the FTS5 gloss-index
   declaration is probed by execution (`SQLiteDatabase.accepts` /
   `supportsTrigramDiacriticPin`), so a Mac whose system SQLite predates the
-  pinned trigram option installs an index-less (fallback or degraded)
-  dictionary instead of failing the session. No OS/version string decides
-  behaviour.
+  pinned trigram option installs the dictionary with the fallback declaration —
+  search still works on the same fold. Only a host that can create neither
+  declaration installs it index-less, with the recorded degradation and
+  standing advisory. No OS/version string decides behaviour.
 - **Availability-gated OS features:** Apple Intelligence high-fidelity
   translation is behind `#available`/`LanguageAvailability` probes (see
   Translation), and the deployment target makes any unguarded newer-OS API a
