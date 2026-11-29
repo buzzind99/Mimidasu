@@ -53,43 +53,56 @@ extension AppModel {
             guard self.isCurrentStart(generation) else { return }
             do {
                 try await self.ensureDictionaryReady()
-                // The dictionary wait can be seconds long on a fresh build:
-                // a stop or quit that lands inside it supersedes this start
-                // exactly like one that landed during the teardown wait.
-                guard self.isCurrentStart(generation) else { return }
+            } catch {
+                // The gate does only dictionary work, so every error here is a
+                // dictionary-install fault — including the file-system failures
+                // the store rethrows unwrapped. The session never began, so its
+                // card must not point at capture or ASR.
+                self.reportBeginFailure(error, isDictionary: true)
+                return
+            }
+            // The dictionary wait can be seconds long on a fresh build: a stop
+            // or quit that lands inside it supersedes this start exactly like
+            // one that landed during the teardown wait.
+            guard self.isCurrentStart(generation) else { return }
+            do {
                 try await self.beginSession()
             } catch {
-                // Nothing the session queued will be finalized on this path,
-                // so the live write window closes with the failed bring-up.
-                self.recordingWritesOpen = false
-                // A raced teardown (quit-time shutdown, or a stop during
-                // start) already moved the phase off `.starting` and cleared
-                // the toasts: a failure landing after it must not resurrect
-                // a failed phase or repost over the cleared stack.
-                guard self.reducePhase(.beginFailed(error.localizedDescription)).isLegal
-                else { return }
-                // Freeze the SESSION duration at the failure: a capture that
-                // died mid-start would otherwise leave the endedAt anchor nil
-                // and the frozen path reading now − startedAt per render.
-                self.sessionEndedAt = .now
-                self.toasts.dismiss(key: ToastKey.noAudio)
-                // A dictionary install fault is not a capture fault: the same
-                // hard gate refuses the start, but the card must name what
-                // failed — the session never began, so telling the user it
-                // failed would point them at the wrong subsystem. Every other
-                // failure keeps the session card.
-                if DictionaryPreparation.isDictionaryFailure(error) {
-                    self.toasts.post(
-                        key: ToastKey.dictionaryFailed, style: .redPersistent,
-                        title: "Dictionary unavailable", body: error.localizedDescription
-                    )
-                } else {
-                    self.toasts.post(
-                        key: ToastKey.sessionFailed, style: .redPersistent,
-                        title: "Session failed", body: error.localizedDescription
-                    )
-                }
+                self.reportBeginFailure(error, isDictionary: false)
             }
+        }
+    }
+
+    /// Reports a failed bring-up on the phase machine and posts its card.
+    /// `isDictionary` picks the subsystem the card names: the dictionary gate
+    /// only installs dictionaries, while a failed `beginSession()` comes from
+    /// capture or the engine.
+    private func reportBeginFailure(_ error: any Error, isDictionary: Bool) {
+        // Nothing the session queued will be finalized on this path, so the
+        // live write window closes with the failed bring-up.
+        recordingWritesOpen = false
+        // A raced teardown (quit-time shutdown, or a stop during start) already
+        // moved the phase off `.starting` and cleared the toasts: a failure
+        // landing after it must not resurrect a failed phase or repost over
+        // the cleared stack.
+        guard reducePhase(.beginFailed(error.localizedDescription)).isLegal else {
+            return
+        }
+        // Freeze the SESSION duration at the failure: a capture that died
+        // mid-start would otherwise leave the endedAt anchor nil and the frozen
+        // path reading now − startedAt per render.
+        sessionEndedAt = .now
+        toasts.dismiss(key: ToastKey.noAudio)
+        if isDictionary {
+            toasts.post(
+                key: ToastKey.dictionaryFailed, style: .redPersistent,
+                title: "Dictionary unavailable", body: error.localizedDescription
+            )
+        } else {
+            toasts.post(
+                key: ToastKey.sessionFailed, style: .redPersistent,
+                title: "Session failed", body: error.localizedDescription
+            )
         }
     }
 

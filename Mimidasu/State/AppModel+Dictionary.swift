@@ -100,25 +100,6 @@ struct DictionaryPreparation: Sendable {
         prepareJMDict: { try await DictionaryStore.shared.prepareJMDict() },
         jmdictSearchDegradation: { DictionaryStore.shared.jmdictIndexDegradationReason }
     )
-
-    /// Whether a failed session start came from the dictionary install rather
-    /// than the capture rig. The hard gate is identical — a genuine dictionary
-    /// fault still fails the start — but the report must not read as a
-    /// capture/session failure, so the start path picks its card from this.
-    ///
-    /// A host-capability degradation never reaches here: the store promotes
-    /// the index-less database and the gate passes. These are the faults that
-    /// leave no usable artifact — a corrupt download, a disk fault, a corpus
-    /// the index cannot encode.
-    static func isDictionaryFailure(_ error: any Error) -> Bool {
-        switch error {
-        case is DictionaryStore.DictionaryStoreError, is DictionaryError,
-             is JMDictFTSIndex.IndexError:
-            true
-        default:
-            false
-        }
-    }
 }
 
 /// Which preparable dictionary artifact reported readiness. Readiness is
