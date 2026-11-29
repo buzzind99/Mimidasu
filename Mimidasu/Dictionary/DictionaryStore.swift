@@ -219,10 +219,11 @@ final class DictionaryStore: Sendable {
     /// a host that can create one.
     private let glossIndexAvailable: Bool
     private let phases = Mutex(Phases())
-    /// Why the adopted JMDict database carries no gloss index, or nil when the
-    /// last successful prepare (or adoption) found one. The search advisory
-    /// reads it, at launch and at session start: the store is the one place
-    /// that knows both the verdict and the host capability that explains it.
+    /// Why the adopted JMDict database has no queryable gloss index, or nil
+    /// when the last successful prepare (or adoption) found one. The search
+    /// advisory reads it, at launch and at session start: the store is the one
+    /// place that knows both the verdict and the host capability that explains
+    /// it.
     private let jmdictIndexDegradation = Mutex<String?>(nil)
 
     /// `ffi` and the locations are injectable for tests; defaults resolve the
@@ -264,10 +265,11 @@ final class DictionaryStore: Sendable {
         try await run(.jmDict)
     }
 
-    /// Whether the JMDict database installed for this process has no gloss
-    /// index because this host's SQLite cannot create one. Stable for the
-    /// process: the capability is fixed, so a retry cannot add the index, and
-    /// the dictionary stays usable without it.
+    /// Whether the JMDict database installed for this process has no
+    /// **queryable** gloss index — ordinarily because this host's SQLite
+    /// cannot create one. Stable for the process: the capability is fixed, so
+    /// a retry cannot add the index, and the dictionary stays usable without
+    /// it.
     ///
     /// Convenience over `jmdictIndexDegradationReason`: the advisory surface
     /// publishes that reason so the card can name the host, and this flag is
@@ -276,9 +278,9 @@ final class DictionaryStore: Sendable {
         jmdictIndexDegradation.withLock { reason in reason != nil }
     }
 
-    /// Why the installed JMDict database has no gloss index, or nil when it
-    /// carries one. Names the host versions, so an advisory or a log line can
-    /// say which Mac cannot search.
+    /// Why the installed JMDict database has no queryable gloss index, or nil
+    /// when it has one. Names the host versions, so an advisory or a log line
+    /// can say which Mac cannot search.
     var jmdictIndexDegradationReason: String? {
         jmdictIndexDegradation.withLock { reason in reason }
     }
@@ -389,13 +391,17 @@ final class DictionaryStore: Sendable {
     }
 
     /// Records whether the database this process just adopted or promoted
-    /// carries the gloss index, and why not when it does not. The
+    /// carries a gloss index **this process can query**, and why not when it
+    /// does not. `isUsable` rather than `isPresent`: an index can be present
+    /// under the current stamp and still fail every query (one built by a
+    /// different SQLite tier), and the search stage will see exactly that, so
+    /// the degradation record has to agree with the stage. The
     /// `jmdictIndexDegradationReason` this writes is what the advisory
     /// surface publishes — after a session start's preparation and after the
     /// launch-time preparation — because the store is the one place that knows
     /// both the verdict and the host capability behind it.
     private func recordJMDictIndexState(at url: URL) {
-        let degradation = JMDictFTSIndex.isPresent(at: url) ? nil : Self.indexUnavailableReason
+        let degradation = JMDictFTSIndex.isUsable(at: url) ? nil : Self.indexUnavailableReason
         jmdictIndexDegradation.withLock { stored in stored = degradation }
     }
 
@@ -457,7 +463,7 @@ final class DictionaryStore: Sendable {
     }
 
     /// Builds the gloss index over a staged JMDict database, and reports
-    /// whether it is there afterwards.
+    /// success only after confirming the index is there.
     ///
     /// Two failure classes, deliberately not treated alike.
     ///
@@ -487,6 +493,12 @@ final class DictionaryStore: Sendable {
     /// it is not optional), so the store would decompress, fail, and promote
     /// again forever, silently. Failing the prepare is loud, retryable, and
     /// leaves the destination untouched.
+    ///
+    /// So is a return that leaves no current index. `build` writes the stamp
+    /// last, so this should be unreachable; if it ever happens, promotion must
+    /// fail loudly for the same reason and never record the host-capability
+    /// degradation — that would tell every later launch this Mac cannot create
+    /// an index it just created.
     private func indexJMDict(_ stagedArtifact: URL) throws -> Bool {
         guard glossIndexAvailable else {
             // The derived index is not part of the install: the database still
@@ -503,56 +515,12 @@ final class DictionaryStore: Sendable {
                 reason: Self.indexBuildFailureReason(error)
             )
         }
-        return JMDictFTSIndex.isPresent(at: stagedArtifact)
-    }
-
-    /// SQLite's own words for a failed index build, in the same
-    /// code-and-message shape `DictionaryError` reports its failures in.
-    private static func describe(_ error: SQLiteDatabase.Error) -> String {
-        switch error {
-        case .unavailable: "database unavailable"
-        case let .sqlite(code, message): "SQLite error \(code): \(message)"
+        guard JMDictFTSIndex.isPresent(at: stagedArtifact) else {
+            throw DictionaryStoreError.indexBuildFailed(
+                reason: "gloss index missing after build (\(Self.hostDescription))"
+            )
         }
-    }
-
-    /// SQLite's wrapper for every tokenizer-constructor failure. The library
-    /// discards the real cause behind this string, so it is the only signature
-    /// that the tokenizer — not the corpus or the disk — rejected a statement.
-    private static let tokenizerConstructorError = "error in tokenizer constructor"
-
-    /// The host versions every index failure names, macOS and SQLite.
-    ///
-    /// A report carrying only SQLite's own words cannot be acted on: naming
-    /// both lets an old system SQLite be told apart from a disk or I/O fault
-    /// without the user having to find a build log. This text is user-facing —
-    /// it rides a card body — so it is built from the structured version
-    /// rather than `operatingSystemVersionString`, which carries the build
-    /// number a user has no use for: `macOS 15.5, SQLite 3.43.2`. The patch
-    /// component is shown only when non-zero (the OS reports it even for
-    /// release builds that have none).
-    static var hostDescription: String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        let patch = version.patchVersion > 0 ? ".\(version.patchVersion)" : ""
-        return "macOS \(version.majorVersion).\(version.minorVersion)\(patch), "
-            + "SQLite \(SQLiteDatabase.libraryVersion)"
-    }
-
-    /// The reason text on `.indexBuildFailed`: SQLite's own words, the host
-    /// versions, and — when SQLite's wrapper hid a tokenizer rejection — the
-    /// actionable reading of it.
-    static func indexBuildFailureReason(_ error: Error) -> String {
-        let message = (error as? SQLiteDatabase.Error).map(Self.describe) ?? "\(error)"
-        let hint = message.contains(tokenizerConstructorError)
-            ? " — this Mac's SQLite is too old for the search index"
-            : ""
-        return "\(message) (\(hostDescription))\(hint)"
-    }
-
-    /// Why a JMDict database is promoted without the gloss index: this host's
-    /// SQLite cannot create the resolved declaration. Names the host versions
-    /// for the same reason `indexBuildFailureReason` does.
-    static var indexUnavailableReason: String {
-        "this Mac's SQLite cannot create the search index (\(hostDescription))"
+        return true
     }
 
     /// Proves the freshly decompressed dictionary is openable and actually
@@ -616,5 +584,61 @@ final class DictionaryStore: Sendable {
         {
             try? fm.removeItem(at: url)
         }
+    }
+}
+
+// MARK: - Index failure text
+
+/// The user-facing text an index failure or a recorded degradation
+/// carries. Kept off the store's main body: composing it is one concern,
+/// and these helpers answer for it alone.
+extension DictionaryStore {
+    /// SQLite's own words for a failed index build, in the same
+    /// code-and-message shape `DictionaryError` reports its failures in.
+    private static func describe(_ error: SQLiteDatabase.Error) -> String {
+        switch error {
+        case .unavailable: "database unavailable"
+        case let .sqlite(code, message): "SQLite error \(code): \(message)"
+        }
+    }
+
+    /// SQLite's wrapper for every tokenizer-constructor failure. The library
+    /// discards the real cause behind this string, so it is the only signature
+    /// that the tokenizer — not the corpus or the disk — rejected a statement.
+    private static let tokenizerConstructorError = "error in tokenizer constructor"
+
+    /// The host versions every index failure names, macOS and SQLite.
+    ///
+    /// A report carrying only SQLite's own words cannot be acted on: naming
+    /// both lets an old system SQLite be told apart from a disk or I/O fault
+    /// without the user having to find a build log. This text is user-facing —
+    /// it rides a card body — so it is built from the structured version
+    /// rather than `operatingSystemVersionString`, which carries the build
+    /// number a user has no use for: `macOS 15.5, SQLite 3.43.2`. The patch
+    /// component is shown only when non-zero (the OS reports it even for
+    /// release builds that have none).
+    static var hostDescription: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let patch = version.patchVersion > 0 ? ".\(version.patchVersion)" : ""
+        return "macOS \(version.majorVersion).\(version.minorVersion)\(patch), "
+            + "SQLite \(SQLiteDatabase.libraryVersion)"
+    }
+
+    /// The reason text on `.indexBuildFailed`: SQLite's own words, the host
+    /// versions, and — when SQLite's wrapper hid a tokenizer rejection — the
+    /// actionable reading of it.
+    static func indexBuildFailureReason(_ error: Error) -> String {
+        let message = (error as? SQLiteDatabase.Error).map(Self.describe) ?? "\(error)"
+        let hint = message.contains(tokenizerConstructorError)
+            ? " — this Mac's SQLite is too old for the search index"
+            : ""
+        return "\(message) (\(hostDescription))\(hint)"
+    }
+
+    /// The recorded reason a JMDict database has no queryable gloss index:
+    /// this host's SQLite cannot create the resolved declaration. Names the
+    /// host versions for the same reason `indexBuildFailureReason` does.
+    static var indexUnavailableReason: String {
+        "this Mac's SQLite cannot create the search index (\(hostDescription))"
     }
 }

@@ -209,25 +209,6 @@ extension SQLiteDatabase {
     /// for comparisons that need an ordering rather than a display string.
     static let libraryVersionNumber = sqlite3_libversion_number()
 
-    /// Whether the linked `libsqlite3` can create an FTS5 table at all.
-    ///
-    /// Probed by creating one, not by reading `SQLITE_ENABLE_COMPILEOPTIONS`
-    /// out of `PRAGMA compile_options`: that pragma is itself compiled in
-    /// conditionally, so it can answer "no" on a library that does have the
-    /// module, and it can never answer "yes" for a virtual table the build
-    /// cannot actually instantiate.
-    ///
-    /// Once per process, on a throwaway in-memory connection. macOS's system
-    /// `libsqlite3` has FTS5 compiled in, so this is a constant in practice —
-    /// but it answers only for the module itself: this probe names no
-    /// tokenizer or option, so it cannot vouch for a specific statement.
-    /// Anything that gates on the exact schema the app emits has to probe that
-    /// statement — see `supportsTrigramDiacriticPin` and
-    /// `JMDictFTSIndex.isAvailable`.
-    static let supportsFTS5: Bool = accepts(fts5ProbeSQL)
-
-    static let fts5ProbeSQL = "CREATE VIRTUAL TABLE fts5_probe USING fts5(probe)"
-
     /// The trigram tokenizer clause the gloss index runs with when the linked
     /// SQLite accepts its second option.
     static let trigramTokenizerPinned = "trigram case_sensitive 0 remove_diacritics 0"

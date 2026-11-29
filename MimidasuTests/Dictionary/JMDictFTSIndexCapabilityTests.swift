@@ -7,8 +7,11 @@ import Testing
 /// only newer SQLite releases accept, while the macOS floor's system library
 /// predates it. These tests prove the resolver against execution rather than
 /// against a version table: the predicate that chooses the declaration is the
-/// result of running it, so the two cannot disagree. They need no dictionary
-/// artifacts — every statement runs against a throwaway in-memory database.
+/// result of running it, so the two cannot disagree. The declaration and
+/// capability probes need no dictionary artifacts — every statement runs
+/// against a throwaway in-memory database. The usability cases build the same
+/// throwaway fixture the lookup suites use, whose index comes from the
+/// production DDL; see `JMDictFTSIndexErrorTests` for the error rendering.
 @Suite("JMDictFTSIndex host capability")
 struct JMDictFTSIndexCapabilityTests {
 
@@ -58,8 +61,8 @@ struct JMDictFTSIndexCapabilityTests {
         // move it: an existing install would otherwise re-stage a ~141 MB
         // index that is semantically identical.
         #expect(JMDictFTSIndex.schemaVersion == 1)
-        #expect(JMDictFTSIndex.createSQL.contains(JMDictFTSIndex.tableName))
-        #expect(JMDictFTSIndex.stampSQL.contains("\(JMDictFTSIndex.schemaVersion)"))
+        #expect(JMDictFTSIndex.stampSQL == "PRAGMA user_version = 1")
+        #expect(JMDictFTSIndex.schemaVersionSQL == "PRAGMA user_version")
     }
 
     // MARK: - Execution
@@ -93,6 +96,89 @@ struct JMDictFTSIndexCapabilityTests {
     @Test("availability is the verdict on the declaration the build runs")
     func availabilityMatchesResolvedDeclaration() {
         #expect(JMDictFTSIndex.isAvailable == executesInMemory(JMDictFTSIndex.createSQL))
+    }
+
+    // MARK: - accepts negative probes
+
+    @Test("a statement that does not prepare is rejected")
+    func invalidStatementIsRejected() {
+        let invalid = "this is not sql at all"
+
+        #expect(executesInMemory(invalid) == false)
+        #expect(SQLiteDatabase.accepts(invalid) == false)
+    }
+
+    @Test("a declaration whose tokenizer is unknown is rejected")
+    func unknownTokenizerIsRejected() {
+        // A structurally valid FTS5 declaration whose tokenizer name is not
+        // registered: the name resolves only when the statement runs, so a
+        // prepare-only capability probe would accept it by mistake. The
+        // rejection has to land on every host, since the tokenizer exists
+        // nowhere.
+        let declaration = """
+        CREATE VIRTUAL TABLE tokenizer_probe USING fts5(
+          probe, tokenize='definitely_not_a_tokenizer')
+        """
+
+        #expect(executesInMemory(declaration) == false)
+        #expect(SQLiteDatabase.accepts(declaration) == false)
+    }
+
+    // MARK: - Usability
+
+    @Test("an indexed fixture is usable")
+    func indexedFixtureIsUsable() throws {
+        guard JMDictFTSIndex.isAvailable else {
+            try Test.cancel("this host's SQLite cannot build the gloss index")
+        }
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+
+        #expect(JMDictFTSIndex.isUsable(at: built.url))
+        let database = try SQLiteDatabase(path: built.url.path)
+        defer { database.close() }
+        #expect(try JMDictFTSIndex.isUsable(in: database))
+    }
+
+    @Test("an indexless copy is not usable")
+    func indexlessCopyIsNotUsable() throws {
+        guard JMDictFTSIndex.isAvailable else {
+            try Test.cancel("this host's SQLite cannot build the gloss index")
+        }
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+        let indexless = try copyDroppingIndex(built)
+        defer { try? FileManager.default.removeItem(at: indexless) }
+
+        #expect(JMDictFTSIndex.isPresent(at: indexless) == false)
+        #expect(JMDictFTSIndex.isUsable(at: indexless) == false)
+    }
+
+    @Test("a stale stamp is not usable even though the index table is present")
+    func staleStampIsNotUsable() throws {
+        guard JMDictFTSIndex.isAvailable else {
+            try Test.cancel("this host's SQLite cannot build the gloss index")
+        }
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+        let database = try SQLiteDatabase.writable(path: built.url.path)
+        defer { database.close() }
+        try database.execute("PRAGMA user_version = 999")
+
+        // The table is still there and still answers; only the stamp moved, so
+        // presence is false while the raw answering probe is true. Usability
+        // requires both halves.
+        #expect(JMDictFTSIndex.isPresent(at: built.url) == false)
+        #expect(JMDictFTSIndex.answers(at: built.url))
+        #expect(JMDictFTSIndex.isUsable(at: built.url) == false)
+    }
+
+    @Test("a missing path is not usable")
+    func missingPathIsNotUsable() {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-fts-missing-\(UUID().uuidString).sqlite")
+
+        #expect(JMDictFTSIndex.isUsable(at: missing) == false)
     }
 
     // MARK: - Version reporting
@@ -175,6 +261,18 @@ struct JMDictFTSIndexCapabilityTests {
         return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
     }
 
+    /// A copy of `built` with the gloss index dropped, so the database is
+    /// valid but carries none.
+    private func copyDroppingIndex(_ built: JMDictFixtureDatabase.Built) throws -> URL {
+        let indexless = built.url.deletingLastPathComponent()
+            .appendingPathComponent("indexless-\(UUID().uuidString).sqlite")
+        try FileManager.default.copyItem(at: built.url, to: indexless)
+        let database = try SQLiteDatabase.writable(path: indexless.path)
+        defer { database.close() }
+        try database.execute(JMDictFTSIndex.dropSQL)
+        return indexless
+    }
+
     /// Runs `ddl` through SQLite's C API directly — independent of
     /// `SQLiteDatabase.accepts`, so the probe is checked against an oracle
     /// rather than against itself.
@@ -188,5 +286,24 @@ struct JMDictFTSIndexCapabilityTests {
         }
         defer { sqlite3_close_v2(handle) }
         return sqlite3_exec(handle, ddl, nil, nil, nil) == SQLITE_OK
+    }
+}
+
+/// `IndexError` reaches the user through the dictionary card's body, which
+/// renders `localizedDescription`: without `LocalizedError` it would read as
+/// the opaque default `(Mimidasu.JMDictFTSIndex.IndexError error 0.)`.
+@Suite("JMDictFTSIndex error reporting")
+struct JMDictFTSIndexErrorTests {
+    @Test("a corpus overflow names the corpus fault and the addressed limit")
+    func senseCountOverflowIsActionable() throws {
+        let error = JMDictFTSIndex.IndexError.senseCountOverflow(maxOrd: 129)
+        let description = try #require(error.errorDescription)
+
+        #expect(description.contains("129"))
+        #expect(description.contains("\(JMDictFTSIndex.maxEncodableOrd)"))
+        #expect(description.contains("corpus"))
+        #expect(description.contains("Rebuild the dictionary artifact"))
+        #expect(error.localizedDescription == description)
+        #expect(!error.localizedDescription.contains("couldn't be completed"))
     }
 }

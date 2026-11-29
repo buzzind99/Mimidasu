@@ -133,6 +133,61 @@ struct PreparedJMDictTests {
         #expect(PreparedJMDict.isAdoptable(at: missing, available: true) == false)
     }
 
+    @Test("rejects a missing file on a host that cannot build the index")
+    func rejectsMissingFileWhenHostCannotBuild() {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-prepared-missing-\(UUID().uuidString).sqlite")
+
+        // The incapable-host branch rescues a database this host could not
+        // index, never a path that is not there: a missing file has to be
+        // staged.
+        #expect(PreparedJMDict.isAdoptable(at: missing, available: false) == false)
+    }
+
+    @Test("rejects a file that is not SQLite on a host that cannot build the index")
+    func rejectsNonSQLiteFileWhenHostCannotBuild() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-prepared-garbage-\(UUID().uuidString).sqlite")
+        try Data("definitely not a sqlite database".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // It opens a handle, but the file cannot be read as a database, so
+        // there is nothing to adopt — the `available == false` branch is for a
+        // valid database this host cannot index, not for a corrupt file.
+        #expect(PreparedJMDict.isAdoptable(at: url, available: false) == false)
+    }
+
+    @Test("adopts a usable index on a host that cannot build one")
+    func adoptsUsableIndexWhenHostCannotBuild() throws {
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+
+        // The capability explains a missing index, it does not override one
+        // that already works: re-staging here would decompress the database
+        // again for an index it already has.
+        #expect(PreparedJMDict.isAdoptable(at: built.url, available: false))
+    }
+
+    @Test("a present-but-empty index is not adoptable and opens without the gloss capability")
+    func rejectsEmptyIndex() throws {
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+        // A current stamp and a present `gloss_fts`, recreated without rows:
+        // every schema probe passes while the index answers nothing.
+        let database = try SQLiteDatabase.writable(path: built.url.path)
+        defer { database.close() }
+        try database.execute(JMDictFTSIndex.dropSQL)
+        try database.execute(JMDictFTSIndex.createSQL)
+        try database.execute(JMDictFTSIndex.stampSQL)
+        #expect(JMDictFTSIndex.isPresent(at: built.url))
+
+        #expect(PreparedJMDict.isAdoptable(at: built.url, available: true) == false)
+
+        let opened = try PreparedJMDict(url: built.url).open()
+        defer { opened.database.close() }
+        #expect(opened.hasGlossIndex == false)
+    }
+
     // MARK: - Open
 
     @Test("opens an indexed fixture and reports the gloss index")

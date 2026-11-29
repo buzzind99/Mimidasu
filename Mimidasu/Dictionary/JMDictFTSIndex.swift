@@ -135,10 +135,23 @@ enum JMDictFTSIndex {
     /// host that cannot create the index as a soft degradation (the dictionary
     /// still works, the gloss stage does not), so it has to tell "this host
     /// cannot build the index" apart from "this row would corrupt it".
-    enum IndexError: Error, Equatable {
+    ///
+    /// `LocalizedError` because the prepare failure is surfaced as the
+    /// dictionary card's body: without it, the card would show the default
+    /// `(Mimidasu.JMDictFTSIndex.IndexError error 0.)` rendering.
+    enum IndexError: Error, Equatable, LocalizedError {
         /// The rowid encoding would alias: some entry carries more senses than
         /// `ordStride` can address. Fail the build; never write a wrong index.
         case senseCountOverflow(maxOrd: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case let .senseCountOverflow(maxOrd):
+                "The JMDict corpus has an entry with \(maxOrd) senses, but the gloss index "
+                    + "can address at most \(JMDictFTSIndex.maxEncodableOrd) per entry. "
+                    + "Rebuild the dictionary artifact."
+            }
+        }
     }
 
     /// Builds the index over an already-decompressed, writable database.
@@ -149,7 +162,7 @@ enum JMDictFTSIndex {
     /// staging directory, and the next launch retries from scratch — so a
     /// half-built index is never promotable.
     ///
-    /// The stamp goes last. `isPresent` is what decides whether an already
+    /// The stamp goes last. `isUsable` is what decides whether an already
     /// promoted database is adopted, and a stamp written before the rows were
     /// in would mark a partial index as current.
     static func build(at url: URL) throws {
@@ -164,8 +177,13 @@ enum JMDictFTSIndex {
         try database.execute(stampSQL)
     }
 
-    /// Whether this connection carries the current index. Throws only when the
-    /// connection cannot answer at all (for example, the file is not SQLite).
+    /// Whether this connection carries the current index's schema — the table
+    /// and the current stamp. Throws only when the connection cannot answer at
+    /// all (for example, the file is not SQLite).
+    ///
+    /// A schema check, not the whole verdict: a database carrying an index
+    /// built by a different SQLite tier passes it and then throws on every
+    /// query. Callers deciding whether gloss search works want `isUsable(in:)`.
     static func isPresent(in database: SQLiteDatabase) throws(SQLiteDatabase.Error) -> Bool {
         let stamp = try database.statement(schemaVersionSQL)
         guard try stamp.step() else { return false }
@@ -176,8 +194,8 @@ enum JMDictFTSIndex {
 
     /// Whether `url`'s database already carries **this** index.
     ///
-    /// This is what makes adoption index-aware, and it is the second half of
-    /// the self-heal for a database promoted before the index existed — such a
+    /// The schema half of the adoption check, and the second half of the
+    /// self-heal for a database promoted before the index existed — such a
     /// database answers every Latin query with zero rows and no error, because
     /// the `LIKE` fallback is gone.
     ///
@@ -192,12 +210,42 @@ enum JMDictFTSIndex {
     /// text would be brittle against emitter formatting, and it covers a future
     /// core-schema change with the same re-prepare lever.
     ///
-    /// The stamp cannot see a present-but-**empty** index, which is what
-    /// `answers(at:)` is for. Both are needed.
+    /// The stamp cannot see a present-but-**empty** index, and no schema check
+    /// can see an index this host's tokenizer rejects: `isUsable(at:)` adds the
+    /// answering probe and is the verdict callers should branch on.
     static func isPresent(at url: URL) -> Bool {
         guard let database = try? SQLiteDatabase(path: url.path) else { return false }
         defer { database.close() }
         return (try? isPresent(in: database)) ?? false
+    }
+
+    /// Whether this connection carries the current index **and can query it**.
+    ///
+    /// `isPresent(in:)` proves the table and the stamp are there; the same real
+    /// query as `answers(at:)` then proves the index answers on this
+    /// connection. Adoption, the degradation record, and `PreparedJMDict.open()`
+    /// all read this verdict rather than presence alone.
+    ///
+    /// The two halves catch different failures. A database carrying an index
+    /// built by a different SQLite tier passes the schema half and then throws
+    /// *"error in tokenizer constructor"* on the query — present but not
+    /// usable. A present-but-empty index answers the query with no rows —
+    /// also not usable.
+    static func isUsable(in database: SQLiteDatabase) throws(SQLiteDatabase.Error) -> Bool {
+        guard try isPresent(in: database) else { return false }
+        return answers(in: database)
+    }
+
+    /// `isUsable(in:)` for a database opened read-only from `url`.
+    ///
+    /// False when the path cannot be opened at all (missing, a directory, or
+    /// any other unopenable path), and false when a handle opens but the file
+    /// cannot be read as SQLite. The connection is created and closed per
+    /// call, so it never disturbs a database another connection has open.
+    static func isUsable(at url: URL) -> Bool {
+        guard let database = try? SQLiteDatabase(path: url.path) else { return false }
+        defer { database.close() }
+        return (try? isUsable(in: database)) ?? false
     }
 
     static let presenceSQL =
@@ -232,10 +280,17 @@ enum JMDictFTSIndex {
     /// and retry on every single launch forever. This is what separates "this
     /// database is missing an index it should have" from "this host cannot
     /// have one".
+    ///
+    /// A statement-creation verdict only: it says nothing about the index
+    /// already inside a given database, which is `isUsable(at:)`'s question.
     static let isAvailable: Bool = SQLiteDatabase.accepts(createSQL)
 
     /// Proves the index is not merely present but answering, before a staged
     /// database is promoted.
+    ///
+    /// The raw answering question, so it deliberately does **not** require the
+    /// stamp (that is `isPresent`'s half): it is the post-build smoke check,
+    /// and `isUsable(in:)` is where the full verdict lives.
     ///
     /// A present-but-empty index is the failure this catches: it would pass a
     /// `sqlite_master` probe and then answer every query with zero rows, which
@@ -259,6 +314,11 @@ enum JMDictFTSIndex {
     static func answers(at url: URL) -> Bool {
         guard let database = try? SQLiteDatabase(path: url.path) else { return false }
         defer { database.close() }
+        return answers(in: database)
+    }
+
+    /// The answering probe on an already-open connection.
+    private static func answers(in database: SQLiteDatabase) -> Bool {
         guard let source = try? database.statement(probeSourceSQL),
               (try? source.step()) == true,
               let gloss = source.optionalText(0),

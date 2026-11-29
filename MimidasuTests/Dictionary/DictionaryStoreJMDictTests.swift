@@ -221,13 +221,12 @@ extension DictionaryStoreTests {
     @Test("this host can build the resolved gloss index, so a missing one means re-stage")
     func platformCanBuildGlossIndex() {
         // Pins the assumption the adoption guard is built on. `isAdoptable`
-        // re-stages a database with no index *because* this is true — without
-        // it, a host where the build is legitimately fail-soft would
+        // re-stages a database with no usable index *because* this is true —
+        // without it, a host where the build is legitimately fail-soft would
         // re-decompress on every launch forever. `isAvailable` executes the
         // resolved declaration, so it is the statement the build would run and
         // not merely "FTS5 exists". On a host without the feature this
         // expectation is the thing that has to change.
-        #expect(SQLiteDatabase.supportsFTS5)
         #expect(JMDictFTSIndex.isAvailable)
         #expect(SQLiteDatabase.accepts(JMDictFTSIndex.createSQL))
     }
@@ -358,14 +357,14 @@ extension DictionaryStoreTests {
         )
     }
 
-    /// Fail-soft is for exactly one failure: a platform whose SQLite cannot
-    /// create an FTS5 table at all. A read-only staged artifact stands in for
-    /// every *transient* one — a full disk mid-insert of the ~140 MB index, an
-    /// I/O error — none of which are degradation. Swallowing them promoted an
-    /// index-less database that `isAdoptable` then rejected on every later
-    /// launch (FTS5 being available here, the index is not optional), so the
-    /// store decompressed, failed, and promoted again forever, silently. The
-    /// prepare must fail loudly instead, leaving nothing behind.
+    /// Fail-soft is for exactly one failure: a host whose SQLite cannot create
+    /// the resolved index declaration. A read-only staged artifact stands in
+    /// for every *transient* one — a full disk mid-insert of the ~140 MB index,
+    /// an I/O error — none of which are degradation. Swallowing them promoted
+    /// an index-less database that `isAdoptable` then rejected on every later
+    /// launch (the host can build the index here, so it is not optional), so
+    /// the store decompressed, failed, and promoted again forever, silently.
+    /// The prepare must fail loudly instead, leaving nothing behind.
     @Test("refuses to degrade a transient index-build failure into a silent promote")
     func jmDictTransientIndexFailureIsNotFailSoft() async throws {
         // A read-only staged copy: `senses` reads fine, so the lookup smoke
@@ -456,6 +455,35 @@ extension DictionaryStoreTests {
         #expect(fakePrepareCalls == 0, "a host that cannot build the index must not re-stage")
         #expect(store.isJMDictSearchDegraded, "the adoption records the degradation")
         #expect(store.jmdictIndexDegradationReason?.contains("SQLite") == true)
+    }
+
+    @Test("adopts a usable index on a store that cannot build one, without reporting degradation")
+    func jmDictIncapableHostAdoptsUsableIndexedDatabase() async throws {
+        // The inverse of the case above: the destination already carries the
+        // index — built elsewhere, and answering here — while the store's
+        // injected capability says this host could not build it. Adoption
+        // follows the usable verdict, not the capability alone: re-staging
+        // would decompress the database again for an index that already
+        // works, and nothing is degraded because search genuinely works.
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let existing = destination.appendingPathComponent(JMDictPin.preparedFileName)
+        _ = copyOf(smokeDatabase, to: existing)
+        try JMDictFTSIndex.build(at: existing)
+        #expect(JMDictFTSIndex.isUsable(at: existing))
+        let store = makeStore(glossIndexAvailable: false)
+
+        let url = try await store.prepareJMDict()
+
+        #expect(url == existing)
+        #expect(
+            fakePrepareCalls == 0,
+            "a usable index must be adopted even where the host cannot build one"
+        )
+        #expect(
+            !store.isJMDictSearchDegraded,
+            "the adopted index answers, so the search stage is not degraded"
+        )
+        #expect(store.jmdictIndexDegradationReason == nil)
     }
 
     @Test("a degraded promote completes the artifact install exactly once")
