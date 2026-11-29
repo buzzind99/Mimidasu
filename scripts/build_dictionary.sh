@@ -200,13 +200,101 @@ if [[ ! -f "${SQLITE_SWIFT}" ]]; then
   echo "ERROR: ${SQLITE_SWIFT} not found; the trigram tokenizer constants must exist in Swift and here." >&2
   exit 1
 fi
+# Every guard below parses Swift source text, so it must parse the code the
+# compiler sees, not comments. A doc comment that names a constant is not a
+# consumer of it, a comment that names a declaration is not the arm that returns
+# it, and a block-commented stale declaration is not the declaration that runs;
+# matching raw bytes silently passes all three. Strip both comment forms into
+# scratch copies first — string literals kept byte-for-byte (the literal guards
+# below match them) and line structure preserved (the line-anchored extracts
+# below keep the same shape) — and parse only those copies.
+GUARD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/jmdict-fts-guard.XXXXXX")"
+trap 'rm -rf "${GUARD_TMP}"' EXIT
+strip_swift_comments() {
+  python3 - "$1" "$2" <<'STRIPEOF'
+import sys
+
+src_path, out_path = sys.argv[1], sys.argv[2]
+src = open(src_path, encoding="utf-8").read()
+out = []
+state = "code"  # code | line | block | string | multiline
+depth = 0
+i, n = 0, len(src)
+while i < n:
+    c = src[i]
+    if state == "line":
+        if c == "\n":
+            out.append(c)
+            state = "code"
+        else:
+            out.append(" ")
+        i += 1
+    elif state == "block":
+        if src.startswith("*/", i):
+            out.append("  ")
+            i += 2
+            depth -= 1
+            if depth == 0:
+                state = "code"
+        elif src.startswith("/*", i):
+            out.append("  ")
+            i += 2
+            depth += 1
+        else:
+            out.append("\n" if c == "\n" else " ")
+            i += 1
+    elif state in ("string", "multiline"):
+        if c == "\\" and i + 1 < n:
+            out.append(src[i:i + 2])
+            i += 2
+        elif state == "string":
+            out.append(c)
+            i += 1
+            if c == '"':
+                state = "code"
+        elif src.startswith('"""', i):
+            out.append('"""')
+            i += 3
+            state = "code"
+        else:
+            out.append(c)
+            i += 1
+    else:  # code
+        if src.startswith("//", i):
+            out.append("  ")
+            i += 2
+            state = "line"
+        elif src.startswith("/*", i):
+            out.append("  ")
+            i += 2
+            depth = 1
+            state = "block"
+        elif src.startswith('"""', i):
+            out.append('"""')
+            i += 3
+            state = "multiline"
+        elif c == '"':
+            out.append(c)
+            i += 1
+            state = "string"
+        else:
+            out.append(c)
+            i += 1
+with open(out_path, "w", encoding="utf-8") as fh:
+    fh.write("".join(out))
+STRIPEOF
+}
+FTS_SWIFT_CLEAN="${GUARD_TMP}/$(basename "${FTS_SWIFT}")"
+SQLITE_SWIFT_CLEAN="${GUARD_TMP}/$(basename "${SQLITE_SWIFT}")"
+strip_swift_comments "${FTS_SWIFT}" "${FTS_SWIFT_CLEAN}"
+strip_swift_comments "${SQLITE_SWIFT}" "${SQLITE_SWIFT_CLEAN}"
 # The two clauses the dev artifact may be built with, declared once and used by
 # both the drift guards and the DDL below so probe and guarded literals cannot
 # drift from each other.
 FTS_TOKENIZER_PINNED="trigram case_sensitive 0 remove_diacritics 0"
 FTS_TOKENIZER_FALLBACK="trigram case_sensitive 0"
 check_fts_constant() {
-  local needle="$1" file="${2:-${FTS_SWIFT}}" owner
+  local needle="$1" file="${2:-${FTS_SWIFT_CLEAN}}" owner
   local hit=0
   owner="$(basename "${file}" .swift)"
   if [[ "${needle}" == "static let schemaVersion = "* ]]; then
@@ -240,49 +328,109 @@ check_fts_constant 'static let ordShift = 7'
 # lines are pinned, not bare clauses: `trigram case_sensitive 0` is a prefix of
 # the pinned literal, so a bare-clause guard would stay green after the
 # fallback declaration was deleted or emptied.
-check_fts_constant "static let trigramTokenizerPinned = \"${FTS_TOKENIZER_PINNED}\"" "${SQLITE_SWIFT}"
-check_fts_constant "static let trigramTokenizerFallback = \"${FTS_TOKENIZER_FALLBACK}\"" "${SQLITE_SWIFT}"
+check_fts_constant "static let trigramTokenizerPinned = \"${FTS_TOKENIZER_PINNED}\"" "${SQLITE_SWIFT_CLEAN}"
+check_fts_constant "static let trigramTokenizerFallback = \"${FTS_TOKENIZER_FALLBACK}\"" "${SQLITE_SWIFT_CLEAN}"
 # And the resolver still consumes both declarations, so neither can be detached
-# from the DDL that is about to be built here.
-check_fts_constant 'SQLiteDatabase.trigramTokenizerPinned'
-check_fts_constant 'SQLiteDatabase.trigramTokenizerFallback'
+# from the DDL that is about to be built here. The consuming *expressions* are
+# pinned, not the constant names: a doc comment can name a constant while the
+# declaration it describes hardcodes a literal clause instead, and that drift
+# would build the dev artifact for a tokenizer the app never uses.
+check_fts_consumer() {
+  local declaration="$1" constant="$2"
+  if ! grep -Eq \
+    "^[[:space:]]*static[[:space:]]+let[[:space:]]+${declaration}[[:space:]]*=[[:space:]]*declaration\\(tokenizer:[[:space:]]*SQLiteDatabase\\.${constant}\\)[[:space:]]*$" \
+    "${FTS_SWIFT_CLEAN}"; then
+    echo "ERROR: JMDictFTSIndex.${declaration} no longer consumes SQLiteDatabase.${constant};" >&2
+    echo "  expected: static let ${declaration} = declaration(tokenizer: SQLiteDatabase.${constant})" >&2
+    echo "  a literal clause here would drift the dev artifact from what the app builds." >&2
+    exit 1
+  fi
+  echo "    fts.${declaration} consumes SQLiteDatabase.${constant}: ok"
+}
+check_fts_consumer pinnedCreateSQL trigramTokenizerPinned
+check_fts_consumer fallbackCreateSQL trigramTokenizerFallback
 # Naming both constants is not enough: the declarations already mention them,
 # so a resolver hardcoded to one tier (or wired to a stale capability) would
 # leave every guard above green and the dev artifact would diverge from what the
 # app builds on this host. The capability wiring is pinned literally, and the
-# resolver body itself must still branch through both declarations.
-if ! grep -Fq 'createSQL(pinned: SQLiteDatabase.supportsTrigramDiacriticPin)' "${FTS_SWIFT}"; then
+# capability-to-declaration mapping itself is pinned arm by arm below — a
+# swapped map (fallback returning the pinned declaration) still names both
+# constants but builds the dev artifact for the wrong tokenizer tier.
+if ! grep -Fq 'createSQL(pinned: SQLiteDatabase.supportsTrigramDiacriticPin)' "${FTS_SWIFT_CLEAN}"; then
   echo "ERROR: JMDictFTSIndex no longer wires createSQL to SQLiteDatabase.supportsTrigramDiacriticPin;" >&2
   echo "  the declaration would stop following the probed host capability. Update this drift guard." >&2
   exit 1
 fi
 echo "    fts.createSQL capability wiring: ok"
-FTS_RESOLVER_BODY="$(sed -n '/static func createSQL(pinned: Bool)/,/^    }$/p' "${FTS_SWIFT}")"
-if [[ -z "${FTS_RESOLVER_BODY}" ]]; then
+# Brace-matched extraction, not a fixed `sed` range: a re-indented function used
+# to over-capture to the next line matching the range terminator (or EOF), and
+# the mapping checks below would then run against unrelated text. Runs on the
+# comment-stripped copy, so a block-commented stale resolver above the real one
+# is no longer the declaration this extracts.
+FTS_RESOLVER_BODY="$(awk '
+  /static func createSQL\(pinned: Bool\)/ { found = 1 }
+  found {
+    print
+    copy = $0
+    opens = gsub(/\{/, "", copy)
+    copy = $0
+    closes = gsub(/\}/, "", copy)
+    depth += opens - closes
+    if (opens > 0) { seen_open = 1 }
+    if (seen_open && depth <= 0) { exit }
+  }
+' "${FTS_SWIFT_CLEAN}")"
+if [[ -z "${FTS_RESOLVER_BODY}" ]] \
+  || ! grep -Eq '^[[:space:]]*}[[:space:]]*$' <<<"$(tail -n 1 <<<"${FTS_RESOLVER_BODY}")"; then
   echo "ERROR: could not extract JMDictFTSIndex.createSQL(pinned:) from ${FTS_SWIFT};" >&2
-  echo "  update this drift guard to the function's current declaration." >&2
+  echo "  brace matching did not end on a closing brace — update this drift guard." >&2
   exit 1
 fi
-for branch in pinnedCreateSQL fallbackCreateSQL; do
-  if ! grep -Fq "${branch}" <<<"${FTS_RESOLVER_BODY}"; then
-    echo "ERROR: JMDictFTSIndex.createSQL(pinned:) no longer references ${branch};" >&2
-    echo "  the capability-to-declaration map must keep both branches, not a hardcoded tier." >&2
-    exit 1
-  fi
-done
-# Referencing both is still not enough if the branch stops following the
-# capability parameter (`if pinned` → `if true` keeps the dead arm in the file);
-# the body must still test the parameter it is handed.
+# Split the body on its branch boundary and check each arm's return value: the
+# pinned arm must return the pinned declaration and the fallback arm the
+# fallback one. Naming both somewhere in the body is not enough — a swapped map
+# does exactly that, and a comment in the arm cannot stand in for the return
+# expression because the body was comment-stripped first.
+FTS_PINNED_ARM="$(awk '
+  /^[[:space:]]*if pinned[[:space:]]*\{[[:space:]]*$/ { arm = 1 }
+  arm { print }
+  arm && /^[[:space:]]*\} else \{[[:space:]]*$/ { exit }
+' <<<"${FTS_RESOLVER_BODY}")"
+FTS_FALLBACK_ARM="$(awk '
+  /^[[:space:]]*\} else \{[[:space:]]*$/ { arm = 1 }
+  arm { print }
+  arm && /^[[:space:]]*}[[:space:]]*$/ { exit }
+' <<<"${FTS_RESOLVER_BODY}")"
+if [[ -z "${FTS_PINNED_ARM}" || -z "${FTS_FALLBACK_ARM}" ]]; then
+  echo "ERROR: could not split JMDictFTSIndex.createSQL(pinned:) into its pinned and fallback arms;" >&2
+  echo "  update this drift guard to the function's current shape." >&2
+  exit 1
+fi
+if ! grep -Fq 'pinnedCreateSQL' <<<"${FTS_PINNED_ARM}" \
+  || grep -Fq 'fallbackCreateSQL' <<<"${FTS_PINNED_ARM}"; then
+  echo "ERROR: JMDictFTSIndex.createSQL(pinned:)'s pinned arm must return pinnedCreateSQL and nothing else;" >&2
+  echo "  a swapped or shared map would build the dev artifact for the wrong tokenizer tier." >&2
+  exit 1
+fi
+if ! grep -Fq 'fallbackCreateSQL' <<<"${FTS_FALLBACK_ARM}" \
+  || grep -Fq 'pinnedCreateSQL' <<<"${FTS_FALLBACK_ARM}"; then
+  echo "ERROR: JMDictFTSIndex.createSQL(pinned:)'s fallback arm must return fallbackCreateSQL and nothing else;" >&2
+  echo "  a swapped or shared map would build the dev artifact for the wrong tokenizer tier." >&2
+  exit 1
+fi
+# The arms only prove the mapping if the branch still tests the capability
+# parameter (`if pinned` → `if true` keeps a dead arm in the file while pinning
+# one tier); the body must still branch on the parameter it is handed.
 if ! grep -Fq 'if pinned' <<<"${FTS_RESOLVER_BODY}"; then
   echo "ERROR: JMDictFTSIndex.createSQL(pinned:) no longer branches on its pinned parameter;" >&2
   echo "  one tokenizer tier would be hardcoded and the host capability ignored." >&2
   exit 1
 fi
-echo "    fts.createSQL(pinned:) branches: ok"
+echo "    fts.createSQL(pinned:) mapping: ok"
 check_fts_constant 'static let schemaVersion = 1'
 # The stamp is what makes the dev artifact adoptable rather than permanently
 # stale, so it is interpolated from the same constant the guard above pins.
-FTS_SCHEMA_VERSION="$(sed -n 's/^[[:space:]]*static let schemaVersion = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT}" | head -1)"
+FTS_SCHEMA_VERSION="$(sed -n 's/^[[:space:]]*static let schemaVersion = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT_CLEAN}" | head -1)"
 if [[ -z "${FTS_SCHEMA_VERSION}" ]]; then
   echo "ERROR: could not read JMDictFTSIndex.schemaVersion out of ${FTS_SWIFT}." >&2
   exit 1
@@ -290,12 +438,13 @@ fi
 echo "    fts.schemaVersion: ${FTS_SCHEMA_VERSION}"
 # The table name and the rowid stride are read rather than repeated, so the
 # skip guard above, the DDL heredoc below, and the `MAX(ord)` guard all speak
-# about the same values Swift does. The patterns anchor to a declaration line
-# (`^[[:space:]]*`), so a doc comment quoting the constant can never be the
-# line the parse picks up.
-FTS_TABLE_NAME="$(sed -n 's/^[[:space:]]*static let tableName = "\([^"]*\)".*/\1/p' "${FTS_SWIFT}" | head -1)"
-FTS_ORD_STRIDE="$(sed -n 's/^[[:space:]]*static let ordStride = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT}" | head -1)"
-FTS_ORD_SHIFT="$(sed -n 's/^[[:space:]]*static let ordShift = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT}" | head -1)"
+# about the same values Swift does. Same comment-stripped source as the guards,
+# and the patterns anchor to a declaration line (`^[[:space:]]*`), so neither a
+# doc comment nor a block comment quoting the constant can be the line the
+# parse picks up.
+FTS_TABLE_NAME="$(sed -n 's/^[[:space:]]*static let tableName = "\([^"]*\)".*/\1/p' "${FTS_SWIFT_CLEAN}" | head -1)"
+FTS_ORD_STRIDE="$(sed -n 's/^[[:space:]]*static let ordStride = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT_CLEAN}" | head -1)"
+FTS_ORD_SHIFT="$(sed -n 's/^[[:space:]]*static let ordShift = \([0-9][0-9]*\).*/\1/p' "${FTS_SWIFT_CLEAN}" | head -1)"
 if [[ -z "${FTS_TABLE_NAME}" || -z "${FTS_ORD_STRIDE}" || -z "${FTS_ORD_SHIFT}" ]]; then
   echo "ERROR: could not read JMDictFTSIndex.tableName/ordStride/ordShift out of ${FTS_SWIFT}." >&2
   exit 1
