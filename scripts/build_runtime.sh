@@ -28,12 +28,21 @@ UPSTREAM="https://github.com/CrispStrobe/CrispASR.git"
 CRISPASR_REF="${CRISPASR_REF:-008a771c57fe285e86727c80e155d5376a9ee44b}"
 BUILD_DIR="build"
 
+# The shipped dylibs must load on the app's deployment target; the floor lives
+# in one place so the build flags and the packaging gate cannot drift.
+# shellcheck source=scripts/lib/macos_floor.sh
+source "${REPO_ROOT}/scripts/lib/macos_floor.sh"
+
 GGML_METAL=ON
+# Release portability: GGML_NATIVE=ON tunes the CPU backend to the build host's
+# chip (-mcpu=native), which can SIGILL on older Apple Silicon. Local dev can
+# opt back in with GGML_NATIVE=ON.
+GGML_NATIVE="${GGML_NATIVE:-OFF}"
 if [[ "${1:-}" == "--cpu" ]]; then
   GGML_METAL=OFF
 fi
 
-echo "==> CrispASR runtime build (GGML_METAL=${GGML_METAL})"
+echo "==> CrispASR runtime build (GGML_METAL=${GGML_METAL}, GGML_NATIVE=${GGML_NATIVE}, floor macOS ${MACOS_FLOOR})"
 
 # 1. Clone + submodules (ggml is a submodule; the CLI also needs c2pa-audio)
 if [[ ! -d "${VENDOR_DIR}" ]]; then
@@ -64,6 +73,14 @@ EXTRA_CMAKE_ARGS=(
   # Embed the Metal shader library into libggml-metal (the default when
   # GGML_METAL is ON) so nothing besides the dylibs needs staging.
   -DGGML_METAL_EMBED_LIBRARY="${GGML_METAL}"
+  # Portability: stamp every Mach-O (and the relink below, which inherits the
+  # scraped link command) with the app's floor instead of the build host's OS.
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_FLOOR}"
+  # Keep the CPU backend on a baseline ISA so older Apple Silicon can't SIGILL.
+  -DGGML_NATIVE="${GGML_NATIVE}"
+  # Propagate -mmacosx-version-min to the Metal compiler for the embedded
+  # shader library; ggml defaults this to empty (= host/SDK version).
+  -DGGML_METAL_MACOSX_VERSION_MIN="${MACOS_FLOOR}"
   # Shared libcrispasr dylib exposing the crispasr_session C ABI.
   -DBUILD_SHARED_LIBS=ON
   -DCRISPASR_BUILD_TESTS=OFF

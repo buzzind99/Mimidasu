@@ -129,6 +129,9 @@ SIGN_IDENTITY="${MAS_IDENTITY}"
 CS_HARDEN=(--timestamp)
 echo "==> Staging runtime"
 stage_runtime "${APP}"
+# The staged copies are what ships: assert they match the floor as well (the
+# pre-build gate above checked the local/ sources they were copied from).
+require_bundled_minos_floor "${APP}"
 stage_notices "${APP}" LICENSE-MAS.md
 strip_app_binary "${APP}"
 

@@ -12,6 +12,11 @@
 #
 # Not executable on its own.
 
+# The floor is owned by macos_floor.sh so the runtime build and this packaging
+# gate share one definition (see also its header).
+# shellcheck source=scripts/lib/macos_floor.sh
+source "${REPO_ROOT}/scripts/lib/macos_floor.sh"
+
 jmdict_artifact_tag() {
   # releaseTag + "." + buildRevision — the artifact name keys on both (see
   # scripts/build_dictionary.sh's ARTIFACT_TAG).
@@ -61,14 +66,105 @@ app_runtime_has_symbols() {
   done
 }
 
-# Fail before spending build time when any runtime artifact is absent. A
-# package without the ASR runtime runs as the labeled mock (Guideline 2.1, app
-# completeness) and one without the dictionary can never start a session, so
-# neither should ever be produced by a packaging step.
+# LC_BUILD_VERSION minos of a Mach-O ("27.0" …); empty for non-Mach-O data
+# such as the bundled VAD .gguf. vtool fails on data files, hence the `|| true`
+# (pipefail would otherwise make an inert file abort the caller).
+#
+# The awk pattern is anchored on the first field, not on a bare `/minos/`: the
+# report opens with the file's path as a header line, so a path containing
+# "minos" used to match that line first, print its empty second field and exit —
+# silently skipping the very file the gate exists to reject. `$1 == "minos"`
+# matches only the version line (`    minos 15.5`).
+macho_minos() {
+  vtool -show-build "$1" 2>/dev/null | awk '$1 == "minos" { print $2; exit }' || true
+}
+
+# True (exit 0) when dotted version $1 is strictly newer than dotted version
+# $2, compared component-wise as numbers ("27.0" is newer than "15.5" but "9.5"
+# is not). Any number of components is accepted.
+version_is_newer() {
+  awk -v actual="$1" -v floor="$2" 'BEGIN {
+    na = split(actual, a, "."); nf = split(floor, f, ".")
+    n = na > nf ? na : nf
+    for (i = 1; i <= n; i++) {
+      av = (i <= na) ? a[i] + 0 : 0
+      fv = (i <= nf) ? f[i] + 0 : 0
+      if (av != fv) exit (av > fv ? 0 : 1)
+    }
+    exit 1
+  }'
+}
+
+# Refuse any Mach-O built for a macOS newer than MACOS_FLOOR: the file passes
+# every presence check, yet dyld rejects it on the floor and the app silently
+# falls back to the mock transcriber. Absent paths are skipped, so a --cpu
+# runtime without the Metal dylib uses the same call as a Metal runtime.
+# Reports each offending file with its actual minos and the fix, then returns 1.
+require_minos_floor() {
+  local f minos violations=0
+  for f in "$@"; do
+    [[ -f "${f}" ]] || continue
+    minos="$(macho_minos "${f}")"
+    [[ -n "${minos}" ]] || continue
+    if version_is_newer "${minos}" "${MACOS_FLOOR}"; then
+      echo "ERROR: ${f}" >&2
+      echo "       is built for macOS ${minos}; the floor is ${MACOS_FLOOR}, so dyld cannot load it there." >&2
+      violations=1
+    fi
+  done
+  if (( violations )); then
+    echo "ERROR: native runtime artifacts exceed the macOS ${MACOS_FLOOR} floor." >&2
+    echo "       Fix: rebuild them with the floor set — scripts/build_runtime.sh passes" >&2
+    echo "       -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_FLOOR}; libdictionary.dylib is rebuilt by" >&2
+    echo "       scripts/build_tokenizer.sh. Then repackage." >&2
+    return 1
+  fi
+  return 0
+}
+
+# The floor has one owner (macos_floor.sh), but project.yml restates it for
+# Xcode's deployment target and nothing else ties the two together: bumping one
+# side alone would leave the gate checking a floor the app is not built for
+# (too low: the app's own Mach-O refuses to launch on the advertised floor; too
+# high: the gate rejects exactly what the app promises). Parsed the way
+# package.sh reads MARKETING_VERSION: first matching single-line setting.
+require_floor_matches_project() {
+  local project_yml="${REPO_ROOT}/project.yml" project_floor
+  if [[ ! -f "${project_yml}" ]]; then
+    echo "ERROR: ${project_yml} not found; cannot verify the macOS deployment target." >&2
+    return 1
+  fi
+  project_floor="$(sed -n 's/^ *MACOSX_DEPLOYMENT_TARGET: *"\([^"]*\)".*/\1/p' "${project_yml}" | head -1 || true)"
+  if [[ -z "${project_floor}" ]]; then
+    echo "ERROR: could not read MACOSX_DEPLOYMENT_TARGET from ${project_yml}; update this guard." >&2
+    return 1
+  fi
+  if [[ "${project_floor}" != "${MACOS_FLOOR}" ]]; then
+    echo "ERROR: macOS floor drift: scripts/lib/macos_floor.sh sets MACOS_FLOOR=${MACOS_FLOOR}," >&2
+    echo "       but project.yml sets MACOSX_DEPLOYMENT_TARGET: \"${project_floor}\"." >&2
+    echo "       Update both (and deploymentTarget.macOS) so the gate checks the floor the app promises." >&2
+    return 1
+  fi
+  return 0
+}
+
+# Fail before spending build time when any runtime artifact is absent, and
+# refuse artifacts built for a newer macOS than the floor. A package without
+# the ASR runtime runs as the labeled mock (Guideline 2.1, app completeness)
+# and one without the dictionary can never start a session, so neither should
+# ever be produced by a packaging step.
 require_runtime_artifacts() {
   local ok=1 artifact_tag
   local crispasr_dir="${REPO_ROOT}/local/frameworks/crispasr"
   local shipped source
+  # Mach-Os to verify against MACOS_FLOOR once presence is settled. The .gguf
+  # is data and drops out of the minos check on its own.
+  local -a minos_candidates=()
+  # Checked first: a drifted floor weakens every result below, so report it
+  # before the artifact diagnostics it would contaminate.
+  if ! require_floor_matches_project; then
+    ok=0
+  fi
   if [[ ! -f "${REPO_ROOT}/local/frameworks/libdictionary.dylib" ]]; then
     echo "ERROR: dictionary runtime not built. Run scripts/build_tokenizer.sh first." >&2
     ok=0
@@ -103,6 +199,9 @@ require_runtime_artifacts() {
         fi
         ok=0
       fi
+      # Missing paths are skipped by require_minos_floor; present ones are
+      # checked below, before staging copies anything.
+      minos_candidates+=("${source}")
     done < <(staged_crispasr_files)
     if [[ -f "${crispasr_dir}/libcrispasr-app.dylib" ]] \
       && ! app_runtime_has_symbols "${crispasr_dir}/libcrispasr-app.dylib"; then
@@ -110,7 +209,41 @@ require_runtime_artifacts() {
       ok=0
     fi
   fi
+  # The dictionary tokenizer dylib ships alongside the runtime and must load on
+  # the same floor. Missing is already reported above; absent paths are skipped.
+  minos_candidates+=("${REPO_ROOT}/local/frameworks/libdictionary.dylib")
+  if ! require_minos_floor ${minos_candidates[@]+"${minos_candidates[@]}"}; then
+    ok=0
+  fi
   (( ok )) || exit 1
+}
+
+# Post-stage gate: the dylibs actually copied into the app bundle must honour
+# the floor too (require_runtime_artifacts checked the local/ sources they came
+# from). The app's own main executable is checked alongside them — it carries
+# Xcode's deployment target as its LC_BUILD_VERSION minos, so it is the last
+# spot where a project.yml/macos_floor.sh drift could turn into an app that
+# launches above the advertised floor. Call after stage_runtime; exits the
+# packaging script on violation.
+require_bundled_minos_floor() {
+  local app="$1"
+  local executable="${app}/Contents/MacOS/Mimidasu"
+  # A staged app always carries its main executable. Absence is only tolerated
+  # when there is no app directory at all (a caller probing a bundle that does
+  # not exist yet); a present app missing its binary is a staging bug, not a
+  # skip, and must not silently narrow this gate to the dylibs alone.
+  if [[ -d "${app}" && ! -f "${executable}" ]]; then
+    echo "ERROR: ${executable} is missing; cannot verify the packaged app's own minos." >&2
+    exit 1
+  fi
+  # Unmatched globs stay literal and are skipped by require_minos_floor.
+  if ! require_minos_floor \
+    "${app}/Contents/Frameworks"/*.dylib \
+    "${app}/Contents/Frameworks/crispasr"/*.dylib \
+    "${executable}"; then
+    echo "ERROR: packaged app ${app} ships Mach-O code above the macOS ${MACOS_FLOOR} floor." >&2
+    exit 1
+  fi
 }
 
 # App Store upload validation rejects any package file that carries the

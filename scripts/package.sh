@@ -129,7 +129,7 @@ Mimidasu — real-time system audio transcriber/translator
 
 ${launch_notes}
 
-Compatibility: Apple Silicon, macOS 15.5+.
+Compatibility: Apple Silicon, macOS ${MACOS_FLOOR}+.
 First run: grant System Audio Recording access (system audio
 capture via a Core Audio process tap); one-time
 translation language-pack download prompt.
@@ -156,6 +156,9 @@ make_dmg() {
 # --- app ---
 build_app Mimidasu Release "${BUILD_DIR}/Mimidasu.app"
 stage_runtime "${BUILD_DIR}/Mimidasu.app"
+# The staged copies are what ships: assert they match the floor as well (the
+# pre-build gate above checked the local/ sources they were copied from).
+require_bundled_minos_floor "${BUILD_DIR}/Mimidasu.app"
 stage_notices "${BUILD_DIR}/Mimidasu.app" LICENSE.md
 stage_readme "${BUILD_DIR}/Mimidasu.app"
 strip_app_binary "${BUILD_DIR}/Mimidasu.app"
