@@ -11,10 +11,12 @@ import Synchronization
 /// staleness key: an app update shipping a new pin stages a *new* file and
 /// stale ones are removed after the next successful promote.
 ///
-/// Sendable by construction: `phases` is the only mutable state, wrapped in
-/// a `Mutex`, and every access happens on the serial `queue` too (see the
-/// `Phase` comment below — the queue is the coalescing point, the mutex
-/// makes the store compiler-checked Sendable).
+/// Sendable by construction: the mutable state is two `Mutex`ed fields —
+/// `phases` and `jmdictIndexDegradation` — and store operations run on the
+/// serial `queue` (see the `Phase` comment below: the queue is the coalescing
+/// point, the mutexes make the store compiler-checked Sendable). The
+/// degradation field is written on the store queue and read from the main
+/// actor, so its mutex is also what makes that cross-actor read safe.
 final class DictionaryStore: Sendable {
     static let shared = DictionaryStore()
 
@@ -392,17 +394,46 @@ final class DictionaryStore: Sendable {
 
     /// Records whether the database this process just adopted or promoted
     /// carries a gloss index **this process can query**, and why not when it
-    /// does not. `isUsable` rather than `isPresent`: an index can be present
-    /// under the current stamp and still fail every query (one built by a
-    /// different SQLite tier), and the search stage will see exactly that, so
-    /// the degradation record has to agree with the stage. The
+    /// does not — but only names the host as the cause when the injected
+    /// `glossIndexAvailable` says this Mac cannot create the index in the
+    /// first place. `isUsable` rather than `isPresent`: an index can be
+    /// present under the current stamp and still fail every query (one built
+    /// by a different SQLite tier), and the search stage will see exactly
+    /// that, so the degradation record has to agree with the stage. On a host
+    /// that *can* create the index, adoption required a usable one and
+    /// promotion built and verified one, so a false re-probe here is a
+    /// transient failure of the probe and records no host-blaming reason. The
     /// `jmdictIndexDegradationReason` this writes is what the advisory
     /// surface publishes — after a session start's preparation and after the
     /// launch-time preparation — because the store is the one place that knows
     /// both the verdict and the host capability behind it.
     private func recordJMDictIndexState(at url: URL) {
-        let degradation = JMDictFTSIndex.isUsable(at: url) ? nil : Self.indexUnavailableReason
+        let degradation = Self.recordedDegradation(
+            usable: JMDictFTSIndex.isUsable(at: url),
+            hostCanBuildIndex: glossIndexAvailable
+        )
         jmdictIndexDegradation.withLock { stored in stored = degradation }
+    }
+
+    /// The reason to record for a prepare's post-hoc verdict, or nil when there
+    /// is none. Only the capability class names the host: on a host that *can*
+    /// create the index, adoption required a usable one and promotion built and
+    /// verified one, so an unusable re-probe is a transient failure of the
+    /// probe — recording `indexUnavailableReason` would pin a host-capability
+    /// verdict on a Mac that just created the index. Pure so the verdict table
+    /// is testable without a transient I/O failure; the caller runs it on the
+    /// store queue.
+    static func recordedDegradation(usable: Bool, hostCanBuildIndex: Bool) -> String? {
+        if usable {
+            return nil
+        }
+        guard !hostCanBuildIndex else {
+            print(
+                "[dictionary-store] gloss index re-probe failed after a verified prepare; not recording host degradation"
+            )
+            return nil
+        }
+        return indexUnavailableReason
     }
 
     /// Runs on the serial queue. Stages a private copy of the artifact's zst

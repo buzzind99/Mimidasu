@@ -510,6 +510,22 @@ extension DictionaryStoreTests {
         #expect(store.jmdictIndexDegradationReason == nil)
     }
 
+    @Test("only a capability-limited host is named when a prepare cannot prove its index")
+    func recordedDegradationBlamesOnlyTheCapabilityClass() {
+        // A usable index is never a degradation, whatever the host can build.
+        #expect(DictionaryStore.recordedDegradation(usable: true, hostCanBuildIndex: true) == nil)
+        #expect(DictionaryStore.recordedDegradation(usable: true, hostCanBuildIndex: false) == nil)
+        // An unusable index on a host that can build one is a transient probe
+        // failure, not the capability limitation the reason text describes: the
+        // prepare just verified the file it is re-probing.
+        #expect(DictionaryStore.recordedDegradation(usable: false, hostCanBuildIndex: true) == nil)
+        // The capability class is the one verdict that names this Mac's SQLite.
+        #expect(
+            DictionaryStore.recordedDegradation(usable: false, hostCanBuildIndex: false)
+                == DictionaryStore.indexUnavailableReason
+        )
+    }
+
     @Test("accepts an entry carrying the most senses the rowid pack can address")
     func jmDictAcceptsTheSenseCountLimit() async throws {
         // At the refusal's edge: 128 senses (ord 0…127) still encode and the
