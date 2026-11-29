@@ -81,9 +81,12 @@ Sidecars off the main flow:
 
 Native runtime: `crispasr/` (`libcrispasr.dylib` + ggml companions +
 `firered-vad.gguf`) and `libdictionary.dylib` — dlopen'd, so the app builds
-and launches before they exist (ASR then runs as a clearly-labeled mock
-driven by real audio). Dev checkouts keep them in `local/frameworks/`;
-packaged apps in `Contents/Frameworks/`. The shipped `libcrispasr.dylib` is
+and launches before they exist. A DEBUG build without a loadable runtime runs
+a clearly labeled mock driven by real audio; a Release build refuses the mock
+— with a resolved model a Start fails with the captured load error, without a
+model the app stays on the `.needsModel` onboarding path. Every native
+artifact is built for the macOS floor (see Host compatibility). Dev checkouts
+keep them in `local/frameworks/`; packaged apps in `Contents/Frameworks/`. The shipped `libcrispasr.dylib` is
 an app-sized relink of the full runtime: its export list is generated from
 the `dlsym` calls in `CrispASRLibrary`, so `-dead_strip` drops every unused
 ASR/TTS backend while the full dylib stays in `local/frameworks/crispasr`
@@ -160,10 +163,14 @@ for the CLI and dev builds.
   pause flush — the flush final lands through the normal final path) →
   poll timer → translation drain.
 - `ASREngine` protocol + factory: CrispASR when the runtime and model
-  resolve, otherwise the labeled mock transcriber (finals only, RMS-gated,
-  randomized speech cadence). The factory holds a path-keyed warm-engine
-  cache, a `retired` latch, and a runtime-poison latch for a leaked
-  `close()`; a quit-time shutdown frees the VAD cache.
+  resolve. The factory returns an `ASREngineBuild` — the engine plus the real
+  `ASREngineError` a stand-in replaces — so a load failure is never silently
+  swallowed. A `FallbackPolicy` decides the fallback: DEBUG keeps the labeled
+  mock transcriber (finals only, RMS-gated, randomized speech cadence) and
+  records why; Release builds refuse it, so `begin` throws the captured
+  `dlerror` before any capture starts. The factory also holds a path-keyed
+  warm-engine cache, a `retired` latch, and a runtime-poison latch for a
+  leaked `close()`; a quit-time shutdown frees the VAD cache.
 
 ### SentenceBuffer (`Session/`)
 - One final = one sentence: each ASR final is emitted immediately as exactly
@@ -426,10 +433,16 @@ for the CLI and dev builds.
   that survive both (names, rare ideographs, bare Latin) render
   self-transcribed and unannotated.
 - **Fail-soft / readiness:** text rendering and lookups fail soft when an
-  artifact is missing, but starting a session awaits
-  `ensureDictionaryReady` — both databases must be adopted or built, and a
-  failed build fails the start visibly (pressing Start retries). Launch
-  also kicks both prepares opportunistically.
+  artifact is missing. Starting a session awaits `ensureDictionaryReady` —
+  both databases must be adopted or built, and a failed install fails the
+  start visibly (pressing Start retries) with a **"Dictionary unavailable"**
+  card that names the dictionary and host, never a session/capture failure.
+  The *derived* gloss-index build is not part of that gate for the
+  host-capability class: a host whose SQLite cannot create the index promotes
+  the database index-less, Start proceeds, and a standing advisory reports
+  that search is unavailable (see Dictionary search). Launch also kicks both
+  prepares opportunistically and publishes the same advisory when it
+  discovers the degradation.
 - **Lookup data:** pinned JMDict_Extended (`1.4.1-auto-release-2026-09-01`)
   + JMnedict (`3.6.2+20260914172325`), build revision 7. The pins live in
   `Dictionary/JMDictPin.swift` and are asserted by
@@ -449,14 +462,22 @@ for the CLI and dev builds.
   `build/prepared/dictionaries` instead), where preparation additionally
   derives a contentless
   **FTS5 trigram index over glosses** (rowid-packed by entry, promoted
-  only after a smoke probe) — derived, never bundled; a debug-only
+  only after a smoke probe) — derived, never bundled. The index declaration
+  is resolved at runtime: the pinned tokenizer options (`case_sensitive 0`,
+  `remove_diacritics 0`) when the linked SQLite accepts them, otherwise the
+  fallback `trigram case_sensitive 0` clause, chosen by executing the
+  declaration in an in-memory database (never by version arithmetic). A host
+  that can create neither declaration still installs the database, with a
+  recorded degradation reason instead of a failed install. A debug-only
   `jmdict-<tag>.<rev>.dev.sqlite` (the build script's index-carrying
   intermediate in `build/`, which debug checkouts and the live tests
-  resolve) sits outside the prepared directory and so is never swept.
+  resolve; the script picks its tokenizer clause by probing the host
+  `sqlite3`) sits outside the prepared directory and so is never swept.
 - **Prepared-JMDict handle:** `Dictionary/PreparedJMDict` owns the resolution
   order (DEBUG `MIMIDASU_JMDICT` → prepared destination → DEBUG checkout),
-  the adoption verdict (current gloss index, or a host that cannot build one),
-  the gloss-capability fact, and the typed open shared by Search and Lookup.
+  the adoption verdict (current gloss index, or a host that cannot build one —
+  in which case the install records a degradation reason), the
+  gloss-capability fact, and the typed open shared by Search and Lookup.
   `DictionaryStore` keeps prepare/decompress/index/smoke/sweep and delegates
   its resolver; each engine still owns its own read-only connection and
   `resolveDatabase:` test seam. The gloss stage runs only when the opened
@@ -597,7 +618,10 @@ for the CLI and dev builds.
   converts a fully-consumed spelling (`tabetai`) to たべたい and
   lemmatizes the result) → a
   **gloss stage** over the FTS5 trigram index (Latin queries ≥3 chars,
-  scope-filtered in SQL via rowid bounds). Candidate construction covers
+  scope-filtered in SQL via rowid bounds; skipped when the opened database
+  reports no usable index — a host that cannot build one, or a launch that
+  degraded, with the standing search advisory explaining it). Candidate
+  construction covers
   kana/katakana mirrors, fully-consumed romaji conversions plus
   trailing-onset expansion (`mak` → まか…まこ), literal digit/Latin
   spellings, script-switch prefixes, and the bundled case index
@@ -767,8 +791,9 @@ for the CLI and dev builds.
   there is no queued mid-session switch. Completing a Settings download
   auto-selects (engines are built per session; the path-keyed warm-up
   re-arms on the new model so the next start loads it hot). No resolvable
-  model → `.needsModel` and onboarding; no usable native runtime → the
-  labeled mock transcriber.
+  model → `.needsModel` and onboarding; a resolved model whose native runtime
+  cannot load fails Start with the captured error in Release (DEBUG runs the
+  labeled mock and records the reason).
 
 ### Onboarding
 - First launch with no verified model swaps the main shell for
@@ -814,7 +839,8 @@ for the CLI and dev builds.
   `RetranslatePlan` / `Session` / `SessionLifecycle` / `TapLookup` /
   `Translation`) — `Presentation` owns the overlay master switch, export,
   and the capture-warning cards; `Session` owns the start surface (guards,
-  failure freeze, the phase-race guard where a `stop` during `begin` tears
+  failure freeze, the dictionary-vs-session failure-card split, the
+  phase-race guard where a `stop` during `begin` tears
   down whatever `begin` brought up, and the guard that drops a start failure
   landing after a raced teardown so it can't resurrect `.failed`),
   pause-span accounting and the resume/rebuild path, and stop; the quit-time
@@ -1175,7 +1201,48 @@ system-audio recording grants persist; `scripts/notarize.sh` re-packages
 with a Developer ID identity and notarizes. `scripts/package_mas.sh`
 builds the sandboxed Mac App Store pkg. Shared staging
 (`scripts/lib/staging.sh`) hard-fails when the ASR runtime, dictionary
-dylib, or bundled dictionary data is missing.
+dylib, or bundled dictionary data is missing, and when `project.yml`'s
+deployment target drifts from the floor or any bundled Mach-O (nested
+dylibs and the main executable) reports a `minos` above it.
+
+## Host compatibility (macOS floor)
+
+The shipped floor is **macOS 15.5 on Apple Silicon**, and it is enforced
+rather than assumed: nothing about the app may depend on the machine that
+built it.
+
+- **One floor constant:** `scripts/lib/macos_floor.sh` (`MACOS_FLOOR=15.5`)
+  is the single source of truth. `project.yml`'s `MACOSX_DEPLOYMENT_TARGET`
+  must match it, and the packaging gate fails on drift.
+- **Native artifacts are built for it:** `scripts/build_runtime.sh` configures
+  CMake with `CMAKE_OSX_DEPLOYMENT_TARGET` and
+  `GGML_METAL_MACOSX_VERSION_MIN` at the floor and `GGML_NATIVE=OFF` (baseline
+  CPU ISA, no `-mcpu=native`), so no shipped dylib carries the builder's
+  `minos` or chip tuning. The app-sized relink inherits the link flags, and
+  the dictionary tokenizer dylib's own `minos` (Rust default, 11.0) is below
+  the floor.
+- **Packaging refuses violations:** `require_runtime_artifacts` checks every
+  staged runtime dylib plus `libdictionary.dylib` before any copy, and
+  `require_bundled_minos_floor` re-checks the built bundle (nested dylibs and
+  the main executable). A violating file names its actual `minos` and stops
+  the package.
+- **Host SQLite is a capability, not a version check:** the FTS5 gloss-index
+  declaration is probed by execution (`SQLiteDatabase.accepts` /
+  `supportsTrigramDiacriticPin`), so a Mac whose system SQLite predates the
+  pinned trigram option installs an index-less (fallback or degraded)
+  dictionary instead of failing the session. No OS/version string decides
+  behaviour.
+- **Availability-gated OS features:** Apple Intelligence high-fidelity
+  translation is behind `#available`/`LanguageAvailability` probes (see
+  Translation), and the deployment target makes any unguarded newer-OS API a
+  compile error.
+- **Metal shaders are compiled on the user's machine:** `GGML_METAL_EMBED_LIBRARY`
+  embeds MSL source (no metallib is built), so the shader library cannot
+  carry the builder's OS version; the deployment-target flag is kept for
+  configurations that do build a metallib.
+- **Verified per host, not per build machine:** Core Audio TCC behaviour on
+  the floor OS and the runtime-compiled Metal path are checked by running the
+  packaged app on that OS, not inferred from the build host.
 
 ## Dependencies
 
