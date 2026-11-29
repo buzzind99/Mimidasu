@@ -283,6 +283,40 @@ struct ToastCenterTests {
         #expect(spy.pendingCount == 3, "the dropped card's timer was cancelled too")
     }
 
+    @Test("the cap evicts the oldest non-standing card, never a standing one")
+    func capKeepsStandingCard() {
+        let spy = ManualScheduler()
+        let center = makeSUT(scheduler: spy)
+
+        center.post(
+            key: "advisory", style: .yellowPersistent, title: "Advisory", body: "standing",
+            isClosable: true, isStanding: true
+        )
+        for key in ["b", "c", "d"] {
+            center.post(key: key, style: .yellowAuto, title: key, body: key)
+        }
+
+        #expect(
+            center.toasts.map(\.key) == ["d", "c", "advisory"],
+            "the oldest transient card left; the standing condition stayed"
+        )
+        #expect(spy.pendingCount == 2, "the evicted transient's timer was cancelled")
+    }
+
+    @Test("the hard cap still bounds a stack of only standing cards")
+    func capBoundsAllStandingStack() {
+        let spy = ManualScheduler()
+        let center = makeSUT(scheduler: spy)
+
+        for key in ["a", "b", "c", "d"] {
+            center.post(
+                key: key, style: .yellowPersistent, title: key, body: key, isStanding: true
+            )
+        }
+
+        #expect(center.toasts.map(\.key) == ["d", "c", "b"], "the oldest standing card falls out")
+    }
+
     // MARK: - dismiss / clearAll
 
     @Test("dismiss removes the card with the key and cancels its timer")
@@ -323,6 +357,42 @@ struct ToastCenterTests {
 
         #expect(center.toasts.isEmpty)
         #expect(spy.pendingCount == 0)
+    }
+
+    @Test("clearAll keeps standing cards and cancels only the session-scoped timers")
+    func clearAllKeepsStandingCards() {
+        let spy = ManualScheduler()
+        let center = makeSUT(scheduler: spy)
+
+        center.post(
+            key: "advisory", style: .yellowPersistent, title: "Advisory", body: "standing",
+            isClosable: true, isStanding: true
+        )
+        center.post(key: "transient", style: .yellowAuto, title: "T", body: "one")
+        #expect(spy.pendingCount == 1, "only the transient card armed a timer")
+
+        center.clearAll()
+
+        #expect(center.toasts.map(\.key) == ["advisory"], "the standing condition survives teardown")
+        #expect(spy.pendingCount == 0, "the transient card's timer was cancelled")
+
+        spy.firePending()
+
+        #expect(center.toasts.map(\.key) == ["advisory"], "no stale firing removed the advisory")
+    }
+
+    @Test("a standing card never arms an auto-dismiss, even on a transient style")
+    func standingNeverAutoDismisses() {
+        let spy = ManualScheduler()
+        let center = makeSUT(scheduler: spy)
+
+        center.post(
+            key: "advisory", style: .yellowAuto, title: "Advisory", body: "standing",
+            isStanding: true
+        )
+
+        #expect(spy.pendingCount == 0, "a standing card has nothing to expire")
+        #expect(center.toasts.count == 1)
     }
 
     // MARK: - Actions

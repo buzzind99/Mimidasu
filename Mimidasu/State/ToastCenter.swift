@@ -116,7 +116,10 @@ final class ToastCenter {
     /// Auto-dismiss delay for auto-dismissing cards — yellow-auto and plain
     /// info summaries (timer resets when the same key re-fires).
     static let autoDismissDelay: Duration = .seconds(6)
-    /// Stack cap; the oldest card is dropped beyond this.
+    /// Stack cap; the oldest non-standing card is dropped beyond this. A
+    /// standing card only falls out when every card on the stack is standing,
+    /// because the cap cannot be allowed to forget a process-lifetime
+    /// condition the user still has.
     static let maxVisible = 3
 
     private let autoDismissAfter: Duration
@@ -137,7 +140,7 @@ final class ToastCenter {
     /// it as a content update rather than a remove+insert — and its
     /// auto-dismiss timer reset. `isClosable` nil resolves per style and
     /// payload (`defaultIsClosable`). `isStanding` marks a condition the
-    /// session-teardown sweep must leave up.
+    /// session-teardown sweep must leave up and that must never auto-dismiss.
     func post(
         key: String, style: Style, title: String, body: String, action: Action? = nil,
         progress: ToastProgress? = nil, isClosable: Bool? = nil, isStanding: Bool = false
@@ -159,10 +162,21 @@ final class ToastCenter {
             toasts.insert(toast, at: 0)
         }
         if toasts.count > Self.maxVisible {
-            for overflow in toasts[Self.maxVisible...] {
-                timers.removeValue(forKey: overflow.key)?()
+            // Standing cards state a condition the session did not change, so
+            // the cap evicts the oldest non-standing card first and only falls
+            // back to the oldest standing one when every card is standing.
+            while toasts.count > Self.maxVisible,
+                  let index = toasts.lastIndex(where: { toast in !toast.isStanding })
+            {
+                timers.removeValue(forKey: toasts[index].key)?()
+                toasts.remove(at: index)
             }
-            toasts.removeSubrange(Self.maxVisible...)
+            if toasts.count > Self.maxVisible {
+                for overflow in toasts[Self.maxVisible...] {
+                    timers.removeValue(forKey: overflow.key)?()
+                }
+                toasts.removeSubrange(Self.maxVisible...)
+            }
         }
         scheduleAutoDismiss(of: toast)
     }
@@ -199,10 +213,12 @@ final class ToastCenter {
     /// on the toast's `id`; the guard is defense-in-depth — the timer is
     /// always cancelled before a replacement is scheduled, so a stale firing
     /// should not occur, and with the replaced card's id preserved a late
-    /// fire would simply be a correct dismissal.
+    /// fire would simply be a correct dismissal. A standing card never arms
+    /// one: the session-teardown sweep leaves it alone, so an expiry would
+    /// be the one path that could silently forget a standing condition.
     private func scheduleAutoDismiss(of toast: Toast) {
         timers.removeValue(forKey: toast.key)?()
-        guard toast.autoDismisses else { return }
+        guard toast.autoDismisses, !toast.isStanding else { return }
         timers[toast.key] = scheduler(autoDismissAfter) { [weak self] in
             self?.dismiss(id: toast.id)
         }
