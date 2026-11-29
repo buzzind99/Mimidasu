@@ -281,6 +281,15 @@ extension AppModel {
         )
     }
 
+    /// Why the installed JMDict database cannot answer gloss search on this
+    /// host, or nil when it can. The reference window's search surface reads it
+    /// at creation so an empty result can name the degraded index instead of
+    /// reading as a truthful "no matches"; the standing advisory in the main
+    /// window explains the same condition app-wide.
+    var dictionarySearchDegradedReason: String? {
+        dictionaryPreparation.jmdictSearchDegradation()
+    }
+
     /// A dictionary artifact became usable: on its first readiness this
     /// process, drop any segment renders computed without it and bump the
     /// observable revision so mounted transcript rows rebuild (their

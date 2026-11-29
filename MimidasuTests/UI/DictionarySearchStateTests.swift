@@ -477,6 +477,49 @@ struct DictionarySearchStateTests {
     }
 }
 
+/// The degraded-host cases read the store verdict once, at creation:
+/// their own extension keeps the main type body inside the size budget.
+private extension DictionarySearchStateTests {
+
+    // MARK: - Degraded host
+
+    @Test("a degraded gloss index leaves the search state explaining why it cannot answer")
+    func degradedGlossIndexCarriesTheReason() {
+        let reason = "this Mac's SQLite cannot create the search index (macOS 15.5, SQLite 3.34.0)"
+        let state = makeStateWithGate(reason: reason)
+
+        #expect(
+            state.searchIndexUnavailableReason == reason,
+            "the window names the missing search stage instead of showing a bare denial"
+        )
+    }
+
+    @Test("a healthy gloss index leaves the search state with no degraded note")
+    func healthyGlossIndexHasNoReason() {
+        let state = makeStateWithGate(reason: nil)
+
+        #expect(state.searchIndexUnavailableReason == nil)
+    }
+
+    /// A search state over a throwaway path with the store verdict injected:
+    /// the state never searches here, it only reads the verdict at creation.
+    private func makeStateWithGate(reason: String?) -> DictionarySearchState {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-search-degraded-\(UUID().uuidString).sqlite")
+        let model = AppModel(
+            favorites: isolatedFavorites(),
+            archive: isolatedArchive(),
+            dictionarySearch: DictionarySearchEngine(resolveDatabase: { missing })
+        )
+        model.dictionaryPreparation = DictionaryPreparation(
+            prepare: { URL(fileURLWithPath: "/tmp/ipadic.dic") },
+            prepareJMDict: { URL(fileURLWithPath: "/tmp/jmdict.sqlite") },
+            jmdictSearchDegradation: { reason }
+        )
+        return DictionarySearchState(model: model)
+    }
+}
+
 /// Stand-ins for pager results, where only the `entSeq` identity and the list
 /// position matter. File-scope (shared with the split-out pager file) so they
 /// grow no type body.

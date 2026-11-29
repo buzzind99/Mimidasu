@@ -28,6 +28,9 @@ struct DictionarySearchView: View {
             if state.filtersExpanded {
                 filterPanel
             }
+            if let reason = state.searchIndexUnavailableReason {
+                searchUnavailableNote(reason)
+            }
             results
         }
         .padding(14)
@@ -226,6 +229,22 @@ struct DictionarySearchView: View {
 
     private var hintCard: some View {
         messageCard("Search the dictionary — try 負ける · makeru · lose · mak")
+    }
+
+    /// This host cannot build a usable gloss index, so the gloss stage is off
+    /// and English-meaning queries cannot answer. Say it where the search
+    /// happens: the main window's standing advisory is not visible from this
+    /// reference window, and a bare "No matches" would present a missing search
+    /// stage as a truthful answer.
+    private func searchUnavailableNote(_ reason: String) -> some View {
+        Text(
+            "English-meaning search is unavailable: \(reason). "
+                + "Headword and reading lookups still work."
+        )
+        .font(.system(size: 11))
+        .foregroundStyle(Theme.dotYellow)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Infrastructure failure — never "no matches", which would claim the

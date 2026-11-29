@@ -112,6 +112,12 @@ final class DictionarySearchState {
     /// card, never as "no matches" — a dictionary that failed to open is not
     /// an answer.
     private(set) var fault: DictionaryError?
+    /// Why English-gloss search is unavailable on this host, or nil when it
+    /// works. Captured at creation from the dictionary store's verdict: a host
+    /// whose SQLite cannot build a usable gloss index still answers headword
+    /// and reading lookups, so the view names the limitation instead of
+    /// letting an empty result read as a truthful "no matches".
+    let searchIndexUnavailableReason: String?
     /// Results dropped by the generation guard — the guard's observable half,
     /// the same contract `FavoritesLookupState.discardedLandings` offers.
     private(set) var discardedLandings = 0
@@ -134,6 +140,7 @@ final class DictionarySearchState {
         // A passed-in handle is test-only; production takes a fresh one.
         lookupState = FavoritesLookupState(lookup: lookup ?? JMDictLookup())
         prepareDictionary = { model.prepareDictionaries() }
+        searchIndexUnavailableReason = model.dictionarySearchDegradedReason
     }
 
     private func queryChanged(to newValue: String) {
