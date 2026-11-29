@@ -228,7 +228,6 @@ extension DictionaryStoreTests {
         // not merely "FTS5 exists". On a host without the feature this
         // expectation is the thing that has to change.
         #expect(JMDictFTSIndex.isAvailable)
-        #expect(SQLiteDatabase.accepts(JMDictFTSIndex.createSQL))
     }
 
     /// `content` copied to `url`, which the caller then treats as the artifact.

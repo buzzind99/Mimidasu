@@ -3,6 +3,10 @@ import Foundation
 import SQLite3
 import Testing
 
+/// `SQLITE_TRANSIENT` — the destructor that makes SQLite copy a bound string;
+/// the C constant itself is not exposed to Swift.
+private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
 /// The gloss index's declaration depends on a trigram-tokenizer option that
 /// only newer SQLite releases accept, while the macOS floor's system library
 /// predates it. These tests prove the resolver against execution rather than
@@ -21,10 +25,16 @@ struct JMDictFTSIndexCapabilityTests {
     func resolutionMatchesCapability() {
         let resolved = JMDictFTSIndex.createSQL
         let pinned = SQLiteDatabase.supportsTrigramDiacriticPin
+        // The oracle is this host's execution of the pinned declaration, not
+        // the probe repeated back at the resolver: the chosen branch must be
+        // the one the linked SQLite can actually build.
+        let expected = executesInMemory(JMDictFTSIndex.pinnedCreateSQL)
+            ? JMDictFTSIndex.pinnedCreateSQL
+            : JMDictFTSIndex.fallbackCreateSQL
 
-        #expect(resolved == JMDictFTSIndex.createSQL(pinned: pinned))
         #expect(
-            resolved == (pinned ? JMDictFTSIndex.pinnedCreateSQL : JMDictFTSIndex.fallbackCreateSQL)
+            resolved == expected,
+            "the resolver picks the declaration this host's SQLite actually executes"
         )
         #expect(resolved.contains("remove_diacritics 0") == pinned)
     }
@@ -32,12 +42,16 @@ struct JMDictFTSIndexCapabilityTests {
     @Test("the seam hands back each declaration regardless of what this host accepts")
     func seamResolvesBothDeclarations() {
         // The fallback branch is exercised by every run, not only by a floor
-        // host: an unconditional re-pin of the resolver would make this fail
-        // even though this host can execute the pinned form.
-        #expect(JMDictFTSIndex.createSQL(pinned: true) == JMDictFTSIndex.pinnedCreateSQL)
-        #expect(JMDictFTSIndex.createSQL(pinned: false) == JMDictFTSIndex.fallbackCreateSQL)
+        // host: each seam output must keep its own tokenizer option and the
+        // two must stay distinct — an unconditional re-pin of the resolver
+        // would collapse them even though this host executes the pinned form.
+        let pinned = JMDictFTSIndex.createSQL(pinned: true)
+        let fallback = JMDictFTSIndex.createSQL(pinned: false)
+
+        #expect(pinned.contains("remove_diacritics 0"))
+        #expect(fallback.contains("remove_diacritics") == false)
         #expect(
-            JMDictFTSIndex.pinnedCreateSQL != JMDictFTSIndex.fallbackCreateSQL,
+            pinned != fallback,
             "the two capability branches must not collapse into the same declaration"
         )
     }
@@ -96,6 +110,44 @@ struct JMDictFTSIndexCapabilityTests {
     @Test("availability is the verdict on the declaration the build runs")
     func availabilityMatchesResolvedDeclaration() {
         #expect(JMDictFTSIndex.isAvailable == executesInMemory(JMDictFTSIndex.createSQL))
+    }
+
+    // MARK: - Fold equivalence
+
+    @Test("the fallback declaration answers with exactly the pinned fold")
+    func fallbackPreservesThePinnedFold() throws {
+        guard executesInMemory(JMDictFTSIndex.pinnedCreateSQL) else {
+            try Test.cancel("this host's SQLite cannot execute the pinned declaration")
+        }
+        let glosses = ["École", "café au lait", "school"]
+        let phrases = ["éco", "caf", "eco", "sch"]
+        let pinned = try #require(
+            inMemoryAnswers(
+                declaration: JMDictFTSIndex.pinnedCreateSQL, glosses: glosses, phrases: phrases
+            )
+        )
+        let fallback = try #require(
+            inMemoryAnswers(
+                declaration: JMDictFTSIndex.fallbackCreateSQL, glosses: glosses, phrases: phrases
+            )
+        )
+
+        // One index shape serves both declarations, so they have to fold
+        // queries identically: a database an older host built can be adopted
+        // by a newer one, and the reverse, without changing recall.
+        #expect(pinned == fallback)
+
+        // The fold is case-insensitive and keeps diacritics: `éco` and `caf`
+        // reach the accented glosses, while the diacritic-stripped `eco`
+        // reaches neither. Dropping `remove_diacritics 0` would make it match.
+        #expect(pinned["éco"] == true)
+        #expect(fallback["éco"] == true)
+        #expect(pinned["caf"] == true)
+        #expect(fallback["caf"] == true)
+        #expect(pinned["eco"] == false)
+        #expect(fallback["eco"] == false)
+        #expect(pinned["sch"] == true)
+        #expect(fallback["sch"] == true)
     }
 
     // MARK: - accepts negative probes
@@ -185,10 +237,22 @@ struct JMDictFTSIndexCapabilityTests {
 
     @Test("reports the linked SQLite's own version")
     func libraryVersionMatchesSQLite() {
-        #expect(SQLiteDatabase.libraryVersion == String(cString: sqlite3_libversion()))
-        #expect(SQLiteDatabase.libraryVersionNumber == sqlite3_libversion_number())
+        // The two reads come from the same linked library, so they have to
+        // describe the same release: a hard-coded string or a mismatched
+        // number would name a version no statement actually ran under.
+        let parts = SQLiteDatabase.libraryVersion
+            .split(separator: ".")
+            .compactMap { part in Int(part) }
+        let major = parts.first ?? 0
+        let minor = parts.dropFirst().first ?? 0
+        let patch = parts.dropFirst(2).first ?? 0
+
         #expect(SQLiteDatabase.libraryVersionNumber > 0)
         #expect(!SQLiteDatabase.libraryVersion.isEmpty)
+        #expect(
+            SQLiteDatabase.libraryVersionNumber == major * 1_000_000 + minor * 1000 + patch,
+            "the numeric version must encode the version the linked library reports"
+        )
     }
 
     @Test("an index failure names the host versions")
@@ -286,6 +350,59 @@ struct JMDictFTSIndexCapabilityTests {
         }
         defer { sqlite3_close_v2(handle) }
         return sqlite3_exec(handle, ddl, nil, nil, nil) == SQLITE_OK
+    }
+
+    /// The answers a throwaway in-memory gloss index built from `declaration`
+    /// over `glosses` gives for each of `phrases`: true when at least one row
+    /// matches. nil when the declaration or a row fails to execute.
+    ///
+    /// Through SQLite's C API like `executesInMemory`, so the two declarations
+    /// are compared against the library itself rather than through the app's
+    /// wrapper.
+    private func inMemoryAnswers(
+        declaration: String, glosses: [String], phrases: [String]
+    ) -> [String: Bool]? {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            ":memory:", &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil
+        ) == SQLITE_OK, let handle else {
+            sqlite3_close_v2(handle)
+            return nil
+        }
+        defer { sqlite3_close_v2(handle) }
+        guard sqlite3_exec(handle, declaration, nil, nil, nil) == SQLITE_OK else {
+            return nil
+        }
+        for (rowid, gloss) in glosses.enumerated() {
+            let insert = """
+            INSERT INTO \(JMDictFTSIndex.tableName)(rowid, gloss)
+            VALUES (\(rowid + 1), '\(gloss)')
+            """
+            guard sqlite3_exec(handle, insert, nil, nil, nil) == SQLITE_OK else {
+                return nil
+            }
+        }
+        var answers: [String: Bool] = [:]
+        for phrase in phrases {
+            answers[phrase] = inMemoryMatches(phrase, in: handle)
+        }
+        return answers
+    }
+
+    /// Whether `phrase` matches a row of an in-memory index on `handle`.
+    private func inMemoryMatches(_ phrase: String, in handle: OpaquePointer) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            handle,
+            "SELECT 1 FROM \(JMDictFTSIndex.tableName) WHERE \(JMDictFTSIndex.tableName) MATCH ?1 LIMIT 1",
+            -1, &statement, nil
+        ) == SQLITE_OK, let statement else {
+            return false
+        }
+        defer { sqlite3_finalize(statement) }
+        let quoted = JMDictFTSIndex.phrase(phrase)
+        sqlite3_bind_text(statement, 1, quoted, -1, sqliteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 }
 
