@@ -247,23 +247,245 @@ require_minos_floor() {
 # Xcode's deployment target and nothing else ties the two together: bumping one
 # side alone would leave the gate checking a floor the app is not built for
 # (too low: the app's own Mach-O refuses to launch on the advertised floor; too
-# high: the gate rejects exactly what the app promises). Parsed the way
-# package.sh reads MARKETING_VERSION: first matching single-line setting.
+# high: the gate rejects exactly what the app promises).
+#
+# Every deployment-target spelling is read, not just the first, because
+# XcodeGen lets targets and settings override the project-level value:
+#   MACOSX_DEPLOYMENT_TARGET: <value>   (double/single/unquoted, block or flow)
+#   deploymentTarget:\n  macOS: <value>  (project options and per-target)
+#   deploymentTarget.macOS: <value>     (dotted key, including longer paths)
+# Every extracted value must exactly equal MACOS_FLOOR (string compare, so
+# "15.50" is drift), and any value that cannot be read as a numeric version
+# fails the guard: a YAML alias/anchor, a flow mapping with no inline value, or
+# an unknown shape must never pass as "nothing to check". A file with no
+# deployment-target key at all also fails.
+#
+# Comments are ignored (quote-aware, so a commented-out drift line is inert).
+# This is a line-oriented reader, not a YAML parser: it understands the
+# spellings above plus CRLF, but not block scalars or keys written inside
+# quoted scalars, and a YAML alias/anchor value fails closed instead of being
+# resolved.
 require_floor_matches_project() {
-  local project_yml="${REPO_ROOT}/project.yml" project_floor
+  local project_yml="${REPO_ROOT}/project.yml"
   if [[ ! -f "${project_yml}" ]]; then
     echo "ERROR: ${project_yml} not found; cannot verify the macOS deployment target." >&2
     return 1
   fi
-  project_floor="$(sed -n 's/^ *MACOSX_DEPLOYMENT_TARGET: *"\([^"]*\)".*/\1/p' "${project_yml}" | head -1 || true)"
-  if [[ -z "${project_floor}" ]]; then
-    echo "ERROR: could not read MACOSX_DEPLOYMENT_TARGET from ${project_yml}; update this guard." >&2
+  if [[ ! -r "${project_yml}" ]]; then
+    echo "ERROR: ${project_yml} is not readable; cannot verify the macOS deployment target." >&2
     return 1
   fi
-  if [[ "${project_floor}" != "${MACOS_FLOOR}" ]]; then
-    echo "ERROR: macOS floor drift: scripts/lib/macos_floor.sh sets MACOS_FLOOR=${MACOS_FLOOR}," >&2
-    echo "       but project.yml sets MACOSX_DEPLOYMENT_TARGET: \"${project_floor}\"." >&2
-    echo "       Update both (and deploymentTarget.macOS) so the gate checks the floor the app promises." >&2
+  local kind lineno detail where matched=0 failed=0
+  while IFS=$'\t' read -r kind lineno detail where; do
+    case "${kind}" in
+      VALUE)
+        matched=$((matched + 1))
+        if [[ "${detail}" != "${MACOS_FLOOR}" ]]; then
+          echo "ERROR: macOS floor drift: scripts/lib/macos_floor.sh sets MACOS_FLOOR=${MACOS_FLOOR}," >&2
+          echo "       but ${project_yml}:${lineno} sets ${where:-a macOS deployment target} to \"${detail}\"." >&2
+          failed=1
+        fi
+        ;;
+      PROBLEM)
+        echo "ERROR: ${project_yml}:${lineno}: ${detail}" >&2
+        failed=1
+        ;;
+      NO_MATCH) ;;
+      *)
+        echo "ERROR: ${project_yml}: unreadable floor-guard record \"${kind}\"; update this guard." >&2
+        failed=1
+        ;;
+    esac
+  done < <(tr -d '\r' < "${project_yml}" | awk '
+    BEGIN {
+      SQ = sprintf("%c", 39)
+      DQ = "\""
+      pending_indent = -1
+      values = 0
+    }
+    function trim(s) {
+      sub(/^[ \t]+/, "", s)
+      sub(/[ \t]+$/, "", s)
+      return s
+    }
+    # Drop a YAML comment: "#" starts one at line start or after whitespace,
+    # except inside a quoted scalar (quoted values keep their # characters).
+    function strip_comment(s,   i, n, c, q, out, prev) {
+      n = length(s); q = ""; out = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          out = out c
+          if (c == q) q = ""
+          continue
+        }
+        if (c == DQ || c == SQ) { q = c; out = out c; continue }
+        if (c == "#") {
+          prev = (i == 1) ? "" : substr(s, i - 1, 1)
+          if (prev == "" || prev == " " || prev == "\t") break
+        }
+        out = out c
+      }
+      return out
+    }
+    function indent_of(s,   i) {
+      for (i = 1; i <= length(s); i++) {
+        if (substr(s, i, 1) != " " && substr(s, i, 1) != "\t") return i - 1
+      }
+      return length(s)
+    }
+    function is_boundary(c) {
+      return c == "" || c == " " || c == "\t" || c == "{" || c == "," || c == "[" || c == "."
+    }
+    function is_dotted(v) {
+      return v ~ /^[0-9]+(\.[0-9]+)*$/
+    }
+    function problem(lineno, msg) {
+      printf "PROBLEM\t%d\t%s\n", lineno, msg
+    }
+    function emit_version(lineno, v, label) {
+      printf "VALUE\t%d\t%s\t%s\n", lineno, v, label
+      values++
+    }
+    # Parse a YAML scalar starting at rest (the text after the key colon).
+    # Sets parsed_value / parsed_error; flow punctuation ends a plain scalar.
+    function parse_scalar(rest,   s, q, c, n, i) {
+      parsed_value = ""; parsed_error = ""
+      s = rest
+      sub(/^[ \t]+/, "", s)
+      if (s == "") { parsed_error = "has no inline value"; return }
+      c = substr(s, 1, 1)
+      if (c == DQ || c == SQ) {
+        i = index(substr(s, 2), c)
+        if (i == 0) { parsed_error = "has an unterminated quoted value"; return }
+        parsed_value = substr(s, 2, i - 1)
+        return
+      }
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "," || c == "}") { s = substr(s, 1, i - 1); break }
+      }
+      parsed_value = trim(s)
+      if (parsed_value == "") parsed_error = "has no inline value"
+    }
+    function emit_parsed(lineno, label) {
+      if (parsed_error != "") {
+        problem(lineno, label " " parsed_error)
+      } else if (!is_dotted(parsed_value)) {
+        problem(lineno, label " value " parsed_value " is not a numeric version")
+      } else {
+        emit_version(lineno, parsed_value, label)
+      }
+    }
+    # A flow-mapping deployment target ({ macOS: "15.5" }): read its macOS key.
+    function parse_flow_macos(rest,   s, from, p, prev, scan_at) {
+      s = rest
+      sub(/^[ \t]*\{/, "", s)
+      from = 1
+      while (from <= length(s)) {
+        p = index(substr(s, from), "macOS")
+        if (p == 0) break
+        p = from + p - 1
+        prev = (p == 1) ? "" : substr(s, p - 1, 1)
+        scan_at = p + 5
+        if (is_boundary(prev) && match(substr(s, scan_at), /^[ \t]*:/)) {
+          parse_scalar(substr(s, scan_at + RLENGTH))
+          return
+        }
+        from = p + 5
+      }
+      parsed_value = ""; parsed_error = "has no inline macOS value"
+    }
+    # Every MACOSX_DEPLOYMENT_TARGET key on the line (block or flow mapping).
+    function scan_settings(code, orig, lineno,   key, pos, p, start, prev, scan_at) {
+      key = "MACOSX_DEPLOYMENT_TARGET"
+      pos = 1
+      while (pos <= length(code)) {
+        p = index(substr(code, pos), key)
+        if (p == 0) break
+        start = pos + p - 1
+        prev = (start == 1) ? "" : substr(code, start - 1, 1)
+        if (is_boundary(prev)) {
+          scan_at = start + 24
+          if (match(substr(code, scan_at), /^[ \t]*:/)) {
+            parse_scalar(substr(orig, scan_at + RLENGTH))
+            emit_parsed(lineno, key)
+          }
+        }
+        pos = start + 24
+      }
+    }
+    # deploymentTarget[.macOS] keys: nested blocks, dotted keys, flow mappings.
+    function scan_deployment_target(code, orig, lineno, ind,   key, pos, p, start, prev, scan_at, rest, before) {
+      key = "deploymentTarget"
+      pos = 1
+      while (pos <= length(code)) {
+        p = index(substr(code, pos), key)
+        if (p == 0) break
+        start = pos + p - 1
+        prev = (start == 1) ? "" : substr(code, start - 1, 1)
+        if (is_boundary(prev)) {
+          scan_at = start + 16
+          if (substr(code, scan_at, 6) == ".macOS") {
+            scan_at = scan_at + 6
+            if (match(substr(code, scan_at), /^[ \t]*:/)) {
+              parse_scalar(substr(orig, scan_at + RLENGTH))
+              emit_parsed(lineno, "deploymentTarget.macOS")
+            }
+          } else if (match(substr(code, scan_at), /^[ \t]*:/)) {
+            rest = trim(substr(orig, scan_at + RLENGTH))
+            if (rest == "") {
+              before = substr(code, 1, start - 1)
+              # A nested block key is line-leading or a dotted path
+              # ("options.deploymentTarget:") whose children sit below it.
+              if (trim(before) == "" || before ~ /^[A-Za-z0-9_.-]+\.$/) {
+                pending_indent = ind
+              } else {
+                problem(lineno, "deploymentTarget has no inline value")
+              }
+            } else if (substr(rest, 1, 1) == "{") {
+              parse_flow_macos(rest)
+              emit_parsed(lineno, "deploymentTarget")
+            } else {
+              problem(lineno, "deploymentTarget is not a mapping with a macOS value")
+            }
+          }
+        }
+        pos = start + 16
+      }
+    }
+    {
+      raw = strip_comment($0)
+      body = trim(raw)
+      if (body == "") next
+      ind = indent_of(raw)
+      if (substr(body, 1, 2) == "- ") {
+        body = trim(substr(body, 3))
+        ind = ind + 2
+      }
+      if (pending_indent >= 0 && ind <= pending_indent) pending_indent = -1
+      if (pending_indent >= 0 && match(body, /^macOS[ \t]*:/)) {
+        parse_scalar(substr(body, RLENGTH + 1))
+        emit_parsed(NR, "deploymentTarget macOS")
+        pending_indent = -1
+        next
+      }
+      scan_deployment_target(body, body, NR, ind)
+      scan_settings(body, body, NR)
+    }
+    END {
+      if (values == 0) print "NO_MATCH"
+    }
+  ')
+  if (( matched == 0 )); then
+    echo "ERROR: could not read a macOS deployment target (MACOSX_DEPLOYMENT_TARGET or deploymentTarget.macOS) from ${project_yml}; update this guard." >&2
+    return 1
+  fi
+  if (( failed )); then
+    echo "ERROR: the macOS floor must be the same in scripts/lib/macos_floor.sh and project.yml." >&2
+    echo "       Update every deployment target (project options, per-target deploymentTarget, and" >&2
+    echo "       MACOSX_DEPLOYMENT_TARGET) to ${MACOS_FLOOR}." >&2
     return 1
   fi
   return 0
