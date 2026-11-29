@@ -130,12 +130,18 @@ struct ASREngineFactoryTests {
         "the same model path reuses the process-warm engine",
         .enabled(if: TestEnvironment.nativeASRDylibAvailable)
     )
-    func sameModelPathReusesWarmEngine() {
+    func sameModelPathReusesWarmEngine() throws {
         let url = uniqueModelURL()
-        let first = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
-        let second = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
+        let first = try #require(
+            ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine,
+            "the warm path must build an engine, not fall back to nil"
+        )
+        let second = try #require(
+            ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine,
+            "the second attempt must hand back the warm engine, not nil"
+        )
 
-        #expect(!(first is MockASREngine))
+        #expect(!first.isMock, "the warm engine is the native engine, not a mock substitute")
         #expect(first === second, "same model path must reuse the process-warm engine")
     }
 
@@ -143,18 +149,27 @@ struct ASREngineFactoryTests {
         "a changed model path retires the stale engine",
         .enabled(if: TestEnvironment.nativeASRDylibAvailable)
     )
-    func changedModelPathRetiresStaleEngine() {
+    func changedModelPathRetiresStaleEngine() throws {
         let firstURL = uniqueModelURL()
-        let stale = ASREngineFactory.makeEngine(modelURL: firstURL, allowMock: true).engine
+        let stale = try #require(
+            ASREngineFactory.makeEngine(modelURL: firstURL, allowMock: true).engine,
+            "the first path must build an engine, not fall back to nil"
+        )
 
         let secondURL = uniqueModelURL()
-        let replacement = ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine
-
-        #expect(!(stale === replacement), "a changed model path retires the stale engine")
-        #expect(
-            ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine === replacement,
-            "the replacement becomes the warm engine for its path"
+        let replacement = try #require(
+            ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine,
+            "the second path must build an engine, not fall back to nil"
         )
+        let warm = try #require(
+            ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine,
+            "the replacement must stay warm for its path"
+        )
+
+        #expect(!stale.isMock, "the first path builds the native engine")
+        #expect(!replacement.isMock, "the second path builds the native engine")
+        #expect(!(stale === replacement), "a changed model path retires the stale engine")
+        #expect(warm === replacement, "the replacement becomes the warm engine for its path")
     }
 
     @Test("a native construction failure follows the allow-mock and fallback policy", arguments: [
@@ -206,10 +221,10 @@ struct ASREngineFactoryTests {
         )
 
         #expect(build.engine == nil)
-        guard case .createFailed? = build.failure else {
-            Issue.record("expected the foreign error to surface as createFailed")
-            return
-        }
+        #expect(
+            build.failure == .createFailed(ConstructionBoom().localizedDescription),
+            "the foreign error surfaces as createFailed with its localized description"
+        )
     }
 
     #if DEBUG

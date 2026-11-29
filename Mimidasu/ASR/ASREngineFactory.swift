@@ -5,14 +5,19 @@ import Synchronization
 /// resolve, otherwise the build's mock policy decides between a stand-in and
 /// no engine at all.
 enum ASREngineFactory {
-    /// What an unavailable native engine may fall back to. Debug builds keep
-    /// the pipeline runnable without the runtime; release builds refuse the
-    /// mock so a broken runtime fails Start with its real reason instead of
-    /// fabricating transcripts.
+    /// What an unavailable native engine may fall back to. The policy decides
+    /// the same way for an absent model and for a failed native load: debug
+    /// builds keep the pipeline runnable without the runtime, release builds
+    /// refuse the mock so a broken runtime fails Start with its real reason
+    /// instead of fabricating transcripts.
     enum FallbackPolicy: Equatable, Sendable {
-        /// Substitute `MockASREngine`, carrying the failure for the UI label.
+        /// Substitute `MockASREngine` — in place of an absent model, or in
+        /// place of a failed native load while carrying its failure for the
+        /// UI label.
         case mock
-        /// Build nothing: Start fails with the real reason.
+        /// Build nothing: a failed native load fails Start with the real
+        /// reason, while an absent model still maps to the caller's
+        /// needs-model path with no failure attached.
         case fail
     }
 
@@ -55,15 +60,16 @@ enum ASREngineFactory {
 
     /// `makeNative` is injectable so tests can force the native-construction
     /// failure path without dlopen state; the default builds the real engine.
-    /// `allowMock` is the caller's permission — the warm-up passes `false`
-    /// because it must never run the mock — while `policy` is the build's
-    /// decision on whether a permitted mock may stand in for a missing model
-    /// or a native failure.
+    /// It either returns an engine or throws — construction has no
+    /// empty-engine outcome. `allowMock` is the caller's permission — the
+    /// warm-up passes `false` because it must never run the mock — while
+    /// `policy` is the build's decision on whether a permitted mock may stand
+    /// in for an absent model or a failed native load.
     static func makeEngine(
         modelURL: URL?,
         allowMock: Bool,
         policy: FallbackPolicy = ASREngineFactory.fallbackPolicy,
-        makeNative: (URL) throws -> CrispASREngine? = { modelURL in
+        makeNative: (URL) throws -> CrispASREngine = { modelURL in
             try CrispASREngine(modelPath: modelURL)
         }
     ) -> ASREngineBuild {
@@ -87,14 +93,7 @@ enum ASREngineFactory {
                     state.path = nil
                 }
                 do {
-                    guard let engine = try makeNative(modelURL) else {
-                        let failure = ASREngineError.createFailed(
-                            "native engine construction produced no engine"
-                        )
-                        return fallback(
-                            for: failure, allowMock: allowMock, policy: policy
-                        )
-                    }
+                    let engine = try makeNative(modelURL)
                     state.engine = engine
                     state.path = modelURL.path
                     return ASREngineBuild(engine: engine)
@@ -114,9 +113,11 @@ enum ASREngineFactory {
             }
         }
         // An absent model is not a load failure, but the mock that papers
-        // over it is still a build decision: a mock-refusing build hands back
-        // nothing, so the caller maps the attempt to its needs-model path
-        // instead of starting a session on fabricated transcripts.
+        // over it is still a build decision: a mock-permitting build
+        // substitutes the mock with no failure attached, while a mock-refusing
+        // build hands back nothing, so the caller maps the attempt to its
+        // needs-model path instead of starting a session on fabricated
+        // transcripts.
         if allowMock, policy == .mock {
             return ASREngineBuild(engine: MockASREngine())
         }

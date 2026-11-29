@@ -102,6 +102,11 @@ struct AppModelSessionBeginFailureTests {
         #expect(toast?.style == .redPersistent)
         #expect(toast?.body == message)
         #expect(toast?.action == nil)
+        #expect(
+            sut.model.asrEngineFailure == .createFailed("model load failed"),
+            "an engine that failed to prepare reaches the engine row, not just the session card"
+        )
+        #expect(!sut.model.engineIsMock, "the failed engine is not a mock")
     }
 
     @Test("an openStream failure fails the start the same way")
@@ -129,6 +134,10 @@ struct AppModelSessionBeginFailureTests {
         #expect(toast?.style == .redPersistent)
         #expect(toast?.body == message)
         #expect(toast?.action == nil)
+        #expect(
+            sut.model.asrEngineFailure == .createFailed("stream open failed"),
+            "an engine that failed to open its stream reaches the engine row"
+        )
     }
 
     // MARK: - Refused engine build

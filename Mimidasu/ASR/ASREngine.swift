@@ -63,17 +63,18 @@ enum ASREngineError: LocalizedError, Equatable, Sendable {
 
 /// One engine-construction attempt: the engine to run, if the factory built
 /// one, and the real native-runtime failure behind a mock substitute or a
-/// refused build. The failure is carried even when a mock keeps the session
-/// running so it reaches state, the log, and the UI label instead of being
-/// swallowed by the fallback.
+/// refused build. An absent model is not a failure: a mock-permitting build
+/// substitutes the mock without one. A captured failure is carried even when
+/// a mock keeps the session running so it reaches state, the log, and the UI
+/// label instead of being swallowed by the fallback.
 struct ASREngineBuild: Sendable {
     /// The engine this attempt produced: native, or the mock standing in for
-    /// a failed native load (debug builds and tests only).
+    /// an absent model or a failed native load (debug builds and tests only).
     let engine: ASREngine?
-    /// Why the native engine could not be built. Nil for a native engine and
-    /// whenever the model itself is absent — that is not a load failure: a
-    /// debug build substitutes the mock, and a mock-refusing build hands
-    /// back no engine at all, which the caller maps to its needs-model path.
+    /// Why a native engine could not be built. Nil for a native engine and
+    /// for the mock that stands in for an absent model — that is not a load
+    /// failure. Non-nil when a native construction failed, whether the build
+    /// substitutes a mock or refuses to build one.
     let failure: ASREngineError?
 
     init(engine: ASREngine? = nil, failure: ASREngineError? = nil) {

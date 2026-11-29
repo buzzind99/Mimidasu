@@ -52,11 +52,12 @@ final class AppModel {
     /// Observed UI state
     var engineIsMock = false
     /// Why the native ASR engine is unavailable: set when a mock stands in
-    /// for a failed native load, and when a Start is refused because the
-    /// runtime could not be built. The short form labels the sidebar/Settings
-    /// engine row and the description backs its tooltip. Replaced by every
-    /// engine selection and never cleared by a stop, so the reason survives
-    /// until another Start resolves an engine.
+    /// for a failed native load, and when a Start cannot run an engine (the
+    /// build refused the mock, or a chosen engine failed to prepare or open
+    /// its stream). The short form labels the sidebar/Settings engine row and
+    /// the description backs its tooltip. Rewritten by every engine choice and
+    /// never cleared by a stop, so the reason survives until another Start
+    /// resolves an engine; selecting a different model does not retire it.
     var asrEngineFailure: ASREngineError?
     var modelURL: URL?
     /// Floating subtitle overlay, shown/hidden from the sidebar's overlay

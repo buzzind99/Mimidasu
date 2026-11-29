@@ -37,10 +37,11 @@ final class SessionController {
     var onSessionBegin: (() -> Void)?
     /// The engine was created for a new session: its mock-ness, the model
     /// URL, and the native failure the mock stands in for (nil for a native
-    /// engine).
+    /// engine and for a mock standing in for an absent model).
     var onEngineChosen: ((_ isMock: Bool, _ modelURL: URL?, _ failure: ASREngineError?) -> Void)?
-    /// No engine could be built and this build refuses the mock: `begin()`
-    /// fails with this reason.
+    /// The engine could not be used: the build refused the mock for a failed
+    /// native load, or a chosen engine failed to prepare or open its stream.
+    /// `begin()` fails with this reason.
     var onEngineUnavailable: ((ASREngineError) -> Void)?
     /// A sentence left the buffer (append to transcript + enqueue translation).
     var onSentence: ((Sentence) -> Void)?
@@ -157,11 +158,13 @@ final class SessionController {
     /// Brings up engine → capture → buffer. Returns `false` when no model is
     /// available (caller maps that to `.needsModel`); throws an
     /// `ASREngineError` when the build refuses to substitute a mock for a
-    /// failed native load (before any capture exists), and otherwise throws
-    /// when capture setup fails. `modelURL` comes from the caller's
-    /// resolved state (single resolve, no second verify on the start path);
-    /// `modelID` is the active choice's id for session metadata; `targetLang`
-    /// is the selected translation target's BCP-47 code for session metadata.
+    /// failed native load (before any capture exists) or when the chosen
+    /// engine cannot prepare or open its stream (after rollback), and
+    /// otherwise throws when capture setup fails. `modelURL` comes from the
+    /// caller's resolved state (single resolve, no second verify on the start
+    /// path); `modelID` is the active choice's id for session metadata;
+    /// `targetLang` is the selected translation target's BCP-47 code for
+    /// session metadata.
     func begin(modelURL: URL?, modelID: String, targetLang: String = "en") async throws -> Bool {
         // A new session starts only after any in-flight transition settled: a
         // stop still tearing down must not interleave with this start.
@@ -218,6 +221,13 @@ final class SessionController {
             try throwIfStopRequested()
         } catch {
             rollbackFailedBegin()
+            // A failure thrown by the engine itself (its `prepare` or
+            // `openStream`) is the same class as one the factory refused: the
+            // UI must name the engine, not imply the capture rig broke.
+            // Capture failures and cancellation keep their own paths.
+            if let engineError = error as? ASREngineError {
+                onEngineUnavailable?(engineError)
+            }
             throw error
         }
         engineChannel.started()

@@ -20,13 +20,31 @@ struct SessionControllerEngineBuildTests {
         var onEngineError: ((String) -> Void)?
         var processedSamples = 0
         var pushedSamples = 0
+        private let prepareFailure: ASREngineError?
+        private let openStreamFailure: ASREngineError?
 
-        init(isMock: Bool) {
+        init(
+            isMock: Bool,
+            prepareFailure: ASREngineError? = nil,
+            openStreamFailure: ASREngineError? = nil
+        ) {
             self.isMock = isMock
+            self.prepareFailure = prepareFailure
+            self.openStreamFailure = openStreamFailure
         }
 
-        func prepare() throws(ASREngineError) {}
-        func openStream() throws(ASREngineError) {}
+        func prepare() throws(ASREngineError) {
+            if let prepareFailure {
+                throw prepareFailure
+            }
+        }
+
+        func openStream() throws(ASREngineError) {
+            if let openStreamFailure {
+                throw openStreamFailure
+            }
+        }
+
         func push(_ samples: [Float]) {}
 
         func poll() -> ASREvent? {
@@ -46,12 +64,15 @@ struct SessionControllerEngineBuildTests {
         var onChunk: ((AudioChunk) -> Void)?
         var onIOError: ((CaptureError) -> Void)?
         private(set) var started = false
+        private(set) var stopped = false
 
         func start() async throws {
             started = true
         }
 
-        func stop() {}
+        func stop() {
+            stopped = true
+        }
 
         func pause() async {}
 
@@ -134,5 +155,46 @@ struct SessionControllerEngineBuildTests {
 
         #expect(!started, "no engine and no failure maps to the caller's needs-model path")
         #expect(!capture.started)
+    }
+
+    // MARK: - Chosen engine that cannot run
+
+    @Test("an engine that fails to prepare reports the reason through the unavailable channel")
+    func prepareFailureReportsEngineFailure() async {
+        let failure = ASREngineError.createFailed("model load failed")
+        let engine = SilentASREngine(isMock: false, prepareFailure: failure)
+        let (controller, capture) = makeController { _, _ in
+            ASREngineBuild(engine: engine)
+        }
+        var reported: ASREngineError?
+        controller.onEngineUnavailable = { error in reported = error }
+
+        await #expect(throws: ASREngineError.self) {
+            try await controller.begin(modelURL: modelURL, modelID: modelID)
+        }
+
+        #expect(reported == failure, "the engine row hears why the engine could not run")
+        #expect(capture.started)
+        #expect(capture.stopped, "the half-built rig is rolled back")
+        #expect(controller.sessionMetadata == nil)
+    }
+
+    @Test("an engine that fails to open its stream reports the reason too")
+    func openStreamFailureReportsEngineFailure() async {
+        let failure = ASREngineError.createFailed("stream open failed")
+        let engine = SilentASREngine(isMock: false, openStreamFailure: failure)
+        let (controller, capture) = makeController { _, _ in
+            ASREngineBuild(engine: engine)
+        }
+        var reported: ASREngineError?
+        controller.onEngineUnavailable = { error in reported = error }
+
+        await #expect(throws: ASREngineError.self) {
+            try await controller.begin(modelURL: modelURL, modelID: modelID)
+        }
+
+        #expect(reported == failure)
+        #expect(capture.stopped, "the half-built rig is rolled back")
+        #expect(controller.sessionMetadata == nil)
     }
 }
