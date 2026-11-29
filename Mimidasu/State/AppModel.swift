@@ -51,6 +51,13 @@ final class AppModel {
 
     /// Observed UI state
     var engineIsMock = false
+    /// Why the native ASR engine is unavailable: set when a mock stands in
+    /// for a failed native load, and when a Start is refused because the
+    /// runtime could not be built. The short form labels the sidebar/Settings
+    /// engine row and the description backs its tooltip. Replaced by every
+    /// engine selection and never cleared by a stop, so the reason survives
+    /// until another Start resolves an engine.
+    var asrEngineFailure: ASREngineError?
     var modelURL: URL?
     /// Floating subtitle overlay, shown/hidden from the sidebar's overlay
     /// button, the HUD's own close button, or the translation overlay's
@@ -505,9 +512,17 @@ final class AppModel {
             // Dictionary state is per session too; a new session starts clean.
             tapLookup.clear()
         }
-        sessionController.onEngineChosen = { [weak self] isMock, url in
+        sessionController.onEngineChosen = { [weak self] isMock, url, failure in
             self?.engineIsMock = isMock
             self?.modelURL = url
+            self?.asrEngineFailure = failure
+            if isMock, failure != nil {
+                self?.postMockFallbackNotice()
+            }
+        }
+        sessionController.onEngineUnavailable = { [weak self] failure in
+            self?.engineIsMock = false
+            self?.asrEngineFailure = failure
         }
         sessionController.onSentence = { [weak self] sentence in
             self?.handleSentence(sentence)
@@ -543,6 +558,17 @@ final class AppModel {
             // Capture is finally carrying signal: retire the warning.
             self?.toasts.dismiss(key: ToastKey.noAudio)
         }
+    }
+
+    /// A mock substituted for an unloadable native runtime is a development
+    /// build's fallback, never the real engine: warn without blocking the
+    /// session. A mock that only stands in for a missing model is a normal
+    /// no-model choice and posts nothing.
+    private func postMockFallbackNotice() {
+        notices.post(
+            message: "Native ASR unavailable — using the mock transcriber (development build)",
+            tone: .warning
+        )
     }
 
     // MARK: - Model / app discovery

@@ -65,7 +65,7 @@ struct SessionControllerNoAudioTests {
         let capture = ScriptedCapture()
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in ScriptedASREngine() },
+            makeEngine: { _, _ in ASREngineBuild(engine: ScriptedASREngine()) },
             makeCapture: { capture },
             warmUpEnabled: { false },
             silenceGracePeriod: silenceGracePeriod

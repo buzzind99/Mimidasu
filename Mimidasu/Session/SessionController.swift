@@ -29,14 +29,19 @@ final class SessionController {
     /// `AudioPresenceHandoff`).
     private let audioPresence = AudioPresenceHandoff()
     private let translationQueue: TranslationQueue
-    private let makeEngine: @Sendable (URL?, Bool) -> ASREngine?
+    private let makeEngine: @Sendable (URL?, Bool) -> ASREngineBuild
     private let makeCapture: () -> any AudioCapturing
     private let warmUpEnabled: () -> Bool
 
     /// A session is about to run: clear transcript state.
     var onSessionBegin: (() -> Void)?
-    /// The engine was created for a new session.
-    var onEngineChosen: ((_ isMock: Bool, _ modelURL: URL?) -> Void)?
+    /// The engine was created for a new session: its mock-ness, the model
+    /// URL, and the native failure the mock stands in for (nil for a native
+    /// engine).
+    var onEngineChosen: ((_ isMock: Bool, _ modelURL: URL?, _ failure: ASREngineError?) -> Void)?
+    /// No engine could be built and this build refuses the mock: `begin()`
+    /// fails with this reason.
+    var onEngineUnavailable: ((ASREngineError) -> Void)?
     /// A sentence left the buffer (append to transcript + enqueue translation).
     var onSentence: ((Sentence) -> Void)?
     /// The engine surfaced an internal error.
@@ -94,7 +99,8 @@ final class SessionController {
     /// implementations; tests inject doubles so `begin()` and the event
     /// paths run without the audio HAL or the native runtime.
     /// `makeEngine` receives `allowMock` (true from `begin`, false from the
-    /// warm-up, which must never fall back to the mock). `warmUpEnabled`
+    /// warm-up, which must never fall back to the mock) and reports the real
+    /// native failure alongside any mock substitute. `warmUpEnabled`
     /// defaults to off inside a unit-test host: that app runs the real launch
     /// path during `xcodebuild test`, and its detached warm-up would construct
     /// a real engine that races the suites' own engine constructions into a
@@ -104,7 +110,7 @@ final class SessionController {
         latency: LatencyState,
         audioLevel: AudioLevelState = AudioLevelState(),
         translationQueue: TranslationQueue,
-        makeEngine: @escaping @Sendable (URL?, Bool) -> ASREngine? = { modelURL, allowMock in
+        makeEngine: @escaping @Sendable (URL?, Bool) -> ASREngineBuild = { modelURL, allowMock in
             ASREngineFactory.makeEngine(modelURL: modelURL, allowMock: allowMock)
         },
         makeCapture: @escaping () -> any AudioCapturing = { SystemAudioCapture() },
@@ -140,7 +146,7 @@ final class SessionController {
         #endif
         let makeEngine = makeEngine
         Task.detached(priority: .utility) {
-            if let engine = makeEngine(url, false) {
+            if let engine = makeEngine(url, false).engine {
                 try? engine.prepare()
             }
         }
@@ -149,8 +155,10 @@ final class SessionController {
     // MARK: - Session control
 
     /// Brings up engine → capture → buffer. Returns `false` when no model is
-    /// available (caller maps that to `.needsModel`); throws when capture setup
-    /// fails. `modelURL` comes from the caller's
+    /// available (caller maps that to `.needsModel`); throws an
+    /// `ASREngineError` when the build refuses to substitute a mock for a
+    /// failed native load (before any capture exists), and otherwise throws
+    /// when capture setup fails. `modelURL` comes from the caller's
     /// resolved state (single resolve, no second verify on the start path);
     /// `modelID` is the active choice's id for session metadata; `targetLang`
     /// is the selected translation target's BCP-47 code for session metadata.
@@ -170,11 +178,17 @@ final class SessionController {
         // capture's `AudioDeviceStart`, which TCC blocks until the user
         // answers (verified on device); an unpermitted start therefore throws
         // from `startCapture` below instead of running silent.
-        guard let engine = makeEngine(modelURL, true) else {
-            return false
+        let build = makeEngine(modelURL, true)
+        guard let engine = build.engine else {
+            // A native failure the build refuses to paper over with the mock
+            // fails Start with its real reason; no engine and no failure just
+            // means no model resolved.
+            guard let failure = build.failure else { return false }
+            onEngineUnavailable?(failure)
+            throw failure
         }
         self.engine = engine
-        onEngineChosen?(engine.isMock, modelURL)
+        onEngineChosen?(engine.isMock, modelURL, build.failure)
         engine.onEngineError = { [weak self] message in
             Task { @MainActor in self?.onEngineError?(message) }
         }

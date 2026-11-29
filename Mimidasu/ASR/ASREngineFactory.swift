@@ -2,8 +2,30 @@ import Foundation
 import Synchronization
 
 /// Builds the right engine for a session: native when the runtime + model
-/// resolve, mock otherwise.
+/// resolve, otherwise the build's mock policy decides between a stand-in and
+/// no engine at all.
 enum ASREngineFactory {
+    /// What an unavailable native engine may fall back to. Debug builds keep
+    /// the pipeline runnable without the runtime; release builds refuse the
+    /// mock so a broken runtime fails Start with its real reason instead of
+    /// fabricating transcripts.
+    enum FallbackPolicy: Equatable, Sendable {
+        /// Substitute `MockASREngine`, carrying the failure for the UI label.
+        case mock
+        /// Build nothing: Start fails with the real reason.
+        case fail
+    }
+
+    /// The running build's fallback policy. Injected explicitly by tests so
+    /// both branches are exercisable from one build configuration.
+    static var fallbackPolicy: FallbackPolicy {
+        #if DEBUG
+            .mock
+        #else
+            .fail
+        #endif
+    }
+
     /// The warm-cache state, guarded by the factory `Mutex`.
     private struct WarmState {
         var engine: CrispASREngine?
@@ -33,21 +55,26 @@ enum ASREngineFactory {
 
     /// `makeNative` is injectable so tests can force the native-construction
     /// failure path without dlopen state; the default builds the real engine.
+    /// `allowMock` is the caller's permission — the warm-up passes `false`
+    /// because it must never run the mock — while `policy` is the build's
+    /// decision on whether a permitted mock may stand in for a missing model
+    /// or a native failure.
     static func makeEngine(
         modelURL: URL?,
         allowMock: Bool,
+        policy: FallbackPolicy = ASREngineFactory.fallbackPolicy,
         makeNative: (URL) throws -> CrispASREngine? = { modelURL in
             try CrispASREngine(modelPath: modelURL)
         }
-    ) -> ASREngine? {
+    ) -> ASREngineBuild {
         if let modelURL {
             return warm.withLock { state in
                 // Retired (app quitting): a warm-up racing the quit teardown
                 // must not load a new resident model.
-                guard !state.retired else { return nil }
+                guard !state.retired else { return ASREngineBuild() }
                 if let cached = state.engine {
                     if state.path == modelURL.path {
-                        return cached
+                        return ASREngineBuild(engine: cached)
                     }
                     // Model file changed: retire the stale engine. A leaked
                     // close poisons the runtime (see `runtimePoisoned`) —
@@ -59,15 +86,65 @@ enum ASREngineFactory {
                     state.engine = nil
                     state.path = nil
                 }
-                if let engine = try? makeNative(modelURL) {
+                do {
+                    guard let engine = try makeNative(modelURL) else {
+                        let failure = ASREngineError.createFailed(
+                            "native engine construction produced no engine"
+                        )
+                        return fallback(
+                            for: failure, allowMock: allowMock, policy: policy
+                        )
+                    }
                     state.engine = engine
                     state.path = modelURL.path
-                    return engine
+                    return ASREngineBuild(engine: engine)
+                } catch {
+                    let failure = asREngineError(error)
+                    // The captured reason (for runtimeNotFound, the dlerror
+                    // text) is the only way to tell a runtime built for a
+                    // newer macOS from a missing model or a corrupt dylib.
+                    print(
+                        "[asr] native engine unavailable at \(modelURL.path): "
+                            + "\(failure.errorDescription ?? failure.localizedDescription)"
+                    )
+                    return fallback(
+                        for: failure, allowMock: allowMock, policy: policy
+                    )
                 }
-                return allowMock ? MockASREngine() : nil
             }
         }
-        return allowMock ? MockASREngine() : nil
+        // An absent model is not a load failure, but the mock that papers
+        // over it is still a build decision: a mock-refusing build hands back
+        // nothing, so the caller maps the attempt to its needs-model path
+        // instead of starting a session on fabricated transcripts.
+        if allowMock, policy == .mock {
+            return ASREngineBuild(engine: MockASREngine())
+        }
+        return ASREngineBuild()
+    }
+
+    /// The mock-or-refusal decision for a native failure: a fake transcript
+    /// over an unloadable runtime is only acceptable where the build opts in.
+    private static func fallback(
+        for failure: ASREngineError,
+        allowMock: Bool,
+        policy: FallbackPolicy
+    ) -> ASREngineBuild {
+        guard allowMock else { return ASREngineBuild(failure: failure) }
+        switch policy {
+        case .mock:
+            return ASREngineBuild(engine: MockASREngine(), failure: failure)
+        case .fail:
+            return ASREngineBuild(failure: failure)
+        }
+    }
+
+    /// Narrows any construction error to the engine error type.
+    private static func asREngineError(_ error: any Error) -> ASREngineError {
+        if let engineError = error as? ASREngineError {
+            return engineError
+        }
+        return .createFailed(error.localizedDescription)
     }
 
     /// Permanently closes the warm engine's C session (freeing the resident

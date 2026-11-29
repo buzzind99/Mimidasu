@@ -342,7 +342,7 @@ struct AppModelTests {
         let model = await makeSUT()
         let url = URL(fileURLWithPath: "/tmp/model.gguf")
 
-        model.sessionController.onEngineChosen?(true, url)
+        model.sessionController.onEngineChosen?(true, url, nil)
 
         #expect(model.engineIsMock)
         #expect(model.modelURL == url)

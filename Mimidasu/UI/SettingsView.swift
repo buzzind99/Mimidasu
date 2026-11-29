@@ -444,13 +444,12 @@ struct SettingsView: View {
             }
             settingsDivider()
             row(label: "Engine") {
-                Text(
-                    model.engineIsMock
-                        ? "Mock (runtime not installed)"
-                        : "CrispASR · \(model.asrModelSettings.selected.displayName) (Metal)"
-                )
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Palette.engineText)
+                Text(engineDescription)
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(Palette.engineText)
+                    .help(engineDescriptionHelp)
             }
             settingsDivider()
             row(label: "Translation") {
@@ -630,5 +629,41 @@ private extension SettingsView {
                 pendingProvider = provider
             }
         }
+    }
+}
+
+// MARK: - Engine diagnostics
+
+private extension SettingsView {
+
+    /// The session card's engine line: the real short reason the native
+    /// runtime is unavailable when there is one, otherwise the engine
+    /// actually in use. A mock substitute reads as one.
+    var engineDescription: String {
+        if let failure = model.asrEngineFailure {
+            return model.engineIsMock
+                ? "\(failure.shortDescription) (mock transcripts)"
+                : failure.shortDescription
+        }
+        if model.engineIsMock {
+            return "Mock transcriber (no model)"
+        }
+        return "CrispASR · \(model.asrModelSettings.selected.displayName) (Metal)"
+    }
+
+    /// The full captured reason (for an unloadable runtime, the `dlerror`
+    /// text) behind the session card's short engine label; a mock substitute
+    /// also names the placeholder text it produces.
+    var engineDescriptionHelp: String {
+        if let failure = model.asrEngineFailure {
+            let reason = failure.errorDescription ?? failure.localizedDescription
+            return model.engineIsMock
+                ? "\(reason) Transcripts are placeholder text in development builds."
+                : reason
+        }
+        if model.engineIsMock {
+            return "The mock transcriber generates placeholder text in development builds: no native ASR model is resolved."
+        }
+        return engineDescription
     }
 }

@@ -346,6 +346,7 @@ extension SidebarView {
                 title: "ASR · \(model.asrModelSettings.selected.displayName)",
                 detail: asrDetail, detailColor: asrDetailColor, dotColor: dotColor(status.asrDot)
             )
+            .help(asrDetailHelp)
             engineRow(
                 title: "Translation · \(translationEngineName)",
                 detail: translationDetail, detailColor: Theme.secondaryText,
@@ -357,11 +358,37 @@ extension SidebarView {
     }
 
     private var asrDetail: String {
-        model.engineIsMock ? "Mock — runtime not built" : model.asrModelSettings.selected.modelName
+        if let failure = model.asrEngineFailure {
+            // A mock substitute must read as one: its transcripts are not the
+            // native engine's output.
+            return model.engineIsMock
+                ? "\(failure.shortDescription) (mock transcripts)"
+                : failure.shortDescription
+        }
+        return model.engineIsMock ? "Mock transcriber (no model)" : model.asrModelSettings.selected.modelName
     }
 
     private var asrDetailColor: Color {
-        model.engineIsMock ? Theme.dotYellow : Theme.secondaryText
+        if model.asrEngineFailure != nil {
+            return model.engineIsMock ? Theme.dotYellow : Theme.liveRed
+        }
+        return model.engineIsMock ? Theme.dotYellow : Theme.secondaryText
+    }
+
+    /// The full captured reason (for an unloadable runtime, the `dlerror`
+    /// text) behind the row's short label; a mock substitute also names the
+    /// placeholder text it produces.
+    private var asrDetailHelp: String {
+        if let failure = model.asrEngineFailure {
+            let reason = failure.errorDescription ?? failure.localizedDescription
+            return model.engineIsMock
+                ? "\(reason) Transcripts are placeholder text in development builds."
+                : reason
+        }
+        if model.engineIsMock {
+            return "The mock transcriber generates placeholder text in development builds: no native ASR model is resolved."
+        }
+        return "CrispASR · \(model.asrModelSettings.selected.modelName)"
     }
 
     /// The coordinator's live translation runtime snapshot — the one source

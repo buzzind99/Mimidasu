@@ -70,7 +70,7 @@ struct AppModelExportTests {
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
-                    makeEngine: { _, _ in engine },
+                    makeEngine: { _, _ in ASREngineBuild(engine: engine) },
                     makeCapture: { capture },
                     warmUpEnabled: { false }
                 )

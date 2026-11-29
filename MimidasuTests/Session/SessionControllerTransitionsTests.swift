@@ -39,7 +39,7 @@ struct SessionControllerTransitionsTests {
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(),
             translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in engine },
+            makeEngine: { _, _ in ASREngineBuild(engine: engine) },
             makeCapture: {
                 guard !available.isEmpty else { return capture }
                 return available.removeFirst()

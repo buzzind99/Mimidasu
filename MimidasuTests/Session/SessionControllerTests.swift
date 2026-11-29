@@ -50,7 +50,7 @@ struct SessionControllerTests {
             live: live, latency: latency, translationQueue: TranslationQueue(),
             makeEngine: { _, allowMock in
                 log.record("factory allowMock=\(allowMock)")
-                return resolveEngine ? engine : nil
+                return resolveEngine ? ASREngineBuild(engine: engine) : ASREngineBuild()
             },
             makeCapture: { capture },
             warmUpEnabled: { true }
@@ -123,7 +123,7 @@ struct SessionControllerTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, allowMock in
                 log.record("factory allowMock=\(allowMock)")
-                return nil
+                return ASREngineBuild()
             }
         )
 
@@ -173,7 +173,7 @@ struct SessionControllerTests {
         var sessionBegan = false
         var chosenIsMock: Bool?
         sut.controller.onSessionBegin = { sessionBegan = true }
-        sut.controller.onEngineChosen = { isMock, _ in chosenIsMock = isMock }
+        sut.controller.onEngineChosen = { isMock, _, _ in chosenIsMock = isMock }
 
         let started = try await sut.controller.begin(
             modelURL: warmUpModelURL, modelID: sessionModelID

@@ -123,7 +123,7 @@ struct SessionControllerBeginTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, allowMock in
                 log.record("factory allowMock=\(allowMock)")
-                return engine
+                return ASREngineBuild(engine: engine)
             },
             makeCapture: { capture },
             warmUpEnabled: { false }

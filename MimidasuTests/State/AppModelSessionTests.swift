@@ -167,7 +167,7 @@ struct AppModelSessionTests {
                     live: live, latency: latency, translationQueue: translationQueue,
                     makeEngine: { _, allowMock in
                         log.record("factory allowMock=\(allowMock)")
-                        return resolveEngine ? engine : nil
+                        return resolveEngine ? ASREngineBuild(engine: engine) : ASREngineBuild()
                     },
                     makeCapture: { capture },
                     // Keep the detached-warm-up interleave (fake engine, safe)

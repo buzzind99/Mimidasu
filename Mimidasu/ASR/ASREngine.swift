@@ -30,7 +30,7 @@ protocol ASREngine: AnyObject, Sendable {
     var onEngineError: ((String) -> Void)? { get set }
 }
 
-enum ASREngineError: LocalizedError, Sendable {
+enum ASREngineError: LocalizedError, Equatable, Sendable {
     case runtimeNotFound(String)
     case modelNotFound(String)
     case createFailed(String)
@@ -38,11 +38,46 @@ enum ASREngineError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case let .runtimeNotFound(detail):
-            "ASR runtime not found (\(detail)). Build it with scripts/build_runtime.sh, or drop the GGUF into the models folder to use the mock."
+            "ASR runtime could not be loaded: \(detail)"
         case let .modelNotFound(path):
             "ASR model not found at \(path)."
         case let .createFailed(detail):
             "Failed to create ASR recognizer: \(detail)"
         }
+    }
+
+    /// One-line summary for the sidebar/Settings engine row. The captured
+    /// detail (for `runtimeNotFound`, the `dlerror` text) stays in
+    /// `errorDescription`, which backs the tooltip and the failure card.
+    var shortDescription: String {
+        switch self {
+        case .runtimeNotFound:
+            "ASR runtime unavailable"
+        case .modelNotFound:
+            "ASR model missing"
+        case .createFailed:
+            "ASR runtime failed to start"
+        }
+    }
+}
+
+/// One engine-construction attempt: the engine to run, if the factory built
+/// one, and the real native-runtime failure behind a mock substitute or a
+/// refused build. The failure is carried even when a mock keeps the session
+/// running so it reaches state, the log, and the UI label instead of being
+/// swallowed by the fallback.
+struct ASREngineBuild: Sendable {
+    /// The engine this attempt produced: native, or the mock standing in for
+    /// a failed native load (debug builds and tests only).
+    let engine: ASREngine?
+    /// Why the native engine could not be built. Nil for a native engine and
+    /// whenever the model itself is absent — that is not a load failure: a
+    /// debug build substitutes the mock, and a mock-refusing build hands
+    /// back no engine at all, which the caller maps to its needs-model path.
+    let failure: ASREngineError?
+
+    init(engine: ASREngine? = nil, failure: ASREngineError? = nil) {
+        self.engine = engine
+        self.failure = failure
     }
 }

@@ -34,6 +34,13 @@ struct ASREngineFactoryTests {
         let expectsMock: Bool
     }
 
+    struct FallbackRow: Sendable {
+        let summary: String
+        let allowMock: Bool
+        let policy: ASREngineFactory.FallbackPolicy
+        let expectsMock: Bool
+    }
+
     /// Unique per call: the factory's warm cache is keyed on the path string
     /// only, and a fresh path isolates each test from other suites' warm-ups.
     private func uniqueModelURL() -> URL {
@@ -48,14 +55,31 @@ struct ASREngineFactoryTests {
         AllowMockRow(summary: "mocks forbidden return nil", allowMock: false, expectsMock: false)
     ])
     func nilModelURLHonorsAllowMock(row: AllowMockRow) {
-        let engine = ASREngineFactory.makeEngine(modelURL: nil, allowMock: row.allowMock)
+        let build = ASREngineFactory.makeEngine(modelURL: nil, allowMock: row.allowMock)
 
         if row.expectsMock {
-            #expect(engine is MockASREngine, "\(row.summary)")
-            #expect(engine?.isMock == true)
+            #expect(build.engine is MockASREngine, "\(row.summary)")
+            #expect(build.engine?.isMock == true)
+            #expect(build.failure == nil, "a missing model is not a load failure")
         } else {
-            #expect(engine == nil, "\(row.summary)")
+            #expect(build.engine == nil, "\(row.summary)")
         }
+    }
+
+    @Test("a nil model URL in a mock-refusing build builds nothing")
+    func nilModelURLHonorsFailPolicy() {
+        let build = ASREngineFactory.makeEngine(
+            modelURL: nil, allowMock: true, policy: .fail
+        )
+
+        #expect(
+            build.engine == nil,
+            "a mock-refusing build must not start a session on fabricated transcripts"
+        )
+        #expect(
+            build.failure == nil,
+            "an absent model is not a load failure, so the caller maps the attempt to its needs-model path"
+        )
     }
 
     // MARK: - dylib unavailable → mock fallback, no caching
@@ -66,12 +90,13 @@ struct ASREngineFactoryTests {
     )
     func dylibUnavailableFallsBackToFreshMocks() {
         let url = uniqueModelURL()
-        let first = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
-        let second = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
+        let first = ASREngineFactory.makeEngine(modelURL: url, allowMock: true, policy: .mock)
+        let second = ASREngineFactory.makeEngine(modelURL: url, allowMock: true, policy: .mock)
 
-        #expect(first is MockASREngine)
-        #expect(second is MockASREngine)
-        #expect(!(first === second), "mocks are never cached")
+        #expect(first.engine is MockASREngine)
+        #expect(second.engine is MockASREngine)
+        #expect(!(first.engine === second.engine), "mocks are never cached")
+        #expect(first.failure != nil, "the real load failure is carried, not discarded")
     }
 
     @Test(
@@ -79,9 +104,12 @@ struct ASREngineFactoryTests {
         .enabled(if: !TestEnvironment.nativeASRDylibAvailable)
     )
     func dylibUnavailableWithoutMockReturnsNil() {
-        let engine = ASREngineFactory.makeEngine(modelURL: uniqueModelURL(), allowMock: false)
+        let build = ASREngineFactory.makeEngine(
+            modelURL: uniqueModelURL(), allowMock: false, policy: .mock
+        )
 
-        #expect(engine == nil)
+        #expect(build.engine == nil)
+        #expect(build.failure != nil, "the refusal still reports the real reason")
     }
 
     // MARK: - dylib available → native engine + warm cache
@@ -91,10 +119,11 @@ struct ASREngineFactoryTests {
         .enabled(if: TestEnvironment.nativeASRDylibAvailable)
     )
     func dylibAvailableReturnsNativeEngine() {
-        let engine = ASREngineFactory.makeEngine(modelURL: uniqueModelURL(), allowMock: false)
+        let build = ASREngineFactory.makeEngine(modelURL: uniqueModelURL(), allowMock: false)
 
-        #expect(engine != nil, "init binds the dylib; model existence is prepare-time")
-        #expect(engine?.isMock == false)
+        #expect(build.engine != nil, "init binds the dylib; model existence is prepare-time")
+        #expect(build.engine?.isMock == false)
+        #expect(build.failure == nil)
     }
 
     @Test(
@@ -103,8 +132,8 @@ struct ASREngineFactoryTests {
     )
     func sameModelPathReusesWarmEngine() {
         let url = uniqueModelURL()
-        let first = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
-        let second = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
+        let first = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
+        let second = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
 
         #expect(!(first is MockASREngine))
         #expect(first === second, "same model path must reuse the process-warm engine")
@@ -116,35 +145,79 @@ struct ASREngineFactoryTests {
     )
     func changedModelPathRetiresStaleEngine() {
         let firstURL = uniqueModelURL()
-        let stale = ASREngineFactory.makeEngine(modelURL: firstURL, allowMock: true)
+        let stale = ASREngineFactory.makeEngine(modelURL: firstURL, allowMock: true).engine
 
         let secondURL = uniqueModelURL()
-        let replacement = ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true)
+        let replacement = ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine
 
         #expect(!(stale === replacement), "a changed model path retires the stale engine")
         #expect(
-            ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true) === replacement,
+            ASREngineFactory.makeEngine(modelURL: secondURL, allowMock: true).engine === replacement,
             "the replacement becomes the warm engine for its path"
         )
     }
 
-    @Test("a native construction failure honors the allow-mock flag", arguments: [
-        AllowMockRow(summary: "mocks allowed fall back to a mock", allowMock: true, expectsMock: true),
-        AllowMockRow(summary: "mocks forbidden return nil", allowMock: false, expectsMock: false)
+    @Test("a native construction failure follows the allow-mock and fallback policy", arguments: [
+        FallbackRow(
+            summary: "a mock-permitting build falls back to a mock",
+            allowMock: true, policy: .mock, expectsMock: true
+        ),
+        FallbackRow(
+            summary: "a mock-refusing build reports the failure instead",
+            allowMock: true, policy: .fail, expectsMock: false
+        ),
+        FallbackRow(
+            summary: "a caller that forbids mocks never gets one",
+            allowMock: false, policy: .mock, expectsMock: false
+        )
     ])
-    func nativeConstructionFailureHonorsAllowMock(row: AllowMockRow) {
-        let engine = ASREngineFactory.makeEngine(
+    func nativeConstructionFailureFollowsPolicy(row: FallbackRow) {
+        let detail = "dlopen(libcrispasr.dylib): built for a newer macOS"
+        let build = ASREngineFactory.makeEngine(
             modelURL: uniqueModelURL(),
             allowMock: row.allowMock,
-            makeNative: { _ in throw ASREngineError.runtimeNotFound("injected") }
+            policy: row.policy,
+            makeNative: { _ in throw ASREngineError.runtimeNotFound(detail) }
         )
 
         if row.expectsMock {
-            #expect(engine is MockASREngine, "\(row.summary)")
+            #expect(build.engine is MockASREngine, "\(row.summary)")
         } else {
-            #expect(engine == nil, "\(row.summary)")
+            #expect(build.engine == nil, "\(row.summary)")
+        }
+        #expect(
+            build.failure == .runtimeNotFound(detail),
+            "\(row.summary): the captured runtimeNotFound reason is carried unchanged"
+        )
+        #expect(
+            build.failure?.errorDescription?.contains(detail) == true,
+            "the dlerror detail surfaces in the full description"
+        )
+    }
+
+    @Test("an unexpected construction error is reported as createFailed")
+    func unexpectedConstructionErrorIsWrapped() {
+        struct ConstructionBoom: Error {}
+        let build = ASREngineFactory.makeEngine(
+            modelURL: uniqueModelURL(),
+            allowMock: true,
+            policy: .fail,
+            makeNative: { _ in throw ConstructionBoom() }
+        )
+
+        #expect(build.engine == nil)
+        guard case .createFailed? = build.failure else {
+            Issue.record("expected the foreign error to surface as createFailed")
+            return
         }
     }
+
+    #if DEBUG
+        @Test("the debug build permits the mock fallback")
+        func debugBuildPermitsMockFallback() {
+            #expect(ASREngineFactory.fallbackPolicy == .mock)
+        }
+    #endif
 
     // MARK: - retireWarmEngine (quit-time teardown)
 
@@ -156,16 +229,16 @@ struct ASREngineFactoryTests {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
         let url = uniqueModelURL()
 
-        let warm = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
+        let warm = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
         ASREngineFactory.retireWarmEngine(shutdownRuntime: {})
 
         #expect(
-            ASREngineFactory.makeEngine(modelURL: url, allowMock: true) == nil,
+            ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine == nil,
             "a retired factory hands out no engines — a warm-up racing the quit teardown must not load a new resident model"
         )
 
         ASREngineFactory.rearmWarmCacheForTesting()
-        let rebuilt = ASREngineFactory.makeEngine(modelURL: url, allowMock: true)
+        let rebuilt = ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine
         #expect(rebuilt != nil, "the factory still builds engines normally after re-arming")
         #expect(rebuilt?.isMock == false)
         #expect(
@@ -182,7 +255,7 @@ struct ASREngineFactoryTests {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
         let url = uniqueModelURL()
 
-        #expect(ASREngineFactory.makeEngine(modelURL: url, allowMock: true) != nil)
+        #expect(ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine != nil)
         let library = try CrispASRLibrary.open()
         #expect(
             library.hasShutdownSymbol,
@@ -218,7 +291,7 @@ struct ASREngineFactoryTests {
                 modelURL: modelURL,
                 allowMock: true,
                 makeNative: { _ in engine }
-            ) != nil,
+            ).engine != nil,
             "the leaking engine is installed as the warm engine"
         )
         engine.push([Float](repeating: 0.1, count: 12 * CrispASREngine.sampleRate)) // loud cap decode
@@ -259,7 +332,7 @@ struct ASREngineFactoryTests {
                 modelURL: staleURL,
                 allowMock: true,
                 makeNative: { _ in staleEngine }
-            ) != nil,
+            ).engine != nil,
             "the leaking engine is installed as the warm engine"
         )
         staleEngine.push([Float](repeating: 0.1, count: 12 * CrispASREngine.sampleRate)) // loud cap decode
@@ -277,7 +350,7 @@ struct ASREngineFactoryTests {
                 modelURL: freshURL,
                 allowMock: true,
                 makeNative: { _ in freshEngine }
-            ) != nil,
+            ).engine != nil,
             "the fresh engine replaces the stale one despite the leaked close"
         )
         #expect(leakingLibrary.closeSessionCount == 0, "the stale session was leaked, not freed")
