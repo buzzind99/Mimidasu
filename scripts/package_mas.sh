@@ -8,9 +8,11 @@
 #
 # Output: build/mas/Mimidasu.app and build/mas/Mimidasu.pkg
 #
-# Unlike scripts/package.sh (DMG), this path hard-fails when any runtime
-# artifact is missing — a MAS build that falls back to the mock transcriber is
-# a Guideline 2.1 rejection, never a shippable artifact.
+# Runtime artifacts are gated by the shared staging checks in
+# scripts/lib/staging.sh — the same require_runtime_artifacts/stage_runtime the
+# DMG path uses — so a missing one hard-fails this build: a MAS build that fell
+# back to the mock transcriber would be a Guideline 2.1 rejection, never a
+# shippable artifact.
 #
 # One-time prerequisites:
 #   - App ID `mimidasu.app` with the App Sandbox capability

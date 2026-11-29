@@ -66,29 +66,55 @@ app_runtime_has_symbols() {
   done
 }
 
-# LC_BUILD_VERSION minos of a Mach-O ("27.0" …); empty for non-Mach-O data
-# such as the bundled VAD .gguf. vtool fails on data files, hence the `|| true`
-# (pipefail would otherwise make an inert file abort the caller).
+# Newest macOS minos of a Mach-O ("27.0" …) across all of its slices; empty when
+# no slice reports a readable macOS minimum. Two load-command forms carry one:
+#   LC_BUILD_VERSION       → `platform MACOS` followed by `minos <version>`
+#   LC_VERSION_MIN_MACOSX  → `version <version>` (legacy toolchains)
+# Per-slice platform matters: an IOS/IOSSIM/WATCHOS/TVOS/MACCATALYST slice has
+# no macOS minos — dyld on macOS refuses it — so it is skipped rather than
+# compared against a macOS floor, and a slice header resets the command state
+# so one slice never inherits another's `cmd`/`platform`.
 #
-# A fat/universal binary reports one `minos` line per slice, and the gate must
-# see the newest one: checking only the first slice lets a file whose arm64
-# slice targets a newer macOS through. Slices are compared with
-# version_is_newer (component-wise numeric), not as strings — "27.0" is newer
-# than "15.5" while "9.5" is not.
+# vtool's status is part of the answer: a fat Mach-O with one corrupt slice
+# prints the healthy slices and then exits nonzero, and that printed subset is
+# not a verification. A nonzero status (or a toolchain vtool cannot run)
+# returns empty, and the caller fails closed.
 #
-# The awk pattern is anchored on the first field, not on a bare `/minos/`: the
-# report opens with the file's path as a header line, so a path containing
-# "minos" used to match that line first, print its empty second field and exit —
-# silently skipping the very file the gate exists to reject. `$1 == "minos"`
-# matches only the version line (`    minos 15.5`).
+# The awk patterns are anchored on the first field rather than a bare
+# `/minos/`: the report opens with the file's path as a header line, so an
+# unanchored match could catch the path and print the wrong field. `$1 ==
+# "minos"` matches only the version line (`    minos 15.5`), and the command +
+# platform gate keeps it to a readable macOS LC_BUILD_VERSION / legacy form.
+# Slices are compared with version_is_newer (component-wise numeric), not as
+# strings — "27.0" is newer than "15.5" while "9.5" is not.
 macho_minos() {
-  local slice newest=""
+  local path="$1" report slice newest=""
+  # Capture status and output together: vtool can emit a readable slice and
+  # still fail (another slice is corrupt), so the exit status must veto the
+  # whole answer instead of being swallowed by the pipeline.
+  if ! report="$(vtool -show-build "${path}" 2>/dev/null)"; then
+    printf '\n'
+    return 0
+  fi
   while IFS= read -r slice; do
     [[ -n "${slice}" ]] || continue
     if [[ -z "${newest}" ]] || version_is_newer "${slice}" "${newest}"; then
       newest="${slice}"
     fi
-  done < <(vtool -show-build "$1" 2>/dev/null | awk '$1 == "minos" { print $2 }' || true)
+  done < <(printf '%s\n' "${report}" | awk '
+    function is_dotted(v) { return v ~ /^[0-9]+(\.[0-9]+)*$/ }
+    /\(architecture / { cmd = ""; platform = ""; next }
+    $1 == "cmd" { cmd = $2; platform = ""; next }
+    $1 == "platform" { if (cmd == "LC_BUILD_VERSION") platform = $2; next }
+    $1 == "minos" {
+      if (cmd == "LC_BUILD_VERSION" && platform == "MACOS" && is_dotted($2)) print $2
+      next
+    }
+    $1 == "version" {
+      if (cmd == "LC_VERSION_MIN_MACOSX" && is_dotted($2)) print $2
+      next
+    }
+  ')
   printf '%s\n' "${newest}"
 }
 
@@ -108,28 +134,99 @@ version_is_newer() {
   }'
 }
 
+# Classify path $1, printed on stdout:
+#   macho      — the first four bytes are a Mach-O magic (thin or fat)
+#   data       — a readable file without a Mach-O magic (the bundled VAD .gguf
+#                and any other inert data file)
+#   unreadable — an existing regular file whose first bytes could not be read
+#   absent     — no regular file at that path (missing, directory, dangling
+#                symlink); these are outside the gate's check set
+# Always exits 0 so a caller can capture the answer under `set -e`; the caller
+# decides whether an unreadable file is fatal. od reads the file directly: a
+# `head | od` pipeline would hide head's failure behind od's success and
+# classify an unreadable Mach-O as data. Both byte orders are accepted, for
+# thin 32/64-bit images and for fat/fat64 containers (a big-endian image can
+# still sit on an Apple Silicon disk).
+macho_file_kind() {
+  local path="$1" magic
+  if [[ ! -f "${path}" ]]; then
+    printf 'absent\n'
+    return 0
+  fi
+  if ! magic="$(od -An -tx1 -N4 -- "${path}" 2>/dev/null)"; then
+    printf 'unreadable\n'
+    return 0
+  fi
+  # od pads and separates bytes (" fe ed fa cf"); collapse to "feedfacf".
+  magic="${magic//[[:space:]]/}"
+  case "${magic}" in
+    feedface|cefaedfe|feedfacf|cffaedfe|cafebabe|bebafeca|cafebabf|bfbafeca)
+      printf 'macho\n' ;;
+    *) printf 'data\n' ;;
+  esac
+  return 0
+}
+
+# True (exit 0) when $1 is Mach-O. Thin wrapper over macho_file_kind for
+# callers that only need the boolean; unreadable and absent paths are both
+# "not Mach-O" here, so a floor gate must use macho_file_kind instead.
+is_macho_file() {
+  [[ "$(macho_file_kind "$1")" == "macho" ]]
+}
+
 # Refuse any Mach-O built for a macOS newer than MACOS_FLOOR: the file passes
 # every presence check, yet dyld rejects it on the floor and the app silently
 # falls back to the mock transcriber. Absent paths are skipped, so a --cpu
-# runtime without the Metal dylib uses the same call as a Metal runtime.
-# Reports each offending file with its actual minos and the fix, then returns 1.
+# runtime without the Metal dylib uses the same call as a Metal runtime, and
+# data files (no Mach-O magic) are legitimately skipped: they carry no load
+# commands and no `minos` to verify.
+# Fail closed: a present regular file that cannot be read is a violation — it
+# cannot be ruled out as Mach-O — and so is a Mach-O whose macOS `minos` cannot
+# be read (missing vtool, broken DEVELOPER_DIR/toolchain, nonzero vtool status,
+# corrupt slice, a non-macOS platform, or a binary with no recognised
+# build-version load command). Only non-Mach-O data files are legitimately
+# skipped: a gate that cannot verify the floor must not report that it did.
+# Reports every offending file with its reason, then returns 1.
 require_minos_floor() {
-  # Without vtool every file reads as "not Mach-O", the empty-minos skip below
-  # swallows it, and the whole gate passes silently. That is the one failure
-  # mode this gate must never have: refuse to package rather than report a floor
-  # nobody verified. (Data files still take the benign empty-minos path when
-  # vtool is present.)
+  # Without vtool nothing is verifiable: refuse to package rather than report a
+  # floor nobody checked. (The magic check below can filter data files, but it
+  # cannot read a Mach-O's build version — only vtool can — so its absence is
+  # fatal.)
   if ! command -v vtool >/dev/null 2>&1; then
     echo "ERROR: vtool not found; cannot verify Mach-O build versions against the macOS ${MACOS_FLOOR} floor." >&2
     echo "       Install the Xcode command-line tools (xcode-select --install) or invoke it" >&2
     echo "       through xcrun (xcrun vtool), then repackage." >&2
     return 1
   fi
-  local f minos violations=0
+  local f minos kind violations=0
   for f in "$@"; do
-    [[ -f "${f}" ]] || continue
+    kind="$(macho_file_kind "${f}")"
+    case "${kind}" in
+      data|absent|"") continue ;;
+      unreadable)
+        echo "ERROR: ${f}" >&2
+        echo "       exists but cannot be read, so it cannot be ruled out as Mach-O; its macOS" >&2
+        echo "       ${MACOS_FLOOR} minos is unverified. Fix the file's permissions and repackage." >&2
+        violations=1
+        continue
+        ;;
+      macho) ;;
+      *)
+        echo "ERROR: ${f}" >&2
+        echo "       has an unknown file classification (${kind}); cannot verify the macOS ${MACOS_FLOOR} floor." >&2
+        violations=1
+        continue
+        ;;
+    esac
     minos="$(macho_minos "${f}")"
-    [[ -n "${minos}" ]] || continue
+    if [[ -z "${minos}" ]]; then
+      echo "ERROR: ${f}" >&2
+      echo "       is a Mach-O but vtool reported no readable macOS minos (LC_BUILD_VERSION or" >&2
+      echo "       LC_VERSION_MIN_MACOSX); cannot verify the macOS ${MACOS_FLOOR} floor — check" >&2
+      echo "       the Xcode toolchain, or the binary may have been built for another platform." >&2
+      violations=1
+      continue
+    fi
     if version_is_newer "${minos}" "${MACOS_FLOOR}"; then
       echo "ERROR: ${f}" >&2
       echo "       is built for macOS ${minos}; the floor is ${MACOS_FLOOR}, so dyld cannot load it there." >&2
@@ -137,7 +234,7 @@ require_minos_floor() {
     fi
   done
   if (( violations )); then
-    echo "ERROR: native runtime artifacts exceed the macOS ${MACOS_FLOOR} floor." >&2
+    echo "ERROR: native runtime artifacts exceed the macOS ${MACOS_FLOOR} floor or could not be verified." >&2
     echo "       Fix: rebuild them with the floor set — scripts/build_runtime.sh passes" >&2
     echo "       -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_FLOOR}; libdictionary.dylib is rebuilt by" >&2
     echo "       scripts/build_tokenizer.sh. Then repackage." >&2
@@ -242,30 +339,58 @@ require_runtime_artifacts() {
   (( ok )) || exit 1
 }
 
-# Post-stage gate: the dylibs actually copied into the app bundle must honour
-# the floor too (require_runtime_artifacts checked the local/ sources they came
-# from). The app's own main executable is checked alongside them — it carries
-# Xcode's deployment target as its LC_BUILD_VERSION minos, so it is the last
-# spot where a project.yml/macos_floor.sh drift could turn into an app that
-# launches above the advertised floor. Call after stage_runtime; exits the
-# packaging script on violation.
+# Post-stage gate: every Mach-O actually inside the finished app bundle must
+# honour the floor (require_runtime_artifacts checked the local/ sources they
+# came from, not the staged copy). Contents/Frameworks/*.dylib and
+# Contents/Frameworks/crispasr/*.dylib are the current shipping set, but a
+# future embedded framework, XPC service, helper, extra executable in
+# Contents/MacOS, or dylib in Contents/Resources would ship unchecked if this
+# gate only globbed those directories. Every regular file in the bundle is
+# therefore a candidate: data files drop out on the magic check, any Mach-O is
+# checked. The main executable is also checked explicitly — it carries Xcode's
+# deployment target as its LC_BUILD_VERSION minos, so it is the last spot where
+# a project.yml/macos_floor.sh drift could turn into an app that launches above
+# the advertised floor. Call after stage_runtime; exits the packaging script on
+# violation.
 require_bundled_minos_floor() {
   local app="$1"
   local executable="${app}/Contents/MacOS/Mimidasu"
-  # A staged app always carries its main executable. Absence is only tolerated
-  # when there is no app directory at all (a caller probing a bundle that does
-  # not exist yet); a present app missing its binary is a staging bug, not a
-  # skip, and must not silently narrow this gate to the dylibs alone.
-  if [[ -d "${app}" && ! -f "${executable}" ]]; then
+  # Absence is only tolerated when there is no app directory at all (a caller
+  # probing a bundle that does not exist yet). A present app missing its binary
+  # is a staging bug, not a skip, and must not silently narrow this gate to the
+  # files we happen to find.
+  if [[ ! -d "${app}" ]]; then
+    return 0
+  fi
+  if [[ ! -f "${executable}" ]]; then
     echo "ERROR: ${executable} is missing; cannot verify the packaged app's own minos." >&2
     exit 1
   fi
-  # Unmatched globs stay literal and are skipped by require_minos_floor.
-  if ! require_minos_floor \
-    "${app}/Contents/Frameworks"/*.dylib \
-    "${app}/Contents/Frameworks/crispasr"/*.dylib \
-    "${executable}"; then
-    echo "ERROR: packaged app ${app} ships Mach-O code above the macOS ${MACOS_FLOOR} floor." >&2
+  # Enumerate every regular file, then run the floor gate over the whole set.
+  # The listing goes through a temporary file rather than process substitution:
+  # a failed find inside `<(...)` would be invisible and quietly narrow the
+  # gate, and the gate must never report success over files it did not see.
+  local listing
+  if ! listing="$(mktemp "${TMPDIR:-/tmp}/mimidasu-bundle-files.XXXXXX")"; then
+    echo "ERROR: cannot create a temporary file to enumerate ${app} for the minos gate." >&2
+    exit 1
+  fi
+  if ! find "${app}" -type f -print0 > "${listing}"; then
+    rm -f "${listing}"
+    echo "ERROR: cannot enumerate ${app}; every bundled Mach-O must be verified against the macOS ${MACOS_FLOOR} floor." >&2
+    exit 1
+  fi
+  local -a bundled_files=()
+  local f
+  while IFS= read -r -d '' f; do
+    bundled_files+=("${f}")
+  done < "${listing}"
+  rm -f "${listing}"
+  # find normally lists the main executable too; checking it again keeps the
+  # rule independent of where the executable sits in the enumeration.
+  bundled_files+=("${executable}")
+  if ! require_minos_floor ${bundled_files[@]+"${bundled_files[@]}"}; then
+    echo "ERROR: packaged app ${app} does not satisfy the macOS ${MACOS_FLOOR} Mach-O floor." >&2
     exit 1
   fi
 }
