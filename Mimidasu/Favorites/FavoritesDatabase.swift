@@ -24,7 +24,10 @@ final class FavoritesDatabase: Sendable {
     }
 
     private let state: Mutex<State>
-    private static let schema = [
+    /// The statements `init` executes, in order, when it opens the file.
+    /// Internal so the exact declarations can be exercised against a
+    /// throwaway connection, without copying their text.
+    static let schema = [
         """
         CREATE TABLE IF NOT EXISTS favorites (
             headword TEXT PRIMARY KEY NOT NULL,
