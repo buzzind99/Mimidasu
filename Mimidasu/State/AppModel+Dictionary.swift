@@ -84,15 +84,18 @@ extension AppModel {
 /// gloss-search verdict the gate reports after a successful preparation.
 ///
 /// Bundled so a start-path test can exercise the gate with a degraded host or
-/// a failed preparation instead of the real store; the defaults drive
+/// a failed preparation instead of the real store, and so the launch kick can
+/// be injected through `AppModel.init`; the defaults drive
 /// `DictionaryStore.shared`. The verdict belongs to the seam because only the
 /// store knows whether the database it adopted carries the derived index and
-/// which host capability explains its absence.
+/// which host capability explains its absence; the gate records it on the
+/// model's observable `dictionarySearchDegradedReason`.
 struct DictionaryPreparation: Sendable {
     var prepare: @Sendable () async throws -> URL
     var prepareJMDict: @Sendable () async throws -> URL
     /// Why the installed JMDict database has no gloss index on this host, or
-    /// nil when it has one. Read after `prepareJMDict` succeeds.
+    /// nil when it has one. Read after `prepareJMDict` succeeds; the gate and
+    /// the launch preparation record it on the model's observable verdict.
     var jmdictSearchDegradation: @Sendable () -> String?
 
     static let shared = DictionaryPreparation(
@@ -121,8 +124,8 @@ private struct DictionaryArtifact {
 
 /// Dictionary preparation surface of `AppModel`: the first-launch kick-off of
 /// both artifacts and the session-start gate that confirms them — blocking on
-/// the databases, and reporting a host that cannot build the derived gloss
-/// index as an advisory rather than blocking.
+/// the databases, and recording a host that cannot build the derived gloss
+/// index as observable state plus a standing advisory rather than blocking.
 extension AppModel {
     /// Kicks the dictionary preparations — the tokenizer dictionary (bundled
     /// `system.dic.zst` → decompressed dictionary, see `DictionaryStore`) and
@@ -149,13 +152,30 @@ extension AppModel {
     /// and retried on the next launch. The builders are injectable for tests;
     /// the defaults drive the real store.
     ///
-    /// A successful JMDict preparation also publishes the gloss-search
-    /// advisory through `publishDictionarySearchAdvisory`: a host that cannot
-    /// build the derived index is degraded the moment the app launches, long
-    /// before a session exists, so the notice cannot wait for Start.
+    /// A successful JMDict preparation also records the gloss-search verdict
+    /// on the model (`dictionarySearchDegradedReason`, which the reference
+    /// window's search state reads live) and publishes the advisory through
+    /// `publishDictionarySearchAdvisory`: a host that cannot build the derived
+    /// index is degraded the moment the app launches, long before a session
+    /// exists, so the notice cannot wait for Start.
+    ///
+    /// The no-argument form drives the model's injected
+    /// `dictionaryPreparation`; the parameterized form is the body over
+    /// explicit store operations. `AppModel.init` calls the no-argument form,
+    /// so a test can inject the launch preparation instead of the real store.
+    func prepareDictionaries() {
+        prepareDictionaries(
+            prepare: dictionaryPreparation.prepare,
+            prepareJMDict: dictionaryPreparation.prepareJMDict,
+            jmdictSearchDegradation: dictionaryPreparation.jmdictSearchDegradation
+        )
+    }
+
+    /// The parameterized body behind the no-argument launch kick, over
+    /// explicit store operations.
     func prepareDictionaries(
-        prepare: @escaping () async throws -> URL = DictionaryStore.shared.prepare,
-        prepareJMDict: @escaping () async throws -> URL = DictionaryStore.shared.prepareJMDict,
+        prepare: @escaping () async throws -> URL,
+        prepareJMDict: @escaping () async throws -> URL,
         jmdictSearchDegradation: @escaping () -> String? = {
             DictionaryStore.shared.jmdictIndexDegradationReason
         }
@@ -181,6 +201,9 @@ extension AppModel {
                         // The launch preparation can only discover a
                         // degradation; it never retires one, because nothing
                         // in a fresh process has posted the advisory yet.
+                        // Record the verdict the reference window's search
+                        // state reads live, then post the standing advisory.
+                        self?.dictionarySearchDegradedReason = reason
                         self?.publishDictionarySearchAdvisory(reason: reason)
                     }
                 } catch {
@@ -230,9 +253,11 @@ extension AppModel {
     }
 
     /// Adopts the gate's gloss-search verdict after a successful preparation:
-    /// posts the standing advisory on a host that cannot build the index, and
-    /// retires a stale advisory when a later preparation found a searchable
-    /// database.
+    /// records it as the model's observable state (the reference window's
+    /// search state reads it live, so an open window gains or drops the note
+    /// without being recreated), posts the standing advisory on a host that
+    /// cannot build the index, and retires a stale advisory when a later
+    /// preparation found a searchable database.
     ///
     /// The card is keyed, so repeated preparations refresh it in place instead
     /// of stacking duplicates. It is standing: session teardown clears the
@@ -241,6 +266,9 @@ extension AppModel {
     /// Start. Dismissing it by hand is allowed and lasts until the next
     /// preparation re-posts it.
     private func adoptDictionarySearchVerdict(reason: String?) {
+        // Recorded before the branch: a healthy later gate must clear the
+        // observable verdict, not only retire the card.
+        dictionarySearchDegradedReason = reason
         guard let reason else {
             toasts.dismiss(key: ToastKey.dictionarySearchDegraded)
             return
@@ -251,24 +279,18 @@ extension AppModel {
     /// Posts the standing gloss-search advisory. A host that cannot build the
     /// derived index is degraded from the moment the app prepares the
     /// dictionary, not from the first Start, so both the launch-time
-    /// preparation and the session-start gate publish it.
+    /// preparation and the session-start gate publish it. Scoped to
+    /// English-meaning (gloss) search: headword, reading, and romaji search
+    /// still work without the index, and the reference window's note says the
+    /// same thing.
     private func publishDictionarySearchAdvisory(reason: String) {
         toasts.post(
             key: ToastKey.dictionarySearchDegraded, style: .yellowPersistent,
-            title: "Dictionary search unavailable",
-            body: "Dictionary search is unavailable on this macOS — lookups and furigana "
-                + "still work.\n\(reason)",
+            title: "English search unavailable",
+            body: "Search by English meaning is unavailable on this macOS — headword "
+                + "and reading search, lookups, and furigana still work.\n\(reason)",
             isClosable: true, isStanding: true
         )
-    }
-
-    /// Why the installed JMDict database cannot answer gloss search on this
-    /// host, or nil when it can. The reference window's search surface reads it
-    /// at creation so an empty result can name the degraded index instead of
-    /// reading as a truthful "no matches"; the standing advisory in the main
-    /// window explains the same condition app-wide.
-    var dictionarySearchDegradedReason: String? {
-        dictionaryPreparation.jmdictSearchDegradation()
     }
 
     /// A dictionary artifact became usable: on its first readiness this

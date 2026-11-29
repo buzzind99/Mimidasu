@@ -113,11 +113,17 @@ final class DictionarySearchState {
     /// an answer.
     private(set) var fault: DictionaryError?
     /// Why English-gloss search is unavailable on this host, or nil when it
-    /// works. Captured at creation from the dictionary store's verdict: a host
-    /// whose SQLite cannot build a usable gloss index still answers headword
-    /// and reading lookups, so the view names the limitation instead of
-    /// letting an empty result read as a truthful "no matches".
-    let searchIndexUnavailableReason: String?
+    /// works. Read live from the app's observable verdict rather than captured
+    /// at creation: the verdict lands asynchronously after `prepareJMDict()`,
+    /// so a window opened before then must gain the note when it does — and
+    /// lose it if a later gate finds a searchable database. A host whose
+    /// SQLite cannot build a usable gloss index still answers headword and
+    /// reading lookups, so the view names the limitation instead of letting an
+    /// empty result read as a truthful "no matches".
+    var searchIndexUnavailableReason: String? {
+        model.dictionarySearchDegradedReason
+    }
+
     /// Results dropped by the generation guard — the guard's observable half,
     /// the same contract `FavoritesLookupState.discardedLandings` offers.
     private(set) var discardedLandings = 0
@@ -128,6 +134,7 @@ final class DictionarySearchState {
     /// sibling's in-flight lookup.
     let lookupState: FavoritesLookupState
 
+    private let model: AppModel
     private let engine: DictionarySearchEngine
     private let prepareDictionary: () -> Void
     private var generation = 0
@@ -135,12 +142,12 @@ final class DictionarySearchState {
     private var search: Task<DictionarySearchResponse, Never>?
 
     init(model: AppModel, lookup: JMDictLookup? = nil) {
+        self.model = model
         engine = model.dictionarySearch
         // Own handle, not the shared tap engine — see FavoritesWindowState.
         // A passed-in handle is test-only; production takes a fresh one.
         lookupState = FavoritesLookupState(lookup: lookup ?? JMDictLookup())
         prepareDictionary = { model.prepareDictionaries() }
-        searchIndexUnavailableReason = model.dictionarySearchDegradedReason
     }
 
     private func queryChanged(to newValue: String) {

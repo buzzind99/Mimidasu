@@ -227,8 +227,14 @@ struct DictionarySearchView: View {
             .padding(.vertical, 6)
     }
 
+    /// The empty-field hint advertises only the stages this host can answer: a
+    /// degraded host has no English-meaning stage, so suggesting an English
+    /// query would promise an answer it cannot give.
     private var hintCard: some View {
-        messageCard("Search the dictionary — try 負ける · makeru · lose · mak")
+        let hint = state.searchIndexUnavailableReason == nil
+            ? "Search the dictionary — try 負ける · makeru · lose · mak"
+            : "Search the dictionary — try 負ける · makeru"
+        return messageCard(hint)
     }
 
     /// This host cannot build a usable gloss index, so the gloss stage is off
@@ -239,7 +245,7 @@ struct DictionarySearchView: View {
     private func searchUnavailableNote(_ reason: String) -> some View {
         Text(
             "English-meaning search is unavailable: \(reason). "
-                + "Headword and reading lookups still work."
+                + "Headword and reading search still work."
         )
         .font(.system(size: 11))
         .foregroundStyle(Theme.dotYellow)
@@ -255,10 +261,11 @@ struct DictionarySearchView: View {
         messageCard("The dictionary couldn't be searched. Try again — relaunch if it persists.")
     }
 
-    /// The dictionary has not finished building: a wait, with the store
-    /// re-kicking the build behind it.
+    /// The dictionary has not finished preparing: a wait, with the store
+    /// re-kicking the preparation behind it. The artifacts are bundled with the
+    /// app and prepared locally on first launch — nothing is downloaded here.
     private var unavailableCard: some View {
-        messageCard("The dictionary isn't ready yet — it downloads on first launch. Results appear as soon as it does.")
+        messageCard("The dictionary isn't ready yet — it's prepared on first launch. Results appear as soon as it does.")
     }
 
     private func messageCard(_ text: String) -> some View {

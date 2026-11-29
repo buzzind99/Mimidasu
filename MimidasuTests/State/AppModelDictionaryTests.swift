@@ -21,8 +21,15 @@ struct AppModelDictionaryTests {
 
     /// Stubbed launch check: the real locator hashes the dev GGUF and feeds
     /// the engine warm-up — real blocking work tests must never trigger.
-    private func makeModel() -> AppModel {
-        makeIdleModel(suite: "test.AppModelDictionary")
+    /// Passing `launchPreparation` replaces the launch kick's real store with
+    /// the injected gate, which is how the launch-path tests stay hermetic.
+    private func makeModel(
+        launchPreparation: DictionaryPreparation? = nil
+    ) -> AppModel {
+        makeIdleModel(
+            suite: "test.AppModelDictionary",
+            dictionaryPreparation: launchPreparation
+        )
     }
 
     private static let ipadic = URL(fileURLWithPath: "/tmp/ipadic.dic")
@@ -150,11 +157,11 @@ struct AppModelDictionaryTests {
         "this Mac's SQLite cannot create the search index "
             + "(macOS 15.5, SQLite 3.34.0)"
 
-    private static let searchAdvisoryTitle = "Dictionary search unavailable"
+    private static let searchAdvisoryTitle = "English search unavailable"
 
     private static func searchAdvisoryBody(reason: String) -> String {
-        "Dictionary search is unavailable on this macOS — lookups and furigana "
-            + "still work.\n\(reason)"
+        "Search by English meaning is unavailable on this macOS — headword "
+            + "and reading search, lookups, and furigana still work.\n\(reason)"
     }
 
     @Test("a gate on a host that cannot build the gloss index passes and posts the advisory")
@@ -168,6 +175,10 @@ struct AppModelDictionaryTests {
         )
 
         #expect(!model.isPreparingDictionary, "the gate finishes")
+        #expect(
+            model.dictionarySearchDegradedReason == Self.searchDegradation,
+            "the gate records the observable verdict the reference window reads"
+        )
         let card = model.toasts.toasts.first { toast in
             toast.key == ToastKey.dictionarySearchDegraded
         }
@@ -203,7 +214,12 @@ struct AppModelDictionaryTests {
             prepareJMDict: { Self.jmDict },
             jmdictSearchDegradation: { Self.searchDegradation }
         )
+        #expect(model.dictionarySearchDegradedReason == Self.searchDegradation)
 
+        // The retirement branch is defensive/seam-only in production: the
+        // store records the verdict once per process, so a later gate cannot
+        // find a different answer. The seam still has to clear both the card
+        // and the observable verdict it feeds.
         try await model.ensureDictionaryReady(
             prepare: { Self.ipadic },
             prepareJMDict: { Self.jmDict },
@@ -216,6 +232,7 @@ struct AppModelDictionaryTests {
             },
             "the advisory goes when the condition clears"
         )
+        #expect(model.dictionarySearchDegradedReason == nil, "the live verdict clears with it")
     }
 
     @Test("a healthy gate posts no advisory")
@@ -240,13 +257,13 @@ struct AppModelDictionaryTests {
     @Test("a launch-time preparation on a degraded host posts the standing advisory")
     func launchPreparationPostsAdvisory() async {
         // The advisory is a host condition, not a session one: it has to be up
-        // as soon as the launch-time preparation lands, before any Start.
-        let model = makeModel()
-
-        model.prepareDictionaries(
-            prepare: { Self.ipadic },
-            prepareJMDict: { Self.jmDict },
-            jmdictSearchDegradation: { Self.searchDegradation }
+        // as soon as the launch-time preparation lands, before any Start. The
+        // gate is injected through `makeIdleModel`, so this covers the real
+        // `AppModel.init` launch path instead of a hand-driven kick.
+        let model = makeModel(
+            launchPreparation: appModelDictionaryLaunchPreparation(
+                degradation: Self.searchDegradation
+            )
         )
 
         #expect(
@@ -265,24 +282,20 @@ struct AppModelDictionaryTests {
         #expect(card?.body == Self.searchAdvisoryBody(reason: Self.searchDegradation))
         #expect(card?.isClosable == true)
         #expect(card?.isStanding == true, "the advisory outlives the session-scoped stack")
+        #expect(
+            model.dictionarySearchDegradedReason == Self.searchDegradation,
+            "the launch path records the observable verdict the reference window reads"
+        )
     }
 
     @Test("a launch-time preparation that finds a searchable database posts no advisory")
     func healthyLaunchPreparationPostsNoAdvisory() async {
-        let model = makeModel()
-        var jmDictPrepareCalls = 0
-
-        model.prepareDictionaries(
-            prepare: { Self.ipadic },
-            prepareJMDict: {
-                jmDictPrepareCalls += 1
-                return Self.jmDict
-            },
-            jmdictSearchDegradation: { nil }
+        let model = makeModel(
+            launchPreparation: appModelDictionaryLaunchPreparation(degradation: nil)
         )
 
         #expect(
-            await pollUntil { jmDictPrepareCalls == 1 },
+            await pollUntil { model.readyDictionaryArtifacts.contains(.jmDict) },
             "the launch-time JMDict preparation completed"
         )
         #expect(
@@ -290,6 +303,7 @@ struct AppModelDictionaryTests {
                 toast.key == ToastKey.dictionarySearchDegraded
             }
         )
+        #expect(model.dictionarySearchDegradedReason == nil, "a healthy host has no verdict")
     }
 
     // MARK: - Annotation refresh
@@ -339,4 +353,18 @@ struct AppModelDictionaryTests {
         // asserts progress rather than an exact delta.
         #expect(await pollUntil { model.dictionaryRevision > before })
     }
+}
+
+/// A launch preparation over the suite's throwaway artifact URLs, for the
+/// `@Sendable` closures `DictionaryPreparation` takes. The suite's static
+/// properties are main-actor isolated, so a `@Sendable` closure cannot
+/// capture them; a file-scope helper keeps the values nonisolated.
+private func appModelDictionaryLaunchPreparation(
+    degradation: String?
+) -> DictionaryPreparation {
+    DictionaryPreparation(
+        prepare: { URL(fileURLWithPath: "/tmp/ipadic.dic") },
+        prepareJMDict: { URL(fileURLWithPath: "/tmp/jmdict.sqlite") },
+        jmdictSearchDegradation: { degradation }
+    )
 }

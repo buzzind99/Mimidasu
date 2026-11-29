@@ -79,7 +79,11 @@ struct DictionarySearchStateTests {
         let model = AppModel(
             favorites: isolatedFavorites(),
             archive: isolatedArchive(),
-            dictionarySearch: DictionarySearchEngine(resolveDatabase: { missing })
+            dictionarySearch: DictionarySearchEngine(resolveDatabase: { missing }),
+            // Hermetic: the launch kick must not run the real store, and the
+            // real locator would hash a dev GGUF at launch.
+            dictionaryPreparation: preparation(reason: nil),
+            initialModelResolve: { _ in nil }
         )
         return DictionarySearchState(model: model)
     }
@@ -477,16 +481,17 @@ struct DictionarySearchStateTests {
     }
 }
 
-/// The degraded-host cases read the store verdict once, at creation:
-/// their own extension keeps the main type body inside the size budget.
+/// The degraded-host cases inject the preparation gate, adopt its verdict
+/// through the real session-start path, and then read it: their own extension
+/// keeps the main type body inside the size budget.
 private extension DictionarySearchStateTests {
 
     // MARK: - Degraded host
 
     @Test("a degraded gloss index leaves the search state explaining why it cannot answer")
-    func degradedGlossIndexCarriesTheReason() {
+    func degradedGlossIndexCarriesTheReason() async throws {
         let reason = "this Mac's SQLite cannot create the search index (macOS 15.5, SQLite 3.34.0)"
-        let state = makeStateWithGate(reason: reason)
+        let state = try await makeStateWithGate(reason: reason)
 
         #expect(
             state.searchIndexUnavailableReason == reason,
@@ -495,28 +500,58 @@ private extension DictionarySearchStateTests {
     }
 
     @Test("a healthy gloss index leaves the search state with no degraded note")
-    func healthyGlossIndexHasNoReason() {
-        let state = makeStateWithGate(reason: nil)
+    func healthyGlossIndexHasNoReason() async throws {
+        let state = try await makeStateWithGate(reason: nil)
 
         #expect(state.searchIndexUnavailableReason == nil)
     }
 
-    /// A search state over a throwaway path with the store verdict injected:
-    /// the state never searches here, it only reads the verdict at creation.
-    private func makeStateWithGate(reason: String?) -> DictionarySearchState {
+    @Test("a verdict adopted after the state was created is reflected live")
+    func verdictAdoptedAfterCreationIsReflectedLive() async throws {
+        let reason = "this Mac's SQLite cannot create the search index (macOS 15.5, SQLite 3.34.0)"
+        // Created healthy, so creation captures nothing; the degraded verdict
+        // then lands the way a later session-start gate delivers it.
+        let model = makeGatedModel(reason: nil)
+        let state = DictionarySearchState(model: model)
+        #expect(state.searchIndexUnavailableReason == nil)
+
+        model.dictionaryPreparation = preparation(reason: reason)
+        try await model.ensureDictionaryReady()
+
+        #expect(
+            state.searchIndexUnavailableReason == reason,
+            "the state reads the live verdict instead of one captured at creation"
+        )
+    }
+
+    /// A search state over a throwaway engine whose dictionary preparation is
+    /// the given gate: the model's launch kick and the session-start gate both
+    /// run through it, so no real store is touched.
+    private func makeStateWithGate(reason: String?) async throws -> DictionarySearchState {
+        let model = makeGatedModel(reason: reason)
+        try await model.ensureDictionaryReady()
+        return DictionarySearchState(model: model)
+    }
+
+    private func makeGatedModel(reason: String?) -> AppModel {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-search-degraded-\(UUID().uuidString).sqlite")
-        let model = AppModel(
+        return AppModel(
             favorites: isolatedFavorites(),
             archive: isolatedArchive(),
-            dictionarySearch: DictionarySearchEngine(resolveDatabase: { missing })
+            dictionarySearch: DictionarySearchEngine(resolveDatabase: { missing }),
+            dictionaryPreparation: preparation(reason: reason),
+            // Hermetic: the real locator would hash a dev GGUF at launch.
+            initialModelResolve: { _ in nil }
         )
-        model.dictionaryPreparation = DictionaryPreparation(
+    }
+
+    private func preparation(reason: String?) -> DictionaryPreparation {
+        DictionaryPreparation(
             prepare: { URL(fileURLWithPath: "/tmp/ipadic.dic") },
             prepareJMDict: { URL(fileURLWithPath: "/tmp/jmdict.sqlite") },
             jmdictSearchDegradation: { reason }
         )
-        return DictionarySearchState(model: model)
     }
 }
 

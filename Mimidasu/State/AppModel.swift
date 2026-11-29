@@ -59,6 +59,12 @@ final class AppModel {
     /// never cleared by a stop, so the reason survives until another Start
     /// resolves an engine; selecting a different model does not retire it.
     var asrEngineFailure: ASREngineError?
+    /// Why English-meaning (gloss) search is unavailable in the installed
+    /// JMDict database, or nil when it works. Written when the dictionary gate
+    /// or the launch preparation adopts the store's verdict; the reference
+    /// window's search state reads it live, so a window that opened before the
+    /// asynchronous preparation landed still gains the note when it does.
+    var dictionarySearchDegradedReason: String?
     var modelURL: URL?
     /// Floating subtitle overlay, shown/hidden from the sidebar's overlay
     /// button, the HUD's own close button, or the translation overlay's
@@ -130,10 +136,10 @@ final class AppModel {
 
     /// The real store operations behind the session-start dictionary gate and
     /// the gloss-search verdict the gate reports after a successful
-    /// preparation. Injectable (a start-path test sets it before starting) so a
-    /// test can supply a degraded host or a failed preparation instead of
-    /// touching the prepared artifacts; the default drives
-    /// `DictionaryStore.shared`.
+    /// preparation. Injectable — through the initializer for the launch path,
+    /// or by setting it before a Start — so a test can supply a degraded host
+    /// or a failed preparation instead of touching the prepared artifacts; the
+    /// default drives `DictionaryStore.shared`.
     @ObservationIgnored var dictionaryPreparation = DictionaryPreparation.shared
 
     /// Launch-time model discovery, spawned async in `init` (the verify is a
@@ -374,6 +380,7 @@ final class AppModel {
         jmDictLookup: JMDictLookup? = nil,
         tapLookupResolver: (any TapLookupResolving)? = nil,
         dictionarySearch: DictionarySearchEngine? = nil,
+        dictionaryPreparation: DictionaryPreparation = .shared,
         initialModelResolve: @escaping @Sendable (ASRModelChoice) -> URL? = { choice in
             ModelLocator.resolve(for: choice)
         },
@@ -397,6 +404,9 @@ final class AppModel {
         self.jmDictLookup = jmDict
         tapLookup = TapLookupSession(resolver: tapLookupResolver ?? LookupDisplay(lookup: jmDict))
         self.dictionarySearch = dictionarySearch ?? DictionarySearchEngine()
+        // Assigned before the launch kick below: `prepareDictionaries()` drives
+        // this seam, so the injected preparation is what the launch path runs.
+        self.dictionaryPreparation = dictionaryPreparation
         modelResolve = initialModelResolve
         (self.modelFilesDirectory, self.modelRemove) = (modelFilesDirectory, modelRemove)
         self.retireWarmEngine = retireWarmEngine
@@ -426,17 +436,7 @@ final class AppModel {
             )
         }
         wireSessionController()
-        // The lane's callbacks need the fully initialized model: adoption
-        // updates the main-actor mirror the rest of the app reads, and a
-        // failure report lands on the existing per-session latch.
-        archiveWriteLane.bind(
-            recordingIDAdopted: { [weak self] id in
-                self?.recordingSessionID = id
-            },
-            writeFailed: { [weak self] in
-                self?.latchArchiveWriteFailure(body: Self.liveArchiveWriteFailureWarning)
-            }
-        )
+        bindArchiveWriteLane()
         // The coordinators captured only values (queue, settings) above, so
         // no `self` escaped before full init. The host wiring below runs
         // after every stored property is initialized: the coordinators reach
@@ -559,6 +559,21 @@ final class AppModel {
             // Capture is finally carrying signal: retire the warning.
             self?.toasts.dismiss(key: ToastKey.noAudio)
         }
+    }
+
+    /// Wires the archive write lane's callbacks. Extracted from `init` because
+    /// they need the fully initialized model: adoption updates the main-actor
+    /// mirror the rest of the app reads, and a failure report lands on the
+    /// existing per-session latch.
+    private func bindArchiveWriteLane() {
+        archiveWriteLane.bind(
+            recordingIDAdopted: { [weak self] id in
+                self?.recordingSessionID = id
+            },
+            writeFailed: { [weak self] in
+                self?.latchArchiveWriteFailure(body: Self.liveArchiveWriteFailureWarning)
+            }
+        )
     }
 
     /// A mock substituted for an unloadable native runtime is a development

@@ -53,10 +53,14 @@ struct AppModelSessionBeginFailureTests {
             // Hermetic: session start activates the Apple engine, whose probe
             // would otherwise hit the real LanguageAvailability.
             highFidelityProbe: { _ in false },
+            // Hermetic: the launch kick reads this seam synchronously during
+            // init and launches its preparations from it, so it must be the
+            // injected preparation — assigning it only after init would still
+            // run the real store's artifact build in the background.
+            dictionaryPreparation: dictionaryPreparation,
             initialModelResolve: { _ in nil },
             retireWarmEngine: { log.record("engine.retire") }
         )
-        model.dictionaryPreparation = dictionaryPreparation
         await model.initialModelCheck?.value
         await model.refreshModelAvailability(
             resolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }

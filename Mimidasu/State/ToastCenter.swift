@@ -14,7 +14,8 @@ enum ToastKey {
     static let exportFailed = "export.failed"
     static let dictionaryLookup = "dictionary.lookup"
     /// The installed JMDict database carries no gloss index on this host:
-    /// full-dictionary search is unavailable while lookups and furigana work.
+    /// English-meaning (gloss) search is unavailable while headword and
+    /// reading search, lookups, and furigana still work.
     static let dictionarySearchDegraded = "dictionary.searchDegraded"
     /// A dictionary artifact could not be installed for a reason that is not
     /// the host's SQLite capability — a corrupt or truncated artifact, a disk
