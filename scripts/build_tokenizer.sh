@@ -60,6 +60,12 @@ fi
 # 2. Build our FFI crate. The cdylib statically embeds the engine and the
 #    zstd decoder, so the staged dylib needs no companion files.
 echo "==> Building ffi/vibrato-ffi (first run takes a while)"
+# Remove the previous cdylib first: cargo does not fingerprint the exported
+# MACOSX_DEPLOYMENT_TARGET, so an existing target/release artifact is reused
+# as-is and would keep the `minos` of whatever environment built it (an older
+# toolchain's default, or a previous global value). Deleting it forces a
+# relink under the current floor, which is what the packaging gate reads.
+rm -f "${FFI_DIR}/target/release/libvibrato_ffi.dylib"
 cargo build --release --manifest-path "${FFI_DIR}/Cargo.toml"
 
 # 3. Staging.
@@ -68,8 +74,11 @@ mkdir -p "${FRAMEWORKS_DIR}"
 cp -f "${FFI_DIR}/target/release/libvibrato_ffi.dylib" "${FRAMEWORKS_DIR}/libdictionary.dylib"
 install_name_tool -id "@rpath/libdictionary.dylib" "${FRAMEWORKS_DIR}/libdictionary.dylib"
 # A pure-Rust cdylib carries no build-tree rpaths; strip defensively anyway —
-# the app must never depend on this machine's layout.
-for path in $(otool -l "${FRAMEWORKS_DIR}/libdictionary.dylib" | awk '/LC_RPATH/{getline; print $2}'); do
+# the app must never depend on this machine's layout. `otool -l` prints the
+# `path` value on the second line after the `cmd LC_RPATH` match (cmdsize sits
+# between them), hence the two `getline`s — the same shape as build_runtime.sh's
+# strip_rpaths. One `getline` reads `cmdsize` and deletes nothing.
+for path in $(otool -l "${FRAMEWORKS_DIR}/libdictionary.dylib" | awk '/LC_RPATH/{getline; getline; print $2}'); do
   install_name_tool -delete_rpath "$path" "${FRAMEWORKS_DIR}/libdictionary.dylib" 2>/dev/null || true
 done
 
