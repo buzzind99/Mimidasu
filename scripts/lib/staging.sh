@@ -70,13 +70,26 @@ app_runtime_has_symbols() {
 # such as the bundled VAD .gguf. vtool fails on data files, hence the `|| true`
 # (pipefail would otherwise make an inert file abort the caller).
 #
+# A fat/universal binary reports one `minos` line per slice, and the gate must
+# see the newest one: checking only the first slice lets a file whose arm64
+# slice targets a newer macOS through. Slices are compared with
+# version_is_newer (component-wise numeric), not as strings — "27.0" is newer
+# than "15.5" while "9.5" is not.
+#
 # The awk pattern is anchored on the first field, not on a bare `/minos/`: the
 # report opens with the file's path as a header line, so a path containing
 # "minos" used to match that line first, print its empty second field and exit —
 # silently skipping the very file the gate exists to reject. `$1 == "minos"`
 # matches only the version line (`    minos 15.5`).
 macho_minos() {
-  vtool -show-build "$1" 2>/dev/null | awk '$1 == "minos" { print $2; exit }' || true
+  local slice newest=""
+  while IFS= read -r slice; do
+    [[ -n "${slice}" ]] || continue
+    if [[ -z "${newest}" ]] || version_is_newer "${slice}" "${newest}"; then
+      newest="${slice}"
+    fi
+  done < <(vtool -show-build "$1" 2>/dev/null | awk '$1 == "minos" { print $2 }' || true)
+  printf '%s\n' "${newest}"
 }
 
 # True (exit 0) when dotted version $1 is strictly newer than dotted version
@@ -101,6 +114,17 @@ version_is_newer() {
 # runtime without the Metal dylib uses the same call as a Metal runtime.
 # Reports each offending file with its actual minos and the fix, then returns 1.
 require_minos_floor() {
+  # Without vtool every file reads as "not Mach-O", the empty-minos skip below
+  # swallows it, and the whole gate passes silently. That is the one failure
+  # mode this gate must never have: refuse to package rather than report a floor
+  # nobody verified. (Data files still take the benign empty-minos path when
+  # vtool is present.)
+  if ! command -v vtool >/dev/null 2>&1; then
+    echo "ERROR: vtool not found; cannot verify Mach-O build versions against the macOS ${MACOS_FLOOR} floor." >&2
+    echo "       Install the Xcode command-line tools (xcode-select --install) or invoke it" >&2
+    echo "       through xcrun (xcrun vtool), then repackage." >&2
+    return 1
+  fi
   local f minos violations=0
   for f in "$@"; do
     [[ -f "${f}" ]] || continue

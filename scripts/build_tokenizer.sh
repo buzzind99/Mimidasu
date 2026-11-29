@@ -29,6 +29,13 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The tokenizer dylib is bundled into the app, so it must load on the app's
+# deployment target too: rustc honours MACOSX_DEPLOYMENT_TARGET and stamps the
+# cdylib's minos with it. The floor lives in one place so this build and the
+# packaging gate cannot drift (packaging points a floor violation here).
+# shellcheck source=scripts/lib/macos_floor.sh
+source "${REPO_ROOT}/scripts/lib/macos_floor.sh"
+export MACOSX_DEPLOYMENT_TARGET="${MACOS_FLOOR}"
 VENDOR_DIR="${REPO_ROOT}/vendor/vibrato"
 FFI_DIR="${REPO_ROOT}/ffi/vibrato-ffi"
 FRAMEWORKS_DIR="${REPO_ROOT}/local/frameworks"

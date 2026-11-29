@@ -4,8 +4,9 @@
 # native dylibs it bundles may target.
 #
 # Sourced by:
-#   scripts/build_runtime.sh  — stamps every runtime Mach-O with this minos
-#   scripts/lib/staging.sh    — refuses to package a dylib built above it
+#   scripts/build_runtime.sh    — stamps every runtime Mach-O with this minos
+#   scripts/build_tokenizer.sh  — stamps the dictionary tokenizer dylib with it
+#   scripts/lib/staging.sh      — refuses to package a dylib built above it
 #
 # Must match MACOSX_DEPLOYMENT_TARGET (and deploymentTarget.macOS) in
 # project.yml. The app's deployment target is the contract: a dylib reporting a
