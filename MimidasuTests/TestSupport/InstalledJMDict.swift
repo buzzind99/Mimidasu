@@ -26,17 +26,19 @@ import Foundation
 /// ingestion build.) When only the raw artifact exists the gloss index is
 /// built onto the copy, since building it is what a first launch does anyway.
 ///
-/// "Carries the index" means an index the store would actually **adopt**: the
-/// same `JMDictFTSIndex.isPresent` check the app makes, so a destination left
-/// behind by an older index schema is re-staged here exactly as a first launch
-/// would re-stage it. Returning nil instead would disable every live-gated
-/// suite silently — a gate that passes without executing is worse than a red
-/// one.
+/// "Adoptable" is the app's own verdict: `PreparedJMDict.isAdoptable`, which
+/// accepts a database with a usable gloss index, or — on a host whose SQLite
+/// cannot build one — a database carrying the base JMDict schema. A
+/// destination left behind by an older index schema (or whose index is present
+/// but cannot answer) is therefore re-staged here exactly as a first launch
+/// would re-stage it, and the guard after the copy/build re-applies the same
+/// verdict. Returning nil instead would disable every live-gated suite
+/// silently — a gate that passes without executing is worse than a red one.
 enum InstalledJMDict {
     static let url: URL? = {
         let destination = DictionaryStore.defaultJMDictURL
         if FileManager.default.fileExists(atPath: destination.path),
-           JMDictFTSIndex.isPresent(at: destination)
+           PreparedJMDict.isAdoptable(at: destination)
         {
             return destination
         }
@@ -55,10 +57,10 @@ enum InstalledJMDict {
                 at: FileManager.default.fileExists(atPath: dev.path) ? dev : raw,
                 to: destination
             )
-            if !JMDictFTSIndex.isPresent(at: destination) {
+            if !PreparedJMDict.isAdoptable(at: destination) {
                 try JMDictFTSIndex.build(at: destination)
             }
-            guard JMDictFTSIndex.isPresent(at: destination) else { return nil }
+            guard PreparedJMDict.isAdoptable(at: destination) else { return nil }
         } catch {
             return nil
         }

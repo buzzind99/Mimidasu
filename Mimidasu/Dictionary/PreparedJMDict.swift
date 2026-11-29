@@ -57,21 +57,34 @@ struct PreparedJMDict: Sendable {
     /// spellings, and the versioned filename already retires databases from
     /// older pins.
     ///
-    /// A path that cannot be opened as a database is never adoptable, whatever
-    /// the capability: a missing path must be staged, and a file that opens
-    /// but is not readable SQLite would only throw on every query. That is the
-    /// difference between the usable probe's two false answers — a valid
-    /// database without a usable index answers false, an unreadable one
-    /// throws — so a corrupt file cannot ride the `available == false` branch
-    /// either.
+    /// Three verdicts: a path that cannot be opened as a database is never
+    /// adoptable, whatever the capability. A usable index is always adoptable.
+    /// No usable index is adoptable only when this host cannot create one
+    /// **and** the file carries the base dictionary schema — otherwise false.
+    /// The schema half is what keeps a valid-but-wrong SQLite file from riding
+    /// the `available == false` branch: an empty 0-byte database and a foreign
+    /// SQLite file both open and answer "no index" exactly like an index-less
+    /// dictionary, and adopting either would hand every query a file that is
+    /// not the dictionary. A missing path must be staged either way.
     static func isAdoptable(
         at url: URL, available: Bool = JMDictFTSIndex.isAvailable
     ) -> Bool {
         guard let database = try? SQLiteDatabase(path: url.path) else { return false }
         defer { database.close() }
         guard let usable = try? JMDictFTSIndex.isUsable(in: database) else { return false }
-        return usable || !available
+        if usable {
+            return true
+        }
+        guard !available else { return false }
+        guard let baseSchema = try? database.statement(baseSchemaSQL) else { return false }
+        return (try? baseSchema.step()) == true
     }
+
+    /// The core dictionary table the adoption check requires on a host that
+    /// cannot build the gloss index. A schema probe only: it says this file is
+    /// the shape this app produces, not that its content is complete.
+    private static let baseSchemaSQL =
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries'"
 
     /// Opens a read-only connection and reads its capabilities.
     ///

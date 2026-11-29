@@ -415,14 +415,16 @@ if ! grep -Fq 'bundledFileName = preparedFileName + ".zst"' "${PIN_SWIFT}"; then
 fi
 
 # The dev artifact is adoptable only if it carries the gloss index at the
-# current stamp — the same condition `JMDictFTSIndex.isPresent` applies on the
-# app side, and for the same reason: an index-less database is complete and
-# SQLite-valid yet answers every Latin gloss query with zero rows and no error,
-# because the `LIKE` fallback is gone. `-s` cannot see that difference; an
-# interrupted index build (Ctrl-C, or an sqlite3 without the trigram tokenizer)
-# leaves exactly that file behind. The table presence is checked as well as the
-# stamp, so a database that was stamped but whose `gloss_fts` never landed is
-# still rebuilt.
+# current stamp. The app-side verdict is `PreparedJMDict.isAdoptable`
+# (Mimidasu/Dictionary/PreparedJMDict.swift:69-81), which asks
+# `JMDictFTSIndex.isUsable`; an index-less database is complete and SQLite-valid
+# yet answers every Latin gloss query with zero rows and no error, because the
+# `LIKE` fallback is gone. `-s` cannot see that difference; an interrupted index
+# build (Ctrl-C, or an sqlite3 without the trigram tokenizer) leaves exactly
+# that file behind. The check below is the schema half (stamp + table) of that
+# verdict — a database that was stamped but whose `gloss_fts` never landed is
+# still rebuilt — because the skip path deliberately does not open the file to
+# execute a query; the app re-verifies usability when it opens it.
 dev_db_is_adoptable() {
   [[ -s "${DEV_DB}" ]] || return 1
   local stamp table

@@ -157,6 +157,38 @@ struct PreparedJMDictTests {
         #expect(PreparedJMDict.isAdoptable(at: url, available: false) == false)
     }
 
+    @Test("rejects an empty SQLite file on a host that cannot build the index")
+    func rejectsEmptySQLiteFileWhenHostCannotBuild() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-prepared-empty-\(UUID().uuidString).sqlite")
+        let database = try SQLiteDatabase.writable(path: url.path)
+        database.close()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // A 0-byte file opens as an empty database: it has no usable gloss
+        // index, but it is not a dictionary either. The incapable-host branch
+        // must not adopt it merely because this host could never add an index.
+        #expect(PreparedJMDict.isAdoptable(at: url, available: false) == false)
+        #expect(PreparedJMDict.isAdoptable(at: url, available: true) == false)
+    }
+
+    @Test("rejects a foreign SQLite file on a host that cannot build the index")
+    func rejectsForeignSQLiteFileWhenHostCannotBuild() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-prepared-foreign-\(UUID().uuidString).sqlite")
+        let database = try SQLiteDatabase.writable(path: url.path)
+        defer {
+            database.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+        try database.execute("CREATE TABLE unrelated(id INTEGER PRIMARY KEY)")
+
+        // Valid SQLite, but it carries no dictionary tables: the verdict has
+        // to tell "no index because this host cannot build one" apart from
+        // "this file is not the dictionary".
+        #expect(PreparedJMDict.isAdoptable(at: url, available: false) == false)
+    }
+
     @Test("adopts a usable index on a host that cannot build one")
     func adoptsUsableIndexWhenHostCannotBuild() throws {
         let built = try JMDictFixtureDatabase.build()
