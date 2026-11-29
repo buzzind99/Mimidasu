@@ -41,6 +41,13 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DICT_DIR="${REPO_ROOT}/local/dictionaries"
 BUILD_DIR="${REPO_ROOT}/build"
+# The app links /usr/lib/libsqlite3.dylib, so the dev artifact must be readable
+# by that library: its tokenizer capability probe and gloss DDL have to be run
+# by the system sqlite3 CLI, not by whatever `sqlite3` PATH resolves first. A
+# Homebrew CLI can accept a clause the app's linked system library rejects,
+# producing a dev artifact whose gloss queries throw. Pinned to the OS CLI;
+# override only deliberately.
+SQLITE3_BIN="${SQLITE3_BIN:-/usr/bin/sqlite3}"
 
 # --- Pin: keep in sync with Mimidasu/Dictionary/JMDictPin.swift -----------------
 PIN_TAG="1.4.1-auto-release-2026-09-01"
@@ -109,6 +116,12 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ "${MODE}" == "probe" && "${REBUILD}" == "1" ]]; then
   echo "ERROR: --probe-only and --rebuild are mutually exclusive" >&2
+  exit 1
+fi
+if [[ ! -x "${SQLITE3_BIN}" ]]; then
+  echo "ERROR: ${SQLITE3_BIN} is not an executable sqlite3; the dev-artifact probe must run" >&2
+  echo "       the CLI for the library the app links, not a PATH-found build." >&2
+  echo "       Install the Xcode command-line tools or set SQLITE3_BIN explicitly." >&2
   exit 1
 fi
 
@@ -233,6 +246,39 @@ check_fts_constant "static let trigramTokenizerFallback = \"${FTS_TOKENIZER_FALL
 # from the DDL that is about to be built here.
 check_fts_constant 'SQLiteDatabase.trigramTokenizerPinned'
 check_fts_constant 'SQLiteDatabase.trigramTokenizerFallback'
+# Naming both constants is not enough: the declarations already mention them,
+# so a resolver hardcoded to one tier (or wired to a stale capability) would
+# leave every guard above green and the dev artifact would diverge from what the
+# app builds on this host. The capability wiring is pinned literally, and the
+# resolver body itself must still branch through both declarations.
+if ! grep -Fq 'createSQL(pinned: SQLiteDatabase.supportsTrigramDiacriticPin)' "${FTS_SWIFT}"; then
+  echo "ERROR: JMDictFTSIndex no longer wires createSQL to SQLiteDatabase.supportsTrigramDiacriticPin;" >&2
+  echo "  the declaration would stop following the probed host capability. Update this drift guard." >&2
+  exit 1
+fi
+echo "    fts.createSQL capability wiring: ok"
+FTS_RESOLVER_BODY="$(sed -n '/static func createSQL(pinned: Bool)/,/^    }$/p' "${FTS_SWIFT}")"
+if [[ -z "${FTS_RESOLVER_BODY}" ]]; then
+  echo "ERROR: could not extract JMDictFTSIndex.createSQL(pinned:) from ${FTS_SWIFT};" >&2
+  echo "  update this drift guard to the function's current declaration." >&2
+  exit 1
+fi
+for branch in pinnedCreateSQL fallbackCreateSQL; do
+  if ! grep -Fq "${branch}" <<<"${FTS_RESOLVER_BODY}"; then
+    echo "ERROR: JMDictFTSIndex.createSQL(pinned:) no longer references ${branch};" >&2
+    echo "  the capability-to-declaration map must keep both branches, not a hardcoded tier." >&2
+    exit 1
+  fi
+done
+# Referencing both is still not enough if the branch stops following the
+# capability parameter (`if pinned` → `if true` keeps the dead arm in the file);
+# the body must still test the parameter it is handed.
+if ! grep -Fq 'if pinned' <<<"${FTS_RESOLVER_BODY}"; then
+  echo "ERROR: JMDictFTSIndex.createSQL(pinned:) no longer branches on its pinned parameter;" >&2
+  echo "  one tokenizer tier would be hardcoded and the host capability ignored." >&2
+  exit 1
+fi
+echo "    fts.createSQL(pinned:) branches: ok"
 check_fts_constant 'static let schemaVersion = 1'
 # The stamp is what makes the dev artifact adoptable rather than permanently
 # stale, so it is interpolated from the same constant the guard above pins.
@@ -262,8 +308,9 @@ if (( FTS_ORD_STRIDE != (1 << FTS_ORD_SHIFT) )); then
   exit 1
 fi
 echo "    fts.${FTS_TABLE_NAME} rowid stride: ${FTS_ORD_STRIDE}"
-# The dev artifact is built by this host's sqlite3, so the DDL below must use a
-# clause that sqlite3 actually accepts: the pinned `remove_diacritics` option
+# The dev artifact is built by the system sqlite3 (SQLITE3_BIN, the CLI for the
+# library the app links), so the DDL below must use a clause that CLI actually
+# accepts: the pinned `remove_diacritics` option
 # exists only from SQLite 3.45.0, and the packaged floor's system SQLite
 # predates it — unconditionally emitting the pinned clause makes the dev
 # artifact unbuildable on exactly the machines the app supports. Probed by
@@ -272,7 +319,7 @@ echo "    fts.${FTS_TABLE_NAME} rowid stride: ${FTS_ORD_STRIDE}"
 # does not prove how the tokenizer was built). The clauses are the guarded
 # constants above, so this statement cannot drift from what the guards check.
 FTS_TOKENIZER_CLAUSE="${FTS_TOKENIZER_FALLBACK}"
-if sqlite3 :memory: "CREATE VIRTUAL TABLE trigram_probe USING fts5(probe, tokenize='${FTS_TOKENIZER_PINNED}');" >/dev/null 2>&1; then
+if "${SQLITE3_BIN}" :memory: "CREATE VIRTUAL TABLE trigram_probe USING fts5(probe, tokenize='${FTS_TOKENIZER_PINNED}');" >/dev/null 2>&1; then
   FTS_TOKENIZER_CLAUSE="${FTS_TOKENIZER_PINNED}"
 fi
 echo "    fts.tokenizer clause: '${FTS_TOKENIZER_CLAUSE}'"
@@ -379,9 +426,9 @@ fi
 dev_db_is_adoptable() {
   [[ -s "${DEV_DB}" ]] || return 1
   local stamp table
-  stamp="$(sqlite3 "${DEV_DB}" 'PRAGMA user_version;' 2>/dev/null || true)"
+  stamp="$("${SQLITE3_BIN}" "${DEV_DB}" 'PRAGMA user_version;' 2>/dev/null || true)"
   [[ "${stamp}" == "${FTS_SCHEMA_VERSION}" ]] || return 1
-  table="$(sqlite3 "${DEV_DB}" \
+  table="$("${SQLITE3_BIN}" "${DEV_DB}" \
     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '${FTS_TABLE_NAME}';" \
     2>/dev/null || true)"
   [[ "${table}" == "1" ]]
@@ -525,7 +572,7 @@ cp "${RAW_DB}" "${DEV_DB}"
 # wrong answers with no error anywhere. Swift's `guardMaxOrd` refuses the same
 # corpus at first launch; the dev artifact is what the live tests resolve, so it
 # gets the same refusal here — before the index is written, not after.
-MAX_ORD="$(sqlite3 "${DEV_DB}" 'SELECT MAX(ord) FROM senses;')"
+MAX_ORD="$("${SQLITE3_BIN}" "${DEV_DB}" 'SELECT MAX(ord) FROM senses;')"
 if [[ -n "${MAX_ORD}" ]] && (( MAX_ORD >= FTS_ORD_STRIDE )); then
   rm -f "${DEV_DB}"
   echo "ERROR: a sense carries ord ${MAX_ORD}, past the ${FTS_ORD_STRIDE}-wide rowid pack (dev db removed);" >&2
@@ -540,7 +587,7 @@ echo "    max(ord) ${MAX_ORD:-0} fits the ${FTS_ORD_STRIDE}-wide rowid pack"
 # database stamped as current, which every later skip would bless. The tokenizer
 # clause is the host-probed one from above, not a literal, so the same heredoc
 # serves both capability tiers while the drift guards keep it equal to Swift's.
-sqlite3 -bail "${DEV_DB}" <<FTSEOF
+"${SQLITE3_BIN}" -bail "${DEV_DB}" <<FTSEOF
 CREATE VIRTUAL TABLE ${FTS_TABLE_NAME} USING fts5(
   gloss,
   tokenize='${FTS_TOKENIZER_CLAUSE}',
@@ -553,7 +600,7 @@ FTSEOF
 # The case index ships in the artifact, so its absence here means the
 # ingestion build dropped it — refuse before any plan probe pretends
 # otherwise.
-CASE_PRESENT="$(sqlite3 "${DEV_DB}" "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'headwords_case';")"
+CASE_PRESENT="$("${SQLITE3_BIN}" "${DEV_DB}" "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'headwords_case';")"
 if [[ -z "${CASE_PRESENT}" ]]; then
   rm -f "${DEV_DB}"
   echo "ERROR: the built database does not carry the case-headword index (dev db removed);" >&2
@@ -564,14 +611,14 @@ fi
 # for: the load must be answered by the index rather than by the full walk. A
 # predicate that drifted from the index's would still return the same rows, and
 # only the plan would show it.
-CASE_PLAN="$(sqlite3 "${DEV_DB}" "EXPLAIN QUERY PLAN SELECT DISTINCT text FROM headwords WHERE text <> lower(text);" 2>&1)"
+CASE_PLAN="$("${SQLITE3_BIN}" "${DEV_DB}" "EXPLAIN QUERY PLAN SELECT DISTINCT text FROM headwords WHERE text <> lower(text);" 2>&1)"
 if [[ "${CASE_PLAN}" != *"USING COVERING INDEX headwords_case"* ]]; then
   rm -f "${DEV_DB}"
   echo "ERROR: the case load is not served by headwords_case (dev db removed); got: ${CASE_PLAN}" >&2
   echo "  refusing to publish $(basename "${DEV_DB}")" >&2
   exit 1
 fi
-CASE_ROWS="$(sqlite3 "${DEV_DB}" "SELECT count(DISTINCT text) FROM headwords WHERE text <> lower(text);")"
+CASE_ROWS="$("${SQLITE3_BIN}" "${DEV_DB}" "SELECT count(DISTINCT text) FROM headwords WHERE text <> lower(text);")"
 if [[ -z "${CASE_ROWS}" || "${CASE_ROWS}" == "0" ]]; then
   rm -f "${DEV_DB}"
   echo "ERROR: case-headword index built but the load answers nothing (dev db removed);" >&2
@@ -583,8 +630,8 @@ fi
 # index exists to avoid. The bounds are Swift's own (read above), so the probe
 # queries what the app loads rather than a literal copied here.
 CASE_RANGE_PREDICATE="text >= char(0x${CASE_FLOOR}) AND text < char(0x${CASE_CEILING})"
-CASE_RANGE_PLAN="$(sqlite3 "${DEV_DB}" "EXPLAIN QUERY PLAN SELECT DISTINCT text FROM headwords WHERE ${CASE_RANGE_PREDICATE};" 2>&1)"
-CASE_RANGE_ROWS="$(sqlite3 "${DEV_DB}" "SELECT count(DISTINCT text) FROM headwords WHERE ${CASE_RANGE_PREDICATE};")"
+CASE_RANGE_PLAN="$("${SQLITE3_BIN}" "${DEV_DB}" "EXPLAIN QUERY PLAN SELECT DISTINCT text FROM headwords WHERE ${CASE_RANGE_PREDICATE};" 2>&1)"
+CASE_RANGE_ROWS="$("${SQLITE3_BIN}" "${DEV_DB}" "SELECT count(DISTINCT text) FROM headwords WHERE ${CASE_RANGE_PREDICATE};")"
 if [[ -z "${CASE_RANGE_ROWS}" || "${CASE_RANGE_ROWS}" == "0" \
    || "${CASE_RANGE_PLAN}" != *"SEARCH headwords USING PRIMARY KEY"* ]]; then
   rm -f "${DEV_DB}"
@@ -625,14 +672,14 @@ echo "    headwords_case answers ${CASE_ROWS} spellings, the range load ${CASE_R
 # reading as "the tokenizer separates here" would be the false lead the next
 # editor acts on. This WHERE clause is kept byte-identical to the one in
 # scripts/lib/ensure_test_dictionaries.sh.
-PROBE="$(sqlite3 "${DEV_DB}" "SELECT substr(gloss, 1, 3) FROM senses
+PROBE="$("${SQLITE3_BIN}" "${DEV_DB}" "SELECT substr(gloss, 1, 3) FROM senses
   WHERE gloss <> '' AND substr(gloss, 1, 3) NOT GLOB '*[\"'']*'
     AND length(substr(gloss, 1, 3)) = 3
     AND instr(substr(gloss, 1, 3), ' ') = 0
     AND instr(substr(gloss, 1, 3), char(10)) = 0
     AND instr(substr(gloss, 1, 3), char(13)) = 0
   LIMIT 1;")"
-INDEX_ROWS="$(sqlite3 "${DEV_DB}" "SELECT count(*) FROM ${FTS_TABLE_NAME} WHERE ${FTS_TABLE_NAME} MATCH '\"${PROBE}\"';")"
+INDEX_ROWS="$("${SQLITE3_BIN}" "${DEV_DB}" "SELECT count(*) FROM ${FTS_TABLE_NAME} WHERE ${FTS_TABLE_NAME} MATCH '\"${PROBE}\"';")"
 if [[ -z "${PROBE}" || "${INDEX_ROWS}" == "0" || -z "${INDEX_ROWS}" ]]; then
   rm -f "${DEV_DB}"
   echo "ERROR: gloss index built but answers nothing for its own probe '${PROBE}' (dev db removed);" >&2
