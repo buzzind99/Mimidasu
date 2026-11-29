@@ -436,13 +436,16 @@ for the CLI and dev builds.
   artifact is missing. Starting a session awaits `ensureDictionaryReady` —
   both databases must be adopted or built, and a failed install fails the
   start visibly (pressing Start retries) with a **"Dictionary unavailable"**
-  card that names the dictionary and host, never a session/capture failure.
+  card, never a session/capture failure: the title names the dictionary, the
+  dictionary's own errors name the artifact, and an index-build fault also
+  names the host versions (a raw file-system fault shows the underlying error).
   The *derived* gloss-index build is not part of that gate for the
   host-capability class: a host whose SQLite cannot create the index promotes
   the database index-less, Start proceeds, and a standing advisory reports
-  that search is unavailable (see Dictionary search). Launch also kicks both
-  prepares opportunistically and publishes the same advisory when it
-  discovers the degradation.
+  that English-meaning (gloss) search is unavailable — headword and reading
+  search, lookups and furigana keep working (see Dictionary search). Launch
+  also kicks both prepares opportunistically and publishes the same advisory
+  when it discovers the degradation.
 - **Lookup data:** pinned JMDict_Extended (`1.4.1-auto-release-2026-09-01`)
   + JMnedict (`3.6.2+20260914172325`), build revision 7. The pins live in
   `Dictionary/JMDictPin.swift` and are asserted by
@@ -1051,9 +1054,13 @@ for the CLI and dev builds.
 - **Toasts & notices:** `ToastCenter` — deduped, capped (3 visible) stack
   in four styles: auto-dismissing yellow, persistent yellow, persistent
   red, and a neutral `.info` card (bulk-job progress/summary, with a
-  progress payload and conditional closability). Persistent red cards carry
-  a fix action (Restart capture, Reconnect, or Open System Settings for the
-  no-audio case); cleared on session teardown. `NoticeCenter` — a single
+  progress payload and conditional closability). Some persistent red cards
+  carry a fix action (Restart capture, Reconnect, or Open System Settings for
+  the no-audio case); the session-start failure and dictionary-install cards
+  are informational, and session teardown sweeps the non-standing cards, while a
+  standing card survives that sweep and never auto-dismisses. Over the cap
+  the oldest non-standing card is evicted first; a stack made entirely of
+  standing cards is still bounded by the hard cap. `NoticeCenter` — a single
   transient pill (teal confirmations like "Text copied", amber No hit
   notice), 2 s auto-dismiss, rendered only while its window is key (mounted
   in the main and reference windows).
@@ -1202,8 +1209,9 @@ with a Developer ID identity and notarizes. `scripts/package_mas.sh`
 builds the sandboxed Mac App Store pkg. Shared staging
 (`scripts/lib/staging.sh`) hard-fails when the ASR runtime, dictionary
 dylib, or bundled dictionary data is missing, and when `project.yml`'s
-deployment target drifts from the floor or any bundled Mach-O (nested
-dylibs and the main executable) reports a `minos` above it.
+deployment target drifts from the floor or any Mach-O in the bundle (the
+gate scans every regular file, not only the dylibs the app expects) reports a
+`minos` above it.
 
 ## Host compatibility (macOS floor)
 
@@ -1212,15 +1220,19 @@ rather than assumed: nothing about the app may depend on the machine that
 built it.
 
 - **One floor constant:** `scripts/lib/macos_floor.sh` (`MACOS_FLOOR=15.5`)
-  is the single source of truth. `project.yml`'s `MACOSX_DEPLOYMENT_TARGET`
-  must match it, and the packaging gate fails on drift.
+  is the single source of truth. Every deployment target `project.yml` states
+  (`MACOSX_DEPLOYMENT_TARGET` and the `deploymentTarget` forms) must match it,
+  and the packaging gate fails on drift.
 - **Native artifacts are built for it:** `scripts/build_runtime.sh` configures
   CMake with `CMAKE_OSX_DEPLOYMENT_TARGET` and
   `GGML_METAL_MACOSX_VERSION_MIN` at the floor and `GGML_NATIVE=OFF` (baseline
   CPU ISA, no `-mcpu=native`), so no shipped dylib carries the builder's
   `minos` or chip tuning. The app-sized relink inherits the link flags, and
-  the dictionary tokenizer dylib's own `minos` (Rust default, 11.0) is below
-  the floor.
+  `scripts/build_tokenizer.sh` sources `scripts/lib/macos_floor.sh` and
+  exports `MACOSX_DEPLOYMENT_TARGET="${MACOS_FLOOR}"` before `cargo build`,
+  so a fresh dictionary tokenizer dylib is stamped with the floor's `minos`
+  (a pre-existing local artifact can still report an older value such as the
+  Rust default 11.0 — below the floor, so it still loads).
 - **Packaging refuses violations:** `require_runtime_artifacts` checks every
   staged runtime dylib plus `libdictionary.dylib` before any copy, and
   `require_bundled_minos_floor` re-checks the built bundle (nested dylibs and
