@@ -518,6 +518,73 @@ private extension AppModelSessionBeginFailureTests {
             "a corpus fault must not read as a session failure"
         )
     }
+
+    @Test("a superseded start's dictionary fault cannot fail the start that replaced it")
+    func supersededDictionaryFaultCannotFailReplacementStart() async {
+        // Two attempts on one model. Attempt 1 parks in the dictionary gate and
+        // is stopped; attempt 2 replaces it and owns `.starting`, also gated.
+        // Only while attempt 2 owns the phase is attempt 1's late fault illegal
+        // — that is the generation guard's case; with the phase back at `.idle`
+        // the machine would drop the fault by itself.
+        let gateA = StartGate()
+        let gateB = StartGate()
+        let failure = DictionaryStore.DictionaryStoreError.smokeTestFailed(
+            reason: "no entry for the smoke word"
+        )
+        let message = failure.localizedDescription
+        let sut = await makeSUT()
+        defer {
+            gateA.open()
+            gateB.open()
+        }
+
+        sut.model.dictionaryPreparation = beginFailureGatedDictionaries(
+            gate: gateA, failure: failure
+        )
+        sut.model.start()
+        #expect(await pollUntil { gateA.isEntered }, "attempt 1 parks in the dictionary gate")
+        #expect(sut.model.phase == .starting)
+
+        sut.model.stop()
+        #expect(
+            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            "the stop supersedes attempt 1"
+        )
+
+        sut.model.dictionaryPreparation = beginFailureGatedDictionaries(
+            gate: gateB, failure: failure
+        )
+        sut.model.start()
+        #expect(await pollUntil { gateB.isEntered }, "attempt 2 parks in the dictionary gate")
+        #expect(sut.model.phase == .starting, "attempt 2 owns the starting phase")
+
+        // Release attempt 1 only: its fault lands against attempt 2's
+        // `.starting` phase and must be dropped before the failure path can
+        // fail the attempt that replaced it.
+        gateA.open()
+        let failedAttempt2 = await pollUntil(timeout: 0.5) {
+            sut.model.phase == .failed(message)
+                || sut.model.toasts.toasts.contains { toast in
+                    toast.key == ToastKey.dictionaryFailed
+                        || toast.key == ToastKey.sessionFailed
+                }
+        }
+        #expect(!failedAttempt2, "the superseded fault must not fail the replacement start")
+        #expect(sut.model.phase == .starting, "attempt 2 still owns the starting phase")
+        #expect(!sut.log.names.contains("capture.start"), "no attempt reached capture")
+
+        // Control: attempt 2's own fault, released at its own gate, does fail
+        // the start and post the dictionary card — the gate really delivers it.
+        gateB.open()
+        #expect(
+            await pollUntil { sut.model.phase == .failed(message) },
+            "the replacing start fails on its own gated fault"
+        )
+        #expect(
+            sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.dictionaryFailed },
+            "the replacing start posts the dictionary card"
+        )
+    }
 }
 
 /// The dictionary gate's fixtures: both artifacts resolve without the real
@@ -537,6 +604,23 @@ private let beginFailureReadyDictionaries = DictionaryPreparation(
     prepareJMDict: { beginFailureJMDictURL },
     jmdictSearchDegradation: { nil }
 )
+
+/// A dictionary preparation that parks its JMDict step on `gate` and then
+/// throws `failure` — the superseded-start case needs its gate fault to land
+/// on cue. File-scope so the gate's `@Sendable` closures capture nothing
+/// isolated.
+private func beginFailureGatedDictionaries(
+    gate: StartGate, failure: DictionaryStore.DictionaryStoreError
+) -> DictionaryPreparation {
+    DictionaryPreparation(
+        prepare: { beginFailureTokenizerURL },
+        prepareJMDict: {
+            await gate.wait()
+            throw failure
+        },
+        jmdictSearchDegradation: { nil }
+    )
+}
 
 /// Scripted session fixtures for the begin-failure suite: an engine whose
 /// acquisition steps can fail on demand, a capture that can park inside

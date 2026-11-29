@@ -54,6 +54,10 @@ extension AppModel {
             do {
                 try await self.ensureDictionaryReady()
             } catch {
+                // A newer start or stop may own the phase by now: the attempt
+                // that replaced this one must not be failed by this attempt's
+                // gate fault.
+                guard self.isCurrentStart(generation) else { return }
                 // The gate does only dictionary work, so every error here is a
                 // dictionary-install fault — including the file-system failures
                 // the store rethrows unwrapped. The session never began, so its
