@@ -39,7 +39,7 @@ final class DictionaryStore: Sendable {
         var errorDescription: String? {
             switch self {
             case .libraryUnavailable:
-                "Dictionary runtime library not found; text renders unannotated."
+                "Dictionary runtime library not found; the dictionary cannot be installed."
             case .bundledDictionaryMissing:
                 "Bundled system.dic.zst not found in the app bundle."
             case .bundledJMDictMissing:

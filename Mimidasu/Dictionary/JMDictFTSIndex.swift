@@ -147,8 +147,8 @@ enum JMDictFTSIndex {
         var errorDescription: String? {
             switch self {
             case let .senseCountOverflow(maxOrd):
-                "The JMDict corpus has an entry with \(maxOrd) senses, but the gloss index "
-                    + "can address at most \(JMDictFTSIndex.maxEncodableOrd) per entry. "
+                "The JMDict corpus has an entry with \(maxOrd + 1) senses, but the gloss index "
+                    + "can address at most \(JMDictFTSIndex.ordStride) per entry. "
                     + "Rebuild the dictionary artifact."
             }
         }

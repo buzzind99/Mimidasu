@@ -299,8 +299,10 @@ struct JMDictFTSIndexErrorTests {
         let error = JMDictFTSIndex.IndexError.senseCountOverflow(maxOrd: 129)
         let description = try #require(error.errorDescription)
 
-        #expect(description.contains("129"))
-        #expect(description.contains("\(JMDictFTSIndex.maxEncodableOrd)"))
+        // `maxOrd` is the largest 0-based sense, so the offending entry carries
+        // 130 senses, and the encoding addresses `ordStride` (0…127) of them.
+        #expect(description.contains("130 senses"))
+        #expect(description.contains("can address at most \(JMDictFTSIndex.ordStride) per entry"))
         #expect(description.contains("corpus"))
         #expect(description.contains("Rebuild the dictionary artifact"))
         #expect(error.localizedDescription == description)

@@ -283,7 +283,7 @@ final class DictionaryStoreTests {
 
     @Test("describes every prepare failure", arguments: [
         (DictionaryStore.DictionaryStoreError.libraryUnavailable,
-         "Dictionary runtime library not found; text renders unannotated."),
+         "Dictionary runtime library not found; the dictionary cannot be installed."),
         (.bundledDictionaryMissing, "Bundled system.dic.zst not found in the app bundle."),
         (.bundledJMDictMissing,
          "Bundled \(JMDictPin.bundledFileName) not found in the app bundle."),
