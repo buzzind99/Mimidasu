@@ -46,12 +46,20 @@ struct PreparedJMDict: Sendable {
 
     /// Whether a file already at `url` can be adopted as-is.
     ///
-    /// The gloss index at the current stamp is required unless the platform
-    /// cannot build one. The case-headword index is deliberately not required:
-    /// its absence changes only the cost of loading the case spellings, and the
-    /// versioned filename already retires databases from older pins.
-    static func isAdoptable(at url: URL) -> Bool {
-        JMDictFTSIndex.isPresent(at: url) || !JMDictFTSIndex.isAvailable
+    /// The gloss index at the current stamp is required unless this host's
+    /// SQLite cannot create one (`available` asks that by executing the
+    /// resolved declaration, so a host that predates the pinned tokenizer
+    /// option does not keep re-staging a database it could never index). The
+    /// caller passes the capability its store was built with so the verdict
+    /// follows the same host answer the build would; the default is the
+    /// process-wide probe. The case-headword index is deliberately not
+    /// required: its absence changes only the cost of loading the case
+    /// spellings, and the versioned filename already retires databases from
+    /// older pins.
+    static func isAdoptable(
+        at url: URL, available: Bool = JMDictFTSIndex.isAvailable
+    ) -> Bool {
+        JMDictFTSIndex.isPresent(at: url) || !available
     }
 
     /// Opens a read-only connection and reads its capabilities.
@@ -61,7 +69,8 @@ struct PreparedJMDict: Sendable {
     /// not create a handle at all, SQLite's own code otherwise). A valid
     /// database without the current gloss index still opens, with
     /// `hasGlossIndex == false`; so does one on a host whose SQLite cannot
-    /// read FTS5, where the stage would abort on the missing module.
+    /// create the index, where the gloss stage would have nothing it could
+    /// query.
     func open() throws(DictionaryError) -> Opened {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw .databaseMissing

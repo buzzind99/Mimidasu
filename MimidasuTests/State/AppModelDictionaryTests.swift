@@ -142,6 +142,156 @@ struct AppModelDictionaryTests {
         #expect(!model.isPreparingDictionary)
     }
 
+    // MARK: - Gloss-search degradation
+
+    /// A verdict shaped like the store's: `DictionaryStore` composes the host
+    /// versions into the reason, and the gate publishes it verbatim.
+    private static let searchDegradation =
+        "this Mac's SQLite cannot create the search index "
+            + "(macOS 15.5, SQLite 3.34.0)"
+
+    private static let searchAdvisoryTitle = "Dictionary search unavailable"
+
+    private static func searchAdvisoryBody(reason: String) -> String {
+        "Dictionary search is unavailable on this macOS — lookups and furigana "
+            + "still work.\n\(reason)"
+    }
+
+    @Test("a gate on a host that cannot build the gloss index passes and posts the advisory")
+    func degradedGlossSearchPassesGateAndPostsAdvisory() async throws {
+        let model = makeModel()
+
+        try await model.ensureDictionaryReady(
+            prepare: { Self.ipadic },
+            prepareJMDict: { Self.jmDict },
+            jmdictSearchDegradation: { Self.searchDegradation }
+        )
+
+        #expect(!model.isPreparingDictionary, "the gate finishes")
+        let card = model.toasts.toasts.first { toast in
+            toast.key == ToastKey.dictionarySearchDegraded
+        }
+        #expect(card?.style == .yellowPersistent, "a standing limitation, not the transient pill")
+        #expect(card?.title == Self.searchAdvisoryTitle)
+        #expect(card?.body == Self.searchAdvisoryBody(reason: Self.searchDegradation))
+        #expect(card?.isClosable == true)
+    }
+
+    @Test("repeated degraded gates refresh the advisory in place instead of stacking")
+    func repeatedDegradedGatesDoNotStack() async throws {
+        let model = makeModel()
+
+        for _ in 0 ..< 3 {
+            try await model.ensureDictionaryReady(
+                prepare: { Self.ipadic },
+                prepareJMDict: { Self.jmDict },
+                jmdictSearchDegradation: { Self.searchDegradation }
+            )
+        }
+
+        let degradedCards = model.toasts.toasts.filter { toast in
+            toast.key == ToastKey.dictionarySearchDegraded
+        }
+        #expect(degradedCards.count == 1, "one keyed card, refreshed in place")
+    }
+
+    @Test("a later gate that finds a searchable database retires the advisory")
+    func healthyGateRetiresAdvisory() async throws {
+        let model = makeModel()
+        try await model.ensureDictionaryReady(
+            prepare: { Self.ipadic },
+            prepareJMDict: { Self.jmDict },
+            jmdictSearchDegradation: { Self.searchDegradation }
+        )
+
+        try await model.ensureDictionaryReady(
+            prepare: { Self.ipadic },
+            prepareJMDict: { Self.jmDict },
+            jmdictSearchDegradation: { nil }
+        )
+
+        #expect(
+            !model.toasts.toasts.contains { toast in
+                toast.key == ToastKey.dictionarySearchDegraded
+            },
+            "the advisory goes when the condition clears"
+        )
+    }
+
+    @Test("a healthy gate posts no advisory")
+    func healthyGatePostsNoAdvisory() async throws {
+        let model = makeModel()
+
+        try await model.ensureDictionaryReady(
+            prepare: { Self.ipadic },
+            prepareJMDict: { Self.jmDict },
+            jmdictSearchDegradation: { nil }
+        )
+
+        #expect(
+            !model.toasts.toasts.contains { toast in
+                toast.key == ToastKey.dictionarySearchDegraded
+            }
+        )
+    }
+
+    // MARK: - Launch-time preparation advisory
+
+    @Test("a launch-time preparation on a degraded host posts the standing advisory")
+    func launchPreparationPostsAdvisory() async {
+        // The advisory is a host condition, not a session one: it has to be up
+        // as soon as the launch-time preparation lands, before any Start.
+        let model = makeModel()
+
+        model.prepareDictionaries(
+            prepare: { Self.ipadic },
+            prepareJMDict: { Self.jmDict },
+            jmdictSearchDegradation: { Self.searchDegradation }
+        )
+
+        #expect(
+            await pollUntil {
+                model.toasts.toasts.contains { toast in
+                    toast.key == ToastKey.dictionarySearchDegraded
+                }
+            },
+            "the launch-time preparation publishes the search advisory"
+        )
+        let card = model.toasts.toasts.first { toast in
+            toast.key == ToastKey.dictionarySearchDegraded
+        }
+        #expect(card?.style == .yellowPersistent)
+        #expect(card?.title == Self.searchAdvisoryTitle)
+        #expect(card?.body == Self.searchAdvisoryBody(reason: Self.searchDegradation))
+        #expect(card?.isClosable == true)
+        #expect(card?.isStanding == true, "the advisory outlives the session-scoped stack")
+    }
+
+    @Test("a launch-time preparation that finds a searchable database posts no advisory")
+    func healthyLaunchPreparationPostsNoAdvisory() async {
+        let model = makeModel()
+        var jmDictPrepareCalls = 0
+
+        model.prepareDictionaries(
+            prepare: { Self.ipadic },
+            prepareJMDict: {
+                jmDictPrepareCalls += 1
+                return Self.jmDict
+            },
+            jmdictSearchDegradation: { nil }
+        )
+
+        #expect(
+            await pollUntil { jmDictPrepareCalls == 1 },
+            "the launch-time JMDict preparation completed"
+        )
+        #expect(
+            !model.toasts.toasts.contains { toast in
+                toast.key == ToastKey.dictionarySearchDegraded
+            }
+        )
+    }
+
     // MARK: - Annotation refresh
 
     @Test("each artifact bumps on its first readiness and never again")

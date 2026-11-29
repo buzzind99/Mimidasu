@@ -26,9 +26,11 @@ extension AppModel {
         // next Start); every other active phase refuses. The quit-time latch
         // is the machine's business too.
         guard reducePhase(.startRequested).isLegal else { return }
-        // "Cleared on next Start": a previous session's failure card must
-        // not outlive the user pressing Start again.
+        // "Cleared on next Start": a previous attempt's failure card must not
+        // outlive the user pressing Start again — neither the generic session
+        // card nor the dictionary-install one.
         toasts.dismiss(key: ToastKey.sessionFailed)
+        toasts.dismiss(key: ToastKey.dictionaryFailed)
         // A bulk translation never outlives a session start: the open-archive
         // confirmation cancels a running one first, and a completed run's
         // card clears here so no stale retry survives into live capture.
@@ -71,10 +73,22 @@ extension AppModel {
                 // and the frozen path reading now − startedAt per render.
                 self.sessionEndedAt = .now
                 self.toasts.dismiss(key: ToastKey.noAudio)
-                self.toasts.post(
-                    key: ToastKey.sessionFailed, style: .redPersistent,
-                    title: "Session failed", body: error.localizedDescription
-                )
+                // A dictionary install fault is not a capture fault: the same
+                // hard gate refuses the start, but the card must name what
+                // failed — the session never began, so telling the user it
+                // failed would point them at the wrong subsystem. Every other
+                // failure keeps the session card.
+                if DictionaryPreparation.isDictionaryFailure(error) {
+                    self.toasts.post(
+                        key: ToastKey.dictionaryFailed, style: .redPersistent,
+                        title: "Dictionary unavailable", body: error.localizedDescription
+                    )
+                } else {
+                    self.toasts.post(
+                        key: ToastKey.sessionFailed, style: .redPersistent,
+                        title: "Session failed", body: error.localizedDescription
+                    )
+                }
             }
         }
     }

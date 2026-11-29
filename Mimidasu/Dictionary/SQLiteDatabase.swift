@@ -198,6 +198,17 @@ final class SQLiteDatabase: @unchecked Sendable {
 }
 
 extension SQLiteDatabase {
+    /// The SQLite library string the app is linked against, e.g. `3.54.0`.
+    ///
+    /// Read from SQLite itself, not from the host's `Info.plist` or a build
+    /// constant: the library that parses a statement is the only authority on
+    /// what that statement may contain.
+    static let libraryVersion = String(cString: sqlite3_libversion())
+
+    /// `libraryVersion` in SQLite's numeric form (`3_054_000` for `3.54.0`),
+    /// for comparisons that need an ordering rather than a display string.
+    static let libraryVersionNumber = sqlite3_libversion_number()
+
     /// Whether the linked `libsqlite3` can create an FTS5 table at all.
     ///
     /// Probed by creating one, not by reading `SQLITE_ENABLE_COMPILEOPTIONS`
@@ -208,18 +219,54 @@ extension SQLiteDatabase {
     ///
     /// Once per process, on a throwaway in-memory connection. macOS's system
     /// `libsqlite3` has FTS5 compiled in, so this is a constant in practice —
-    /// but the index build is deliberately fail-soft without it, and the
-    /// adoption check has to be able to tell that case apart.
-    static let supportsFTS5: Bool = {
-        guard let probe = try? SQLiteDatabase(inMemory: true) else { return false }
-        defer { probe.close() }
-        return (try? probe.execute(SQLiteDatabase.fts5ProbeSQL)) != nil
-    }()
+    /// but it answers only for the module itself: this probe names no
+    /// tokenizer or option, so it cannot vouch for a specific statement.
+    /// Anything that gates on the exact schema the app emits has to probe that
+    /// statement — see `supportsTrigramDiacriticPin` and
+    /// `JMDictFTSIndex.isAvailable`.
+    static let supportsFTS5: Bool = accepts(fts5ProbeSQL)
 
     static let fts5ProbeSQL = "CREATE VIRTUAL TABLE fts5_probe USING fts5(probe)"
 
+    /// The trigram tokenizer clause the gloss index runs with when the linked
+    /// SQLite accepts its second option.
+    static let trigramTokenizerPinned = "trigram case_sensitive 0 remove_diacritics 0"
+
+    /// The same clause without `remove_diacritics`.
+    ///
+    /// The trigram tokenizer gained that option in SQLite 3.45.0
+    /// (2024-01-15); older releases reject the whole `CREATE VIRTUAL TABLE`
+    /// with SQLite's generic `error in tokenizer constructor`. Omitting the
+    /// option preserves the fold exactly: `remove_diacritics 0` is the
+    /// tokenizer's default on every release that has the option, and releases
+    /// before it had no equivalent knob.
+    static let trigramTokenizerFallback = "trigram case_sensitive 0"
+
+    /// Whether the linked SQLite's trigram tokenizer accepts the
+    /// `remove_diacritics` option.
+    ///
+    /// Probed by attempting the option in an in-memory table, never by
+    /// comparing `libraryVersionNumber` against `3_450_000`: the version a
+    /// library reports is not proof of how its tokenizer was compiled, and a
+    /// vendored or partially patched SQLite can disagree with the number.
+    /// Execution is the only honest answer.
+    static let supportsTrigramDiacriticPin: Bool = accepts(
+        "CREATE VIRTUAL TABLE trigram_probe USING fts5(probe, tokenize='\(trigramTokenizerPinned)')"
+    )
+
+    /// Whether the linked SQLite executes `ddl` against an empty in-memory
+    /// database — the capability test for schema the app emits at runtime.
+    ///
+    /// The probe connection is created and closed per call, so it never
+    /// touches the filesystem and cannot disturb a database the app has open.
+    static func accepts(_ ddl: String) -> Bool {
+        guard let probe = try? SQLiteDatabase(inMemory: true) else { return false }
+        defer { probe.close() }
+        return (try? probe.execute(ddl)) != nil
+    }
+
     /// A private, empty database that lives only as long as the handle. Used
-    /// for the FTS5 capability probe, so it never touches the filesystem.
+    /// for the capability probes, so they never touch the filesystem.
     private convenience init(inMemory: Bool) throws(Error) {
         try self.init(opening: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
     }

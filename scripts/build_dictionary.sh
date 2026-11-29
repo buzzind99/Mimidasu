@@ -163,21 +163,39 @@ if ! grep -Fq 'static let glossJoiner: Unicode.Scalar = "\u{001F}"' "${PIN_SWIFT
 fi
 echo "    gloss.glossJoiner: ok"
 
-# The gloss FTS index's DDL lives in Swift (JMDictFTSIndex) and is re-stated
-# below to build the dev artifact. Two copies of a schema is exactly the kind
-# of duplication that rots, so the parts that must agree are grepped here and
-# the build hard-fails on drift — same idiom as the pin constants above. The
-# tokenizer options are the load-bearing ones: the whole recall argument for
-# this index rests on `case_sensitive 0` folding the case that `LIKE` could
-# not, and on `remove_diacritics 0` keeping the fold from reaching further.
+# The gloss FTS index's DDL lives in Swift and is re-stated below to build the
+# dev artifact. Two copies of a schema is exactly the kind of duplication that
+# rots, so the parts that must agree are grepped here and the build hard-fails
+# on drift — same idiom as the pin constants above. The tokenizer options are
+# the load-bearing ones: the whole recall argument for this index rests on
+# `case_sensitive 0` folding the case that `LIKE` could not, and on
+# `remove_diacritics 0` keeping the fold from reaching further.
+#
+# The option literals live in SQLiteDatabase (trigramTokenizerPinned, and
+# trigramTokenizerFallback for SQLites that predate `remove_diacritics`);
+# JMDictFTSIndex resolves them into its CREATE statement. Both sides are
+# guarded: the literals are pinned in their new home, and the resolver must
+# still consume both declarations — a detached resolver would let the dev
+# artifact's DDL drift from what the app builds with no error anywhere.
 FTS_SWIFT="${REPO_ROOT}/Mimidasu/Dictionary/JMDictFTSIndex.swift"
 if [[ ! -f "${FTS_SWIFT}" ]]; then
   echo "ERROR: ${FTS_SWIFT} not found; the gloss index DDL must exist in Swift and here." >&2
   exit 1
 fi
+SQLITE_SWIFT="${REPO_ROOT}/Mimidasu/Dictionary/SQLiteDatabase.swift"
+if [[ ! -f "${SQLITE_SWIFT}" ]]; then
+  echo "ERROR: ${SQLITE_SWIFT} not found; the trigram tokenizer constants must exist in Swift and here." >&2
+  exit 1
+fi
+# The two clauses the dev artifact may be built with, declared once and used by
+# both the drift guards and the DDL below so probe and guarded literals cannot
+# drift from each other.
+FTS_TOKENIZER_PINNED="trigram case_sensitive 0 remove_diacritics 0"
+FTS_TOKENIZER_FALLBACK="trigram case_sensitive 0"
 check_fts_constant() {
-  local needle="$1"
+  local needle="$1" file="${2:-${FTS_SWIFT}}" owner
   local hit=0
+  owner="$(basename "${file}" .swift)"
   if [[ "${needle}" == "static let schemaVersion = "* ]]; then
     # Anchored to a declaration line and boundary-checked after the pinned
     # value: a bare substring match would let `static let schemaVersion = 10`
@@ -185,14 +203,14 @@ check_fts_constant() {
     # without anyone acknowledging it. The bump has to land here — where this
     # message sends the editor — because the stamp below is interpolated from
     # Swift and nothing in the DDL mentions the version.
-    if grep -Eq "^[[:space:]]*${needle}([^0-9]|$)" "${FTS_SWIFT}"; then
+    if grep -Eq "^[[:space:]]*${needle}([^0-9]|$)" "${file}"; then
       hit=1
     fi
-  elif grep -Fq -- "${needle}" "${FTS_SWIFT}"; then
+  elif grep -Fq -- "${needle}" "${file}"; then
     hit=1
   fi
   if (( ! hit )); then
-    echo "ERROR: JMDictFTSIndex no longer contains: ${needle}" >&2
+    echo "ERROR: ${owner} no longer contains: ${needle}" >&2
     if [[ "${needle}" == "static let schemaVersion = "* ]]; then
       echo "  update this grep literal (the stamp itself is interpolated from Swift)." >&2
     else
@@ -205,7 +223,16 @@ check_fts_constant() {
 check_fts_constant 'static let tableName = "gloss_fts"'
 check_fts_constant 'static let ordStride = 128'
 check_fts_constant 'static let ordShift = 7'
-check_fts_constant "case_sensitive 0 remove_diacritics 0"
+# The tokenizer literals are guarded where they now live. Full declaration
+# lines are pinned, not bare clauses: `trigram case_sensitive 0` is a prefix of
+# the pinned literal, so a bare-clause guard would stay green after the
+# fallback declaration was deleted or emptied.
+check_fts_constant "static let trigramTokenizerPinned = \"${FTS_TOKENIZER_PINNED}\"" "${SQLITE_SWIFT}"
+check_fts_constant "static let trigramTokenizerFallback = \"${FTS_TOKENIZER_FALLBACK}\"" "${SQLITE_SWIFT}"
+# And the resolver still consumes both declarations, so neither can be detached
+# from the DDL that is about to be built here.
+check_fts_constant 'SQLiteDatabase.trigramTokenizerPinned'
+check_fts_constant 'SQLiteDatabase.trigramTokenizerFallback'
 check_fts_constant 'static let schemaVersion = 1'
 # The stamp is what makes the dev artifact adoptable rather than permanently
 # stale, so it is interpolated from the same constant the guard above pins.
@@ -235,6 +262,20 @@ if (( FTS_ORD_STRIDE != (1 << FTS_ORD_SHIFT) )); then
   exit 1
 fi
 echo "    fts.${FTS_TABLE_NAME} rowid stride: ${FTS_ORD_STRIDE}"
+# The dev artifact is built by this host's sqlite3, so the DDL below must use a
+# clause that sqlite3 actually accepts: the pinned `remove_diacritics` option
+# exists only from SQLite 3.45.0, and the packaged floor's system SQLite
+# predates it — unconditionally emitting the pinned clause makes the dev
+# artifact unbuildable on exactly the machines the app supports. Probed by
+# executing the CREATE in a throwaway :memory: database, the same question
+# SQLiteDatabase.supportsTrigramDiacriticPin answers app-side (a version number
+# does not prove how the tokenizer was built). The clauses are the guarded
+# constants above, so this statement cannot drift from what the guards check.
+FTS_TOKENIZER_CLAUSE="${FTS_TOKENIZER_FALLBACK}"
+if sqlite3 :memory: "CREATE VIRTUAL TABLE trigram_probe USING fts5(probe, tokenize='${FTS_TOKENIZER_PINNED}');" >/dev/null 2>&1; then
+  FTS_TOKENIZER_CLAUSE="${FTS_TOKENIZER_PINNED}"
+fi
+echo "    fts.tokenizer clause: '${FTS_TOKENIZER_CLAUSE}'"
 
 # The case-headword index is a second copy of a schema kept in Swift
 # (JMDictCaseIndex), guarded the same way — with the difference that the
@@ -496,11 +537,13 @@ echo "    max(ord) ${MAX_ORD:-0} fits the ${FTS_ORD_STRIDE}-wide rowid pack"
 # statement and carries on, so a `CREATE VIRTUAL TABLE` that cannot be created
 # (an sqlite3 built without the trigram tokenizer) still reaches the trailing
 # `PRAGMA user_version` — leaving a complete, SQLite-valid, *index-less*
-# database stamped as current, which every later skip would bless.
+# database stamped as current, which every later skip would bless. The tokenizer
+# clause is the host-probed one from above, not a literal, so the same heredoc
+# serves both capability tiers while the drift guards keep it equal to Swift's.
 sqlite3 -bail "${DEV_DB}" <<FTSEOF
 CREATE VIRTUAL TABLE ${FTS_TABLE_NAME} USING fts5(
   gloss,
-  tokenize='trigram case_sensitive 0 remove_diacritics 0',
+  tokenize='${FTS_TOKENIZER_CLAUSE}',
   content='', columnsize=0);
 INSERT INTO ${FTS_TABLE_NAME}(rowid, gloss)
   SELECT entry_id * ${FTS_ORD_STRIDE} + ord, gloss FROM senses;

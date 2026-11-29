@@ -30,23 +30,61 @@ enum JMDictFTSIndex {
     ///   and because `normalize` lowercases every query, the 35,714 sense rows
     ///   carrying uppercase non-ASCII (`École`, `ÉCOLE`) were unreachable from
     ///   *any* query. A default that ever changed would silently change recall.
-    /// - `remove_diacritics 0` is verified off on the linked SQLite (3.54.0) —
+    /// - `remove_diacritics 0` is verified off on the linked SQLite —
     ///   `ecole` matches `École` under neither the index nor `LIKE`. It is
     ///   pinned anyway rather than trusted, because that default has moved
     ///   between SQLite releases and a version-dependent default is exactly the
     ///   silent divergence this index is meant to settle.
+    ///
+    /// The option exists only from SQLite 3.45.0, and the macOS floor's system
+    /// SQLite predates it, so the declaration is *resolved* rather than
+    /// constant: `createSQL` names the option where the linked library accepts
+    /// it (`supportsTrigramDiacriticPin`) and omits it otherwise. The fold is
+    /// identical either way — omitting the option is precisely what the older
+    /// tokenizer did — so the index keeps one `schemaVersion` and existing
+    /// databases stay adoptable.
     ///
     /// `content=''` drops the duplicate copy of every gloss (measured 141 MB
     /// contentless vs 160 MB contentful on the pinned build) and `columnsize=0`
     /// because nothing calls `bm25()`. `detail` stays at its default `full`:
     /// `detail=none`/`column` reject any full-text query whose phrase is longer
     /// than three characters, which is every query worth running.
-    static let createSQL = """
-    CREATE VIRTUAL TABLE \(tableName) USING fts5(
-      gloss,
-      tokenize='trigram case_sensitive 0 remove_diacritics 0',
-      content='', columnsize=0)
-    """
+    static var createSQL: String {
+        createSQL(pinned: SQLiteDatabase.supportsTrigramDiacriticPin)
+    }
+
+    /// The declaration for a host whose trigram tokenizer either accepts the
+    /// `remove_diacritics` option (`pinned`) or predates it.
+    ///
+    /// The one mapping from capability to declaration. Both branches are
+    /// tested directly, so the choice is exercised on every host rather than
+    /// only on the one whose capability happens to be false: a future change
+    /// that hardcoded the pinned form would fail the fallback branch even on a
+    /// host that can execute it.
+    static func createSQL(pinned: Bool) -> String {
+        if pinned {
+            pinnedCreateSQL
+        } else {
+            fallbackCreateSQL
+        }
+    }
+
+    /// The declaration with both tokenizer options named — what a SQLite that
+    /// has the 3.45.0 trigram option runs.
+    static let pinnedCreateSQL = declaration(tokenizer: SQLiteDatabase.trigramTokenizerPinned)
+
+    /// The declaration for a host whose trigram tokenizer predates
+    /// `remove_diacritics`, where the pinned form is rejected outright.
+    static let fallbackCreateSQL = declaration(tokenizer: SQLiteDatabase.trigramTokenizerFallback)
+
+    private static func declaration(tokenizer: String) -> String {
+        """
+        CREATE VIRTUAL TABLE \(tableName) USING fts5(
+          gloss,
+          tokenize='\(tokenizer)',
+          content='', columnsize=0)
+        """
+    }
 
     /// `rowid` carries `(entry_id, ord)`.
     ///
@@ -94,9 +132,9 @@ enum JMDictFTSIndex {
     /// The build failed for a reason the caller must not paper over.
     ///
     /// Deliberately distinct from `SQLiteDatabase.Error`: the store treats a
-    /// missing FTS5 as a soft degradation (the dictionary still works, the
-    /// gloss stage does not), so it has to tell "this platform cannot build the
-    /// index" apart from "this row would corrupt it".
+    /// host that cannot create the index as a soft degradation (the dictionary
+    /// still works, the gloss stage does not), so it has to tell "this host
+    /// cannot build the index" apart from "this row would corrupt it".
     enum IndexError: Error, Equatable {
         /// The rowid encoding would alias: some entry carries more senses than
         /// `ordStride` can address. Fail the build; never write a wrong index.
@@ -179,16 +217,22 @@ enum JMDictFTSIndex {
 
     static let schemaVersionSQL = "PRAGMA user_version"
 
-    /// Whether this platform's SQLite can create an FTS5 table at all.
+    /// Whether this host's SQLite can create the index this process would
+    /// build.
     ///
-    /// The adoption check needs it: the build is deliberately **fail-soft** on a
-    /// missing FTS5 (the dictionary is still usable, only Latin gloss search is
-    /// not), which means a promoted database can legitimately have no index. If
-    /// "no index" unconditionally meant "re-stage", such a platform would
-    /// decompress and rebuild on every single launch forever. This is what
-    /// separates "this database is missing an index it should have" from "this
-    /// platform cannot have one".
-    static let isAvailable: Bool = SQLiteDatabase.supportsFTS5
+    /// Probed by executing `createSQL` — the declaration `build` will actually
+    /// run — against an in-memory database, not by testing that FTS5 exists:
+    /// a library can carry the module and still reject the tokenizer options
+    /// the index needs (the trigram `remove_diacritics` option postdates the
+    /// macOS floor's system SQLite). The adoption check needs the truth: the
+    /// build is deliberately **fail-soft** on a host that cannot create the
+    /// index (the dictionary is still usable, only Latin gloss search is not),
+    /// which means a promoted database can legitimately have none. If "no
+    /// index" unconditionally meant "re-stage", such a host would decompress
+    /// and retry on every single launch forever. This is what separates "this
+    /// database is missing an index it should have" from "this host cannot
+    /// have one".
+    static let isAvailable: Bool = SQLiteDatabase.accepts(createSQL)
 
     /// Proves the index is not merely present but answering, before a staged
     /// database is promoted.

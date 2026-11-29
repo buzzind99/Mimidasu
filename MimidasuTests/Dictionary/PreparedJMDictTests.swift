@@ -103,16 +103,26 @@ struct PreparedJMDictTests {
         #expect(PreparedJMDict.isAdoptable(at: built.url))
     }
 
-    @Test("rejects a database whose gloss index was dropped")
+    @Test("rejects a database whose gloss index was dropped on a host that can build it")
     func rejectsIndexlessDatabase() throws {
-        guard JMDictFTSIndex.isAvailable else {
-            try Test.cancel("FTS5 is unavailable on this host")
-        }
         let built = try JMDictFixtureDatabase.build()
         defer { built.remove() }
         let indexless = try makeIndexlessCopy(of: built)
 
-        #expect(PreparedJMDict.isAdoptable(at: indexless) == false)
+        // The capability is injected rather than read from the process, so
+        // the verdict is exercised by both branches on any host.
+        #expect(PreparedJMDict.isAdoptable(at: indexless, available: true) == false)
+    }
+
+    @Test("adopts an index-less database on a host that cannot build the index")
+    func adoptsIndexlessDatabaseWhenHostCannotBuild() throws {
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+        let indexless = try makeIndexlessCopy(of: built)
+
+        // The adopt branch is what stops a floor host from re-decompressing a
+        // database it could never index on every single launch.
+        #expect(PreparedJMDict.isAdoptable(at: indexless, available: false))
     }
 
     @Test("rejects a missing file")
@@ -120,7 +130,7 @@ struct PreparedJMDictTests {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-prepared-missing-\(UUID().uuidString).sqlite")
 
-        #expect(PreparedJMDict.isAdoptable(at: missing) == false)
+        #expect(PreparedJMDict.isAdoptable(at: missing, available: true) == false)
     }
 
     // MARK: - Open

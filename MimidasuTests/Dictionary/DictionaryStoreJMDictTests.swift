@@ -218,15 +218,18 @@ extension DictionaryStoreTests {
         #expect(JMDictFTSIndex.isPresent(at: url))
     }
 
-    @Test("this platform can build an FTS5 index, so a missing one means re-stage")
-    func platformHasFTS5() {
+    @Test("this host can build the resolved gloss index, so a missing one means re-stage")
+    func platformCanBuildGlossIndex() {
         // Pins the assumption the adoption guard is built on. `isAdoptable`
         // re-stages a database with no index *because* this is true — without
-        // it, a platform where the build is legitimately fail-soft would
-        // re-decompress on every launch forever. On a host without FTS5 this
+        // it, a host where the build is legitimately fail-soft would
+        // re-decompress on every launch forever. `isAvailable` executes the
+        // resolved declaration, so it is the statement the build would run and
+        // not merely "FTS5 exists". On a host without the feature this
         // expectation is the thing that has to change.
         #expect(SQLiteDatabase.supportsFTS5)
         #expect(JMDictFTSIndex.isAvailable)
+        #expect(SQLiteDatabase.accepts(JMDictFTSIndex.createSQL))
     }
 
     /// `content` copied to `url`, which the caller then treats as the artifact.
@@ -386,18 +389,97 @@ extension DictionaryStoreTests {
             try await store.prepareJMDict()
         }
 
-        // Exact equality pins the whole `describe` format, code included.
-        #expect(
-            error == .indexBuildFailed(
-                reason: "SQLite error 8: attempt to write a readonly database"
-            )
-        )
+        // The reason is checked by shape, not by an exact string: it carries
+        // the host's own macOS and SQLite versions, which no test can
+        // hardcode. Everything else about it — SQLite's code and message — is
+        // pinned.
+        guard case let .indexBuildFailed(reason) = error else {
+            Issue.record("expected .indexBuildFailed, got \(error)")
+            return
+        }
+        #expect(reason.hasPrefix("SQLite error 8: attempt to write a readonly database"))
+        #expect(reason.contains(SQLiteDatabase.libraryVersion))
+        #expect(reason.contains(DictionaryStore.hostDescription))
+        #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))
+        #expect(reason.contains("too old for the search index") == false)
         #expect(
             !FileManager.default.fileExists(
                 atPath: destination.appendingPathComponent(JMDictPin.preparedFileName).path
             ),
-            "an index-less database must never be promoted on a platform that can build one"
+            "an index-less database must never be promoted on a host that can build one"
         )
+    }
+
+    @Test("promotes an index-less database when this host cannot build the gloss index")
+    func jmDictPlatformCapabilityFailureDegrades() async throws {
+        // The degradation branch the platform-capability seam stands in for: a
+        // SQLite that cannot create the index declaration. The derived index is
+        // not part of the install — the dictionary has to be promoted anyway,
+        // with lookups and furigana intact — and the store has to record why
+        // its search stage is gone.
+        fakePrepareCopySource = smokeDatabase
+        let store = makeStore(glossIndexAvailable: false)
+
+        let url = try await store.prepareJMDict()
+
+        #expect(url == destination.appendingPathComponent(JMDictPin.preparedFileName))
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!JMDictFTSIndex.isPresent(at: url), "the degraded promote carries no index")
+        #expect(store.isJMDictSearchDegraded)
+        let reason = try #require(store.jmdictIndexDegradationReason)
+        #expect(reason.contains(SQLiteDatabase.libraryVersion))
+        #expect(reason.contains(DictionaryStore.hostDescription))
+        #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))
+        // The installed database still answers the lookup path; only the gloss
+        // stage is lost.
+        let lookup = JMDictLookup(resolveDatabase: { url })
+        defer { lookup.close() }
+        #expect(try lookup.lookup(LookupCandidate(text: "学生")) != nil)
+    }
+
+    @Test("adopts an index-less JMDict database on a host that cannot build the index")
+    func jmDictDegradedHostAdoptsIndexlessDatabase() async throws {
+        // The adoption half of the same degradation: a host whose SQLite
+        // cannot create the index must adopt the database it promoted on an
+        // earlier launch instead of re-decompressing it every time. The
+        // store's injected capability is what makes this branch reachable on
+        // this host.
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let existing = destination.appendingPathComponent(JMDictPin.preparedFileName)
+        try FileManager.default.copyItem(at: smokeDatabase, to: existing)
+        #expect(!JMDictFTSIndex.isPresent(at: existing))
+        let store = makeStore(glossIndexAvailable: false)
+
+        let url = try await store.prepareJMDict()
+
+        #expect(url == existing)
+        #expect(fakePrepareCalls == 0, "a host that cannot build the index must not re-stage")
+        #expect(store.isJMDictSearchDegraded, "the adoption records the degradation")
+        #expect(store.jmdictIndexDegradationReason?.contains("SQLite") == true)
+    }
+
+    @Test("a degraded promote completes the artifact install exactly once")
+    func jmDictDegradedPromoteSettles() async throws {
+        fakePrepareCopySource = smokeDatabase
+        let store = makeStore(glossIndexAvailable: false)
+
+        let first = try await store.prepareJMDict()
+        let second = try await store.prepareJMDict()
+
+        #expect(second == first)
+        #expect(fakePrepareCalls == 1, "a degraded promote is still a completed install")
+    }
+
+    @Test("a successful prepare does not report search degradation")
+    func jmDictIndexedPrepareIsNotDegraded() async throws {
+        fakePrepareCopySource = smokeDatabase
+        let store = makeStore()
+
+        let url = try await store.prepareJMDict()
+
+        #expect(JMDictFTSIndex.isPresent(at: url))
+        #expect(!store.isJMDictSearchDegraded)
+        #expect(store.jmdictIndexDegradationReason == nil)
     }
 
     @Test("accepts an entry carrying the most senses the rowid pack can address")

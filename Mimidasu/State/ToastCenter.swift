@@ -13,6 +13,14 @@ enum ToastKey {
     static let asrWarning = "asr.warning"
     static let exportFailed = "export.failed"
     static let dictionaryLookup = "dictionary.lookup"
+    /// The installed JMDict database carries no gloss index on this host:
+    /// full-dictionary search is unavailable while lookups and furigana work.
+    static let dictionarySearchDegraded = "dictionary.searchDegraded"
+    /// A dictionary artifact could not be installed for a reason that is not
+    /// the host's SQLite capability — a corrupt or truncated artifact, a disk
+    /// fault, a failed index build. Named as a dictionary fault so the card
+    /// never reads as a capture or session failure.
+    static let dictionaryFailed = "dictionary.failed"
     static let favorites = "favorites.unavailable"
     /// The archive store could not be opened or written to.
     static let archiveUnavailable = "archive.unavailable"
@@ -29,7 +37,9 @@ enum ToastKey {
 /// replaces the existing card in place and resets its auto-dismiss timer
 /// instead of stacking a duplicate (retry progress and ASR warnings fire
 /// repeatedly) — and the stack is capped at `maxVisible` cards, dropping the
-/// oldest. Owned by `AppModel`; cleared on session stop/teardown.
+/// oldest. Owned by `AppModel`; cleared on session stop/teardown, except for
+/// standing cards, which state a process-lifetime condition rather than a
+/// session outcome.
 @Observable
 @MainActor
 final class ToastCenter {
@@ -83,6 +93,10 @@ final class ToastCenter {
         var progress: ToastProgress?
         /// Whether the card renders its × affordance.
         var isClosable = false
+        /// Whether the card outlives the session-scoped stack. A standing card
+        /// states a condition that a session stop does not change, so
+        /// `clearAll()` — the session-teardown sweep — leaves it up.
+        var isStanding = false
 
         /// Whether the card auto-dismisses on the standard delay: a
         /// yellow-auto card always; an info card only as a plain summary
@@ -122,10 +136,11 @@ final class ToastCenter {
     /// the same key is replaced in place — keeping its `id` so SwiftUI treats
     /// it as a content update rather than a remove+insert — and its
     /// auto-dismiss timer reset. `isClosable` nil resolves per style and
-    /// payload (`defaultIsClosable`).
+    /// payload (`defaultIsClosable`). `isStanding` marks a condition the
+    /// session-teardown sweep must leave up.
     func post(
         key: String, style: Style, title: String, body: String, action: Action? = nil,
-        progress: ToastProgress? = nil, isClosable: Bool? = nil
+        progress: ToastProgress? = nil, isClosable: Bool? = nil, isStanding: Bool = false
     ) {
         let closable = isClosable ?? Self.defaultIsClosable(style: style, progress: progress)
         let toast: Toast
@@ -133,13 +148,13 @@ final class ToastCenter {
             toast = Toast(
                 id: toasts[at].id, key: key, style: style,
                 title: title, body: body, action: action,
-                progress: progress, isClosable: closable
+                progress: progress, isClosable: closable, isStanding: isStanding
             )
             toasts[at] = toast
         } else {
             toast = Toast(
                 key: key, style: style, title: title, body: body, action: action,
-                progress: progress, isClosable: closable
+                progress: progress, isClosable: closable, isStanding: isStanding
             )
             toasts.insert(toast, at: 0)
         }
@@ -169,13 +184,15 @@ final class ToastCenter {
         toasts.removeAll { toast in toast.key == key }
     }
 
-    /// Clears the whole stack (session stop/teardown).
+    /// Clears the session-scoped stack (session stop/teardown). Standing
+    /// cards stay: they describe a condition the session did not change, and
+    /// sweeping them would make the app forget a limitation it still has
+    /// between sessions.
     func clearAll() {
-        for cancel in timers.values {
-            cancel()
+        for toast in toasts where !toast.isStanding {
+            timers.removeValue(forKey: toast.key)?()
         }
-        timers.removeAll()
-        toasts.removeAll()
+        toasts.removeAll { toast in !toast.isStanding }
     }
 
     /// Arms the auto-dismiss timer for transient cards. Dismissal is keyed

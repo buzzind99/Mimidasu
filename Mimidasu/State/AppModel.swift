@@ -120,6 +120,14 @@ final class AppModel {
     /// SQLite's own file locking.
     let dictionarySearch: DictionarySearchEngine
 
+    /// The real store operations behind the session-start dictionary gate and
+    /// the gloss-search verdict the gate reports after a successful
+    /// preparation. Injectable (a start-path test sets it before starting) so a
+    /// test can supply a degraded host or a failed preparation instead of
+    /// touching the prepared artifacts; the default drives
+    /// `DictionaryStore.shared`.
+    @ObservationIgnored var dictionaryPreparation = DictionaryPreparation.shared
+
     /// Launch-time model discovery, spawned async in `init` (the verify is a
     /// multi-hundred-MB hash and must not stall the first frame). Internal so
     /// tests can await it before asserting on phase state.

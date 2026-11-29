@@ -227,13 +227,15 @@ final class DictionaryStoreTests {
         ffi: DictionaryFFI? = makeFakeFFI(),
         bundledSource: URL? = nil,
         bundledJMDictSource: URL? = nil,
-        destinationDirectory: URL? = nil
+        destinationDirectory: URL? = nil,
+        glossIndexAvailable: Bool = JMDictFTSIndex.isAvailable
     ) -> DictionaryStore {
         DictionaryStore(
             bundledSource: bundledSource ?? fixtureZst,
             bundledJMDictSource: bundledJMDictSource ?? fixtureZst,
             destinationDirectory: destinationDirectory ?? destination,
-            ffi: ffi
+            ffi: ffi,
+            glossIndexAvailable: glossIndexAvailable
         )
     }
 
