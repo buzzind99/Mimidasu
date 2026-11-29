@@ -226,6 +226,7 @@ final class SessionController {
             // UI must name the engine, not imply the capture rig broke.
             // Capture failures and cancellation keep their own paths.
             if let engineError = error as? ASREngineError {
+                print("[session] engine unavailable: \(engineError.localizedDescription)")
                 onEngineUnavailable?(engineError)
             }
             throw error
