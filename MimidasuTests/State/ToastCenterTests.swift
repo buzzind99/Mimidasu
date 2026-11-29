@@ -5,7 +5,8 @@ import Testing
 /// Tests `ToastCenter`: post/dedup-by-key semantics (replace in place +
 /// auto-dismiss timer reset), the injectable scheduler driving the 6 s
 /// auto-dismiss (transient yellow and plain info), the ~3-card stack cap
-/// (oldest dropped), and dismissal/clearing.
+/// (oldest non-standing dropped; a full standing stack refuses a transient),
+/// and dismissal/clearing.
 ///
 /// The manual scheduler records every scheduled firing with a cancellable
 /// token; tests fire pending timers deterministically instead of sleeping.
@@ -315,6 +316,27 @@ struct ToastCenterTests {
         }
 
         #expect(center.toasts.map(\.key) == ["d", "c", "b"], "the oldest standing card falls out")
+        #expect(spy.pendingCount == 0, "no standing card armed a timer")
+    }
+
+    @Test("a full standing stack drops a posted transient and arms no timer")
+    func capDropsTransientOnFullStandingStack() {
+        let spy = ManualScheduler()
+        let center = makeSUT(scheduler: spy)
+
+        for key in ["a", "b", "c"] {
+            center.post(
+                key: key, style: .yellowPersistent, title: key, body: key, isStanding: true
+            )
+        }
+
+        center.post(key: "transient", style: .yellowAuto, title: "T", body: "dropped")
+
+        #expect(
+            center.toasts.map(\.key) == ["c", "b", "a"],
+            "the full standing stack wins: the transient newcomer was dropped"
+        )
+        #expect(spy.pendingCount == 0, "no timer was armed for the dropped transient")
     }
 
     // MARK: - dismiss / clearAll

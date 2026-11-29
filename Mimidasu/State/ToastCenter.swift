@@ -38,9 +38,10 @@ enum ToastKey {
 /// replaces the existing card in place and resets its auto-dismiss timer
 /// instead of stacking a duplicate (retry progress and ASR warnings fire
 /// repeatedly) — and the stack is capped at `maxVisible` cards, dropping the
-/// oldest. Owned by `AppModel`; cleared on session stop/teardown, except for
-/// standing cards, which state a process-lifetime condition rather than a
-/// session outcome.
+/// oldest non-standing card; a full stack of standing cards drops a posted
+/// transient instead. Owned by `AppModel`; cleared on session stop/teardown,
+/// except for standing cards, which state a process-lifetime condition rather
+/// than a session outcome.
 @Observable
 @MainActor
 final class ToastCenter {
@@ -118,9 +119,10 @@ final class ToastCenter {
     /// info summaries (timer resets when the same key re-fires).
     static let autoDismissDelay: Duration = .seconds(6)
     /// Stack cap; the oldest non-standing card is dropped beyond this. A
-    /// standing card only falls out when every card on the stack is standing,
-    /// because the cap cannot be allowed to forget a process-lifetime
-    /// condition the user still has.
+    /// standing card states a process-lifetime condition the cap must not
+    /// forget, so when every card on the stack is standing the posted
+    /// non-standing newcomer is dropped instead; a posted standing card still
+    /// displaces the oldest standing one, so the stack stays hard-capped.
     static let maxVisible = 3
 
     private let autoDismissAfter: Duration
@@ -164,8 +166,12 @@ final class ToastCenter {
         }
         if toasts.count > Self.maxVisible {
             // Standing cards state a condition the session did not change, so
-            // the cap evicts the oldest non-standing card first and only falls
-            // back to the oldest standing one when every card is standing.
+            // the cap evicts the oldest non-standing card first. A full stack
+            // of standing cards wins over a non-standing newcomer: that
+            // newcomer is the only non-standing card, so it is the one dropped
+            // (and it must not get a timer below). A posted standing card on
+            // such a stack still displaces the oldest standing one — the hard
+            // cap always holds.
             while toasts.count > Self.maxVisible,
                   let index = toasts.lastIndex(where: { toast in !toast.isStanding })
             {
@@ -179,6 +185,11 @@ final class ToastCenter {
                 toasts.removeSubrange(Self.maxVisible...)
             }
         }
+        // The hard cap can drop the card just posted (a non-standing newcomer
+        // on a full standing stack). Only a card still on the stack gets a
+        // timer: arming one for a dropped card would leave a stale entry whose
+        // card the stack no longer shows.
+        guard toasts.contains(where: { candidate in candidate.id == toast.id }) else { return }
         scheduleAutoDismiss(of: toast)
     }
 
