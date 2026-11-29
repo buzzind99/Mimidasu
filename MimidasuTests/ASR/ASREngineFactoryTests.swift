@@ -63,6 +63,7 @@ struct ASREngineFactoryTests {
             #expect(build.failure == nil, "a missing model is not a load failure")
         } else {
             #expect(build.engine == nil, "\(row.summary)")
+            #expect(build.failure == nil, "an absent model is not a load failure")
         }
     }
 
