@@ -2,8 +2,8 @@
 
 **Mimidasu** — a real-time Japanese livestream transcriber/translator for
 macOS (Apple Silicon, 15.5+). Captures system audio via a Core Audio process
-tap, streams it through a selectable ASR GGUF — **Lite** (SenseVoice-Small,
-default), **Balanced** (Haas-ja-v1.0) or **Full** (FunASR-Nano) — via the
+tap, streams it through a selectable ASR GGUF — **Lite** (SenseVoice-Small),
+**Balanced** (Haas-ja-v1.0, default) or **Full** (FunASR-Nano) — via the
 CrispASR 0.8.51 runtime with FireRedVAD endpointing, and translates
 finalized sentences to a selectable target language (English by default)
 with Apple's on-device Translation framework — or Apple Intelligence where
@@ -771,8 +771,8 @@ for the CLI and dev builds.
 ### Model choice (`Model/`)
 - `ASRModelChoice` — `.lite` / `.haas` / `.full`, each carrying its
   metadata (GGUF name, HF repo + pinned revision, pinned SHA-256, size,
-  tradeoff copy): Lite = `sensevoice-small-q8_0.gguf` (~250 MB, default),
-  Balanced = `haas-ja-v1.0-q8_0.gguf` (~650 MB), Full =
+  tradeoff copy): Lite = `sensevoice-small-q8_0.gguf` (~250 MB, lightweight
+  choice), Balanced = `haas-ja-v1.0-q8_0.gguf` (~650 MB, default), Full =
   `funasr-nano-2512-q8_0.gguf` (~1.2 GB, kept for compatibility).
   Selection persists to UserDefaults key `"asr.model"`; all GGUFs live
   side-by-side in the shared models directory, and the choice's repo id
@@ -1270,8 +1270,8 @@ built it.
 |---|---|---|
 | CrispASR runtime (+ ggml) | MIT | Embedded dylib set (0.8.51); dlopen'd, Metal backend |
 | FireRedVAD (GGUF) | Apache-2.0 | Bundled beside the dylibs, endpointing |
-| SenseVoice-Small GGUF (Q8_0) — Lite | Apache-2.0 | First-launch download, SHA-256 pinned, default choice |
-| Haas-ja-v1.0 GGUF (Q8_0) — Balanced | Apache-2.0 | First-launch download, SHA-256 pinned, mid-tier choice |
+| SenseVoice-Small GGUF (Q8_0) — Lite | Apache-2.0 | First-launch download, SHA-256 pinned, lightweight choice |
+| Haas-ja-v1.0 GGUF (Q8_0) — Balanced | Apache-2.0 | First-launch download, SHA-256 pinned, default choice |
 | FunASR-Nano GGUF (Q8_0) — Full | Apache-2.0 | First-launch download, SHA-256 pinned (HF LFS oid), compatibility choice |
 | Dictionary tokenizer (vendored vibrato runtime) | Apache-2.0 OR MIT | Embedded as `libdictionary.dylib`; crate tracked under `ffi/vibrato-ffi/` |
 | IPADIC v2.7.0 dictionary model | Custom permissive (NAIST et al.) | Bundled as `system.dic.zst`; decompressed on first launch |
