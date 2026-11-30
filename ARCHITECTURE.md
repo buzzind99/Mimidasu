@@ -1221,13 +1221,17 @@ built it.
 
 - **One floor constant:** `scripts/lib/macos_floor.sh` (`MACOS_FLOOR=15.5`)
   is the single source of truth. Every deployment target `project.yml` states
-  (`MACOSX_DEPLOYMENT_TARGET` and the `deploymentTarget` forms) must match it,
-  and the packaging gate fails on drift.
+  (`MACOSX_DEPLOYMENT_TARGET` and the `deploymentTarget` forms, unquoted or a
+  quoted YAML key) must match it, and the packaging gate fails on drift.
 - **Native artifacts are built for it:** `scripts/build_runtime.sh` configures
   CMake with `CMAKE_OSX_DEPLOYMENT_TARGET` and
   `GGML_METAL_MACOSX_VERSION_MIN` at the floor and `GGML_NATIVE=OFF` (baseline
   CPU ISA, no `-mcpu=native`), so no shipped dylib carries the builder's
-  `minos` or chip tuning. The app-sized relink inherits the link flags, and
+  `minos` or chip tuning. It records the effective `GGML_NATIVE` in a
+  `.ggml_native` marker next to the staged runtime, and packaging refuses an
+  `ON` marker (or, when no marker exists, a build tree carrying
+  `-mcpu/-march/-mtune`) so a tuned local build cannot ship silently. The
+  app-sized relink inherits the link flags, and
   `scripts/build_tokenizer.sh` sources `scripts/lib/macos_floor.sh` and
   exports `MACOSX_DEPLOYMENT_TARGET="${MACOS_FLOOR}"` before `cargo build`,
   so a fresh dictionary tokenizer dylib is stamped with the floor's `minos`
@@ -1235,9 +1239,12 @@ built it.
   Rust default 11.0 — below the floor, so it still loads).
 - **Packaging refuses violations:** `require_runtime_artifacts` checks every
   staged runtime dylib plus `libdictionary.dylib` before any copy, and
-  `require_bundled_minos_floor` re-checks the built bundle (nested dylibs and
-  the main executable). A violating file names its actual `minos` and stops
-  the package.
+  `require_bundled_minos_floor` re-checks the built bundle (every regular file,
+  every symlink, and the main executable). A violating file names its actual
+  `minos` and stops the package; a Mach-O carrying a slice for a non-macOS
+  platform, a dangling or bundle-escaping symlink, and a reused
+  `SKIP_PACKAGE=1` DMG (via `require_dmg_minos_floor` in `scripts/notarize.sh`)
+  are all refused the same way.
 - **Host SQLite is a capability, not a version check:** the FTS5 gloss-index
   declaration is probed by execution (`SQLiteDatabase.accepts` /
   `supportsTrigramDiacriticPin`), so a Mac whose system SQLite predates the
