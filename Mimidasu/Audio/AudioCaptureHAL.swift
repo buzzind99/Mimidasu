@@ -167,7 +167,9 @@ final class AudioCaptureHAL: @unchecked Sendable {
     func stopIO() async {
         guard let tracked = trackedIO() else { return }
         await Task.detached(priority: .userInitiated) {
-            AudioDeviceStop(tracked.aggregate, tracked.ioProc)
+            // Best-effort: the status is intentionally ignored (a racing
+            // teardown can report a bad object; only `startIO()` classifies).
+            _ = AudioDeviceStop(tracked.aggregate, tracked.ioProc)
         }.value
     }
 
