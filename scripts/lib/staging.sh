@@ -297,9 +297,10 @@ require_minos_floor() {
 #
 # Comments are ignored (quote-aware, so a commented-out drift line is inert).
 # This is a line-oriented reader, not a YAML parser: it understands the
-# spellings above plus CRLF, but not block scalars or keys written inside
-# quoted scalars, and a YAML alias/anchor value fails closed instead of being
-# resolved.
+# spellings above plus CRLF and a quoted key (double/single quotes, block or
+# flow — a quoted scalar followed by optional spaces and ':' is read like its
+# unquoted spelling), but not block scalars or a quoted key spanning lines, and
+# a YAML alias/anchor value fails closed instead of being resolved.
 require_floor_matches_project() {
   local project_yml="${REPO_ROOT}/project.yml"
   if [[ ! -f "${project_yml}" ]]; then
@@ -413,10 +414,43 @@ require_floor_matches_project() {
         emit_version(lineno, parsed_value, label)
       }
     }
+    # A quoted mapping key is legal YAML and XcodeGen reads it exactly like the
+    # unquoted spelling, but the reader below matches bare key words: the
+    # opening quote is not a boundary and the colon sits behind a closing
+    # quote. Normalize a copy of the line by replacing the quote characters of
+    # any quoted scalar that is immediately followed by optional spaces/tabs
+    # and ':' with spaces. Every other character keeps its position and value
+    # (quoted values are untouched), so key scanning can use this copy while
+    # value parsing still slices the original at the same offsets.
+    function normalize_quoted_keys(s,   i, n, c, out, j, k, found) {
+      n = length(s); out = ""; i = 1
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c != DQ && c != SQ) { out = out c; i++; continue }
+        found = 0
+        for (j = i + 1; j <= n; j++) {
+          if (substr(s, j, 1) == c) { found = 1; break }
+        }
+        if (!found) { out = out substr(s, i); break }
+        # Only a scalar this quote opens at the start of a token can be a key;
+        # find the first non-blank character after the closing quote.
+        for (k = j + 1; k <= n && (substr(s, k, 1) == " " || substr(s, k, 1) == "\t"); k++) {}
+        if (k <= n && substr(s, k, 1) == ":") {
+          out = out " " substr(s, i + 1, j - i - 1) " "
+        } else {
+          out = out substr(s, i, j - i + 1)
+        }
+        i = j + 1
+      }
+      return out
+    }
     # A flow-mapping deployment target ({ macOS: "15.5" }): read its macOS key.
-    function parse_flow_macos(rest,   s, from, p, prev, scan_at) {
-      s = rest
-      sub(/^[ \t]*\{/, "", s)
+    # code is the normalized line and orig the original; same length.
+    function parse_flow_macos(code, orig,   s, from, p, prev, scan_at) {
+      s = code
+      # Blank the opening brace instead of deleting it: the value side slices
+      # the original line at these same offsets, so nothing may shift.
+      sub(/\{/, " ", s)
       from = 1
       while (from <= length(s)) {
         p = index(substr(s, from), "macOS")
@@ -425,7 +459,7 @@ require_floor_matches_project() {
         prev = (p == 1) ? "" : substr(s, p - 1, 1)
         scan_at = p + 5
         if (is_boundary(prev) && match(substr(s, scan_at), /^[ \t]*:/)) {
-          parse_scalar(substr(s, scan_at + RLENGTH))
+          parse_scalar(substr(orig, scan_at + RLENGTH))
           return
         }
         from = p + 5
@@ -480,7 +514,7 @@ require_floor_matches_project() {
                 problem(lineno, "deploymentTarget has no inline value")
               }
             } else if (substr(rest, 1, 1) == "{") {
-              parse_flow_macos(rest)
+              parse_flow_macos(normalize_quoted_keys(rest), rest)
               emit_parsed(lineno, "deploymentTarget")
             } else {
               problem(lineno, "deploymentTarget is not a mapping with a macOS value")
@@ -499,15 +533,16 @@ require_floor_matches_project() {
         body = trim(substr(body, 3))
         ind = ind + 2
       }
+      norm = normalize_quoted_keys(body)
       if (pending_indent >= 0 && ind <= pending_indent) pending_indent = -1
-      if (pending_indent >= 0 && match(body, /^macOS[ \t]*:/)) {
+      if (pending_indent >= 0 && match(norm, /^[ \t]*macOS[ \t]*:/)) {
         parse_scalar(substr(body, RLENGTH + 1))
         emit_parsed(NR, "deploymentTarget macOS")
         pending_indent = -1
         next
       }
-      scan_deployment_target(body, body, NR, ind)
-      scan_settings(body, body, NR)
+      scan_deployment_target(norm, body, NR, ind)
+      scan_settings(norm, body, NR)
     }
     END {
       if (values == 0) print "NO_MATCH"
