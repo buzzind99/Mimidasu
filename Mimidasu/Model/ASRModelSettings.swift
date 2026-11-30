@@ -3,7 +3,8 @@ import Observation
 
 /// Non-secret ASR model selection: which `ASRModelChoice` the app resolves,
 /// downloads, and runs. Persisted to UserDefaults (`"asr.model"`, raw value)
-/// and defaulted to `.lite` so a fresh install never needs the largest model.
+/// and defaulted to `.haas` (Balanced, the recommended middle tier), so a
+/// fresh install starts from the best accuracy/speed balance.
 /// Mirrors `TranslationSettings`' pattern: @Observable, @MainActor,
 /// injectable `UserDefaults` for tests.
 @Observable
@@ -21,7 +22,7 @@ final class ASRModelSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         selected = defaults.string(forKey: Self.selectedKey)
-            .flatMap(ASRModelChoice.init(rawValue:)) ?? .lite
+            .flatMap(ASRModelChoice.init(rawValue:)) ?? .haas
     }
 
     /// Persists the selection. The Settings path gates on availability

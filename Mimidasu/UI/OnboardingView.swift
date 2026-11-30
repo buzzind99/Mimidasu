@@ -13,7 +13,7 @@ struct OnboardingView: View {
 
     /// The downloader follows the persisted selection: a relaunch straight
     /// into onboarding with e.g. Full selected must download Full, not the
-    /// Lite default.
+    /// Balanced default.
     init(model: AppModel) {
         self.model = model
         _downloader = State(initialValue: ModelDownloader(choice: model.asrModelSettings.selected))
@@ -94,7 +94,7 @@ struct OnboardingView: View {
             Label {
                 Text(
                     "Audio Speech Recognition (ASR) model downloads once from Hugging Face and is stored "
-                        + "in Application Support. Pick a model below — Lite is the recommended default."
+                        + "in Application Support. Pick a model below — Balanced is the recommended default."
                 )
             } icon: {
                 Image(systemName: "arrow.down.circle")

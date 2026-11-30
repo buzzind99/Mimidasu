@@ -179,7 +179,7 @@ final class AppModel {
     /// probe), refreshed by Settings on open; the TARGET LANGUAGE picker
     /// reads it.
     let appleTranslationAvailability = AppleTranslationAvailability()
-    /// Non-secret ASR model selection (Lite default; Balanced/Full opt-in);
+    /// Non-secret ASR model selection (Balanced default; Lite/Full selectable);
     /// persisted across launches. Switching applies at the next session start.
     let asrModelSettings: ASRModelSettings
     /// The user's starred words, persisted in their own SQLite file and

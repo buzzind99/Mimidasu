@@ -11,21 +11,21 @@ struct ASRModelSettingsTests {
 
     // MARK: - Defaults
 
-    @Test("a fresh selection defaults to Lite")
-    func defaultsToLite() {
+    @Test("a fresh selection defaults to Balanced")
+    func defaultsToBalanced() {
         let settings = isolatedASRModelSettings(suite: "test.ASRModelSettings")
 
-        #expect(settings.selected == .lite)
+        #expect(settings.selected == .haas)
     }
 
-    @Test("an unknown persisted raw value degrades to Lite")
-    func unknownRawValueDegradesToLite() throws {
+    @Test("an unknown persisted raw value degrades to Balanced")
+    func unknownRawValueDegradesToBalanced() throws {
         let defaults = try #require(UserDefaults(suiteName: "test.ASRModelSettings.\(UUID().uuidString)"))
         defaults.set("bogus", forKey: "asr.model")
 
         let settings = ASRModelSettings(defaults: defaults)
 
-        #expect(settings.selected == .lite)
+        #expect(settings.selected == .haas)
     }
 
     // MARK: - Persistence

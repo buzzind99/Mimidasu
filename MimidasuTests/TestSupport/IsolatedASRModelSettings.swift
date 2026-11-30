@@ -1,7 +1,7 @@
 import Foundation
 @testable import Mimidasu
 
-/// An `ASRModelSettings` pinned to a fresh `UserDefaults` suite, with Lite
+/// An `ASRModelSettings` pinned to a fresh `UserDefaults` suite, with Balanced
 /// selected (the production default). The default `ASRModelSettings()` reads
 /// the test host's `UserDefaults.standard`, where a manual app run's
 /// persisted selection leaks into tests — isolate every `AppModel` through

@@ -255,7 +255,7 @@ struct ModelChoiceCardTests {
     @Test("the Settings card badges the model in use and always shows the download overlay")
     func settingsFlagTable() async {
         let model = await makeSUT()
-        let row = SettingsModelRow(choice: .lite, model: model)
+        let row = SettingsModelRow(choice: .haas, model: model)
         let card = row.makeCard()
 
         #expect(card.chrome.showsSelectionBadge, "the model in use is badged")
@@ -263,7 +263,7 @@ struct ModelChoiceCardTests {
         #expect(card.chrome.usesAccentSurface, "the model in use wears the accent surface")
         #expect(
             card.chrome.footer == .sizeAndStatus(
-                size: ASRModelChoice.lite.approximateSize, downloaded: false
+                size: ASRModelChoice.haas.approximateSize, downloaded: false
             ),
             "the Settings footer reads the size and the downloaded state"
         )
@@ -372,9 +372,9 @@ struct ModelChoiceCardTests {
     @Test("the Settings card marks the model in use")
     func settingsMarksTheModelInUse() async {
         let model = await makeSUT()
-        let row = SettingsModelRow(choice: .lite, model: model)
+        let row = SettingsModelRow(choice: .haas, model: model)
 
-        #expect(row.isInUse, "Lite is the default selection")
+        #expect(row.isInUse, "Balanced is the default selection")
 
         model.asrModelSettings.select(.full)
 
@@ -422,9 +422,9 @@ struct ModelChoiceCardTests {
     @Test("the onboarding card's download overlay follows the picked card")
     func onboardingOverlayFollowsThePick() async {
         let model = await makeSUT()
-        let row = OnboardingModelRow(choice: .lite, model: model, downloader: makeDownloader())
+        let row = OnboardingModelRow(choice: .haas, model: model, downloader: makeDownloader())
 
-        #expect(row.isPicked, "Lite is the default selection")
+        #expect(row.isPicked, "Balanced is the default selection")
         #expect(row.showsDownloadControls)
         #expect(row.makeCard().chrome.showsDownloadOverlay, "the picked card shows the overlay")
 

@@ -3,10 +3,11 @@ import Foundation
 /// Which ASR GGUF the app uses. Raw values are the UserDefaults payload
 /// (`"asr.model"`), so they must stay stable.
 enum ASRModelChoice: String, CaseIterable, Identifiable {
-    /// SenseVoice-Small q8_0 — the default: small download, fast start.
+    /// SenseVoice-Small q8_0 — the lightest: small download, fast start.
     case lite
-    /// Haas-ja-v1.0 q8_0 — mid-size model: near-Full accuracy at a fraction
-    /// of the decode cost, so it sits between Lite and Full.
+    /// Haas-ja-v1.0 q8_0 — the default: mid-size model with near-Full
+    /// accuracy at a fraction of the decode cost, so it sits between Lite and
+    /// Full.
     case haas
     /// FunASR-Nano 2512 q8_0 — the original full model, kept for existing
     /// installs and as the largest accuracy reference.
@@ -95,9 +96,10 @@ enum ASRModelChoice: String, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .lite:
-            "Smaller download & memory usage, faster inference — great default for everyday transcription. (Recommended)"
+            "Smallest download & memory usage, fastest inference — a lightweight pick for everyday transcription."
         case .haas:
-            "Medium download & memory usage, near-Full accuracy with about 3.5× faster decoding — a strong balance for most Macs."
+            "Medium download & memory usage, fast and accurate — "
+                + "the recommended default for most Macs. (Recommended)"
         case .full:
             "Largest download & memory usage, slowest inference — for potentially more accurate transcription."
         }

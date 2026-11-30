@@ -28,7 +28,7 @@ struct AppModelModelDeletionTests {
         #expect(!deleted)
         #expect(removals.names.isEmpty)
         #expect(model.modelAvailability == [.lite: liteURL])
-        #expect(model.asrModelSettings.selected == .lite)
+        #expect(model.asrModelSettings.selected == .haas)
     }
 
     @Test("a delete is refused while the session is live or stopping")
@@ -100,20 +100,20 @@ struct AppModelModelDeletionTests {
         )
         model.phase = .idle
 
-        let deleted = await model.deleteDownloadedModel(.haas)
+        let deleted = await model.deleteDownloadedModel(.lite)
 
         #expect(!deleted)
-        #expect(removals.names == [ASRModelChoice.haas.rawValue])
+        #expect(removals.names == [ASRModelChoice.lite.rawValue])
         #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL])
-        #expect(model.asrModelSettings.selected == .lite)
-        #expect(model.modelURL == liteURL)
+        #expect(model.asrModelSettings.selected == .haas)
+        #expect(model.modelURL == haasURL)
         let deleteToasts = model.toasts.toasts.filter { toast in
             toast.key == ToastKey.modelDelete
         }
         #expect(deleteToasts.count == 1)
         let failure = try #require(deleteToasts.first)
         #expect(failure.style == .yellowAuto)
-        #expect(failure.title == "Couldn't delete Balanced model")
+        #expect(failure.title == "Couldn't delete Lite model")
         #expect(failure.body.hasPrefix("The model is still installed. "))
         #expect(failure.isClosable, "the failure card can be dismissed")
         #expect(!deleteToasts.contains { toast in toast.style == .info })
@@ -135,12 +135,12 @@ struct AppModelModelDeletionTests {
         )
         model.phase = .idle
 
-        let deleted = await model.deleteDownloadedModel(.lite)
+        let deleted = await model.deleteDownloadedModel(.haas)
 
         #expect(!deleted)
-        #expect(removals.names == [ASRModelChoice.lite.rawValue])
-        #expect(model.asrModelSettings.selected == .lite, "a failed unlink does not switch models")
-        #expect(model.modelURL == liteURL)
+        #expect(removals.names == [ASRModelChoice.haas.rawValue])
+        #expect(model.asrModelSettings.selected == .haas, "a failed unlink does not switch models")
+        #expect(model.modelURL == haasURL)
         #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL])
         let deleteToasts = model.toasts.toasts.filter { toast in
             toast.key == ToastKey.modelDelete
@@ -148,7 +148,7 @@ struct AppModelModelDeletionTests {
         #expect(deleteToasts.count == 1)
         let failure = try #require(deleteToasts.first)
         #expect(failure.style == .yellowAuto)
-        #expect(failure.title == "Couldn't delete Lite model")
+        #expect(failure.title == "Couldn't delete Balanced model")
         #expect(!deleteToasts.contains { toast in toast.style == .info })
     }
 
@@ -181,8 +181,8 @@ struct AppModelModelDeletionTests {
             #expect(!deleted, "only one real model file is left, so the delete is refused")
             #expect(removals.names.isEmpty)
             #expect(model.modelAvailability[.lite] == liteURL)
-            #expect(model.asrModelSettings.selected == .lite)
-            #expect(model.modelURL == liteURL)
+            #expect(model.asrModelSettings.selected == .haas)
+            #expect(model.modelURL == haasURL)
         }
     }
 }
@@ -197,8 +197,8 @@ struct AppModelModelDeletionHandoverTests {
     @Test("deleting the selected model hands over to the first remaining model")
     func deleteSelectedModelHandsOver() async throws {
         let temporary = try TemporaryDirectory()
-        try install(.lite, in: temporary)
-        let haasURL = try install(.haas, in: temporary)
+        let liteURL = try install(.lite, in: temporary)
+        try install(.haas, in: temporary)
         try install(.full, in: temporary)
         let removals = CallLog()
         let resolves = CallLog()
@@ -215,14 +215,14 @@ struct AppModelModelDeletionHandoverTests {
         let phases = ObservedValuesRecorder(read: { model.phase })
         let resolvesBefore = resolves.names.count
 
-        let deleted = await model.deleteDownloadedModel(.lite)
+        let deleted = await model.deleteDownloadedModel(.haas)
         await flushObservations()
 
         #expect(deleted)
-        #expect(removals.names == [ASRModelChoice.lite.rawValue])
-        #expect(model.asrModelSettings.selected == .haas)
-        #expect(model.modelURL == haasURL)
-        #expect(model.modelAvailability[.lite] == nil)
+        #expect(removals.names == [ASRModelChoice.haas.rawValue])
+        #expect(model.asrModelSettings.selected == .lite)
+        #expect(model.modelURL == liteURL)
+        #expect(model.modelAvailability[.haas] == nil)
         #expect(model.phase == .idle)
         #expect(!phases.values.contains(.needsModel), "the hand-over must never need a model")
         #expect(
@@ -235,8 +235,8 @@ struct AppModelModelDeletionHandoverTests {
         #expect(deleteToasts.count == 1)
         let success = try #require(deleteToasts.first)
         #expect(success.style == .info)
-        #expect(success.title == "Deleted Lite model")
-        #expect(success.body == "Switched to Balanced.")
+        #expect(success.title == "Deleted Balanced model")
+        #expect(success.body == "Switched to Lite.")
     }
 
     @Test("deleting a non-selected model leaves the selection and the resolver alone")
@@ -266,8 +266,8 @@ struct AppModelModelDeletionHandoverTests {
         #expect(model.modelAvailability[.full] == nil)
         #expect(model.modelAvailability[.lite] == liteURL)
         #expect(model.modelAvailability[.haas] == haasURL)
-        #expect(model.asrModelSettings.selected == .lite)
-        #expect(model.modelURL == liteURL)
+        #expect(model.asrModelSettings.selected == .haas)
+        #expect(model.modelURL == haasURL)
         #expect(resolves.names.count == resolvesBefore, "a non-selected delete must not refresh")
         #expect(
             !model.toasts.toasts.contains { toast in toast.key == ToastKey.modelDelete },
@@ -337,6 +337,8 @@ struct AppModelModelDeletionHandoverTests {
             modelRemove: removingFiles(in: directory, loggedBy: CallLog())
         )
         model.phase = .idle
+        model.asrModelSettings.select(.lite)
+        await model.refreshModelAvailability()
 
         // The pass resolves all three files (including the deleted model's old
         // path) but finishes only after the delete released it.

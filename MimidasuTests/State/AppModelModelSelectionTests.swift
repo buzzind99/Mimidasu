@@ -2,7 +2,7 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Tests `AppModel`'s ASR model selection: the Lite default, per-choice
+/// Tests `AppModel`'s ASR model selection: the Balanced default, per-choice
 /// availability caching, and the `selectModel` gating (only a downloaded +
 /// verified model, never mid-session) with re-resolve + auto-select on a
 /// Settings download. The launch check itself is stubbed
@@ -40,7 +40,7 @@ struct AppModelModelSelectionTests {
         })
 
         #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL, .full: fullURL])
-        #expect(model.modelURL == liteURL, "the active choice's URL becomes modelURL")
+        #expect(model.modelURL == haasURL, "the active choice's URL becomes modelURL")
     }
 
     // MARK: - selectModel
@@ -51,6 +51,9 @@ struct AppModelModelSelectionTests {
         let haasURL = URL(fileURLWithPath: "/tmp/haas.gguf")
         let model = await makeSUT(resolve: { choice in choice == .haas ? haasURL : liteURL })
         model.phase = .idle
+
+        model.selectModel(.lite)
+        await pollUntil { model.asrModelSettings.selected == .lite && model.modelURL == liteURL }
 
         model.selectModel(.haas)
         await pollUntil { model.asrModelSettings.selected == .haas && model.modelURL == haasURL }
@@ -69,7 +72,7 @@ struct AppModelModelSelectionTests {
 
         model.selectModel(.full)
 
-        #expect(model.asrModelSettings.selected == .lite, "an unverified model cannot be selected")
+        #expect(model.asrModelSettings.selected == .haas, "an unverified model cannot be selected")
     }
 
     @Test("selectModel is disabled while a session is live or stopping")
@@ -85,7 +88,7 @@ struct AppModelModelSelectionTests {
 
             model.selectModel(.full)
 
-            #expect(model.asrModelSettings.selected == .lite, "selection must be gated on \(phase)")
+            #expect(model.asrModelSettings.selected == .haas, "selection must be gated on \(phase)")
         }
         #expect(model.modelURL == fullURL, "the mid-session refusal must not disturb the active model")
     }
