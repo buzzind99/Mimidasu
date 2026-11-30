@@ -116,38 +116,41 @@ struct JMDictFTSIndexCapabilityTests {
 
     @Test("the fallback declaration answers with exactly the pinned fold")
     func fallbackPreservesThePinnedFold() throws {
-        guard executesInMemory(JMDictFTSIndex.pinnedCreateSQL) else {
-            try Test.cancel("this host's SQLite cannot execute the pinned declaration")
-        }
         let glosses = ["École", "café au lait", "school"]
         let phrases = ["éco", "caf", "eco", "sch"]
-        let pinned = try #require(
-            inMemoryAnswers(
-                declaration: JMDictFTSIndex.pinnedCreateSQL, glosses: glosses, phrases: phrases
-            )
-        )
+        // The fallback expectations run on every host: it is the declaration a
+        // host that cannot execute the pinned form ships, so its fold has to be
+        // verified there too. Only the comparison against the pinned answers
+        // needs a host that can build the pinned declaration.
         let fallback = try #require(
             inMemoryAnswers(
                 declaration: JMDictFTSIndex.fallbackCreateSQL, glosses: glosses, phrases: phrases
             )
         )
 
-        // One index shape serves both declarations, so they have to fold
-        // queries identically: a database an older host built can be adopted
-        // by a newer one, and the reverse, without changing recall.
-        #expect(pinned == fallback)
-
         // The fold is case-insensitive and keeps diacritics: `éco` and `caf`
         // reach the accented glosses, while the diacritic-stripped `eco`
         // reaches neither. Dropping `remove_diacritics 0` would make it match.
-        #expect(pinned["éco"] == true)
         #expect(fallback["éco"] == true)
-        #expect(pinned["caf"] == true)
         #expect(fallback["caf"] == true)
-        #expect(pinned["eco"] == false)
         #expect(fallback["eco"] == false)
-        #expect(pinned["sch"] == true)
         #expect(fallback["sch"] == true)
+
+        if executesInMemory(JMDictFTSIndex.pinnedCreateSQL) {
+            let pinned = try #require(
+                inMemoryAnswers(
+                    declaration: JMDictFTSIndex.pinnedCreateSQL, glosses: glosses, phrases: phrases
+                )
+            )
+            // One index shape serves both declarations, so they have to fold
+            // queries identically: a database an older host built can be
+            // adopted by a newer one, and the reverse, without changing recall.
+            #expect(pinned == fallback)
+            #expect(pinned["éco"] == true)
+            #expect(pinned["caf"] == true)
+            #expect(pinned["eco"] == false)
+            #expect(pinned["sch"] == true)
+        }
     }
 
     // MARK: - accepts negative probes
