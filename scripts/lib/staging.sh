@@ -67,13 +67,19 @@ app_runtime_has_symbols() {
 }
 
 # Newest macOS minos of a Mach-O ("27.0" …) across all of its slices; empty when
-# no slice reports a readable macOS minimum. Two load-command forms carry one:
-#   LC_BUILD_VERSION       → `platform MACOS` followed by `minos <version>`
+# no slice reports a readable macOS minimum; the literal "non-macos" when at
+# least one slice is a Mach-O built for a non-macOS platform. Two load-command
+# forms carry a macOS minos:
+#   LC_BUILD_VERSION       → `platform MACOS` (or `MACCATALYST`, which dyld on
+#                            macOS loads) followed by `minos <version>`
 #   LC_VERSION_MIN_MACOSX  → `version <version>` (legacy toolchains)
-# Per-slice platform matters: an IOS/IOSSIM/WATCHOS/TVOS/MACCATALYST slice has
-# no macOS minos — dyld on macOS refuses it — so it is skipped rather than
-# compared against a macOS floor, and a slice header resets the command state
-# so one slice never inherits another's `cmd`/`platform`.
+# Any other platform — IOS/IOSSIMULATOR/TVOS/TVOSSIMULATOR/WATCHOS/
+# WATCHOSSIMULATOR/BRIDGEOS/DRIVERKIT/VISIONOS/unknown, or a legacy
+# LC_VERSION_MIN_IPHONEOS/TVOS/WATCHOS — is reported as "non-macos" instead of
+# being skipped: dyld selects a slice by architecture alone, so a fat whose
+# arm64 slice is platform IOS and whose x86_64 slice is macOS 11.0 is refused on
+# an arm64 Mac even though the macOS slice looks fine. A slice header resets the
+# command state so one slice never inherits another's `cmd`/`platform`.
 #
 # vtool's status is part of the answer: a fat Mach-O with one corrupt slice
 # prints the healthy slices and then exits nonzero, and that printed subset is
@@ -98,6 +104,12 @@ macho_minos() {
   fi
   while IFS= read -r slice; do
     [[ -n "${slice}" ]] || continue
+    # One non-macOS slice outweighs every macOS minos read above: it is the
+    # slice dyld would load on its architecture, and it refuses to load it.
+    if [[ "${slice}" == "non-macos" ]]; then
+      printf 'non-macos\n'
+      return 0
+    fi
     if [[ -z "${newest}" ]] || version_is_newer "${slice}" "${newest}"; then
       newest="${slice}"
     fi
@@ -105,13 +117,23 @@ macho_minos() {
     function is_dotted(v) { return v ~ /^[0-9]+(\.[0-9]+)*$/ }
     /\(architecture / { cmd = ""; platform = ""; next }
     $1 == "cmd" { cmd = $2; platform = ""; next }
-    $1 == "platform" { if (cmd == "LC_BUILD_VERSION") platform = $2; next }
+    $1 == "platform" {
+      if (cmd == "LC_BUILD_VERSION") {
+        platform = $2
+        if (platform != "" && platform != "MACOS" && platform != "MACCATALYST") print "non-macos"
+      }
+      next
+    }
     $1 == "minos" {
-      if (cmd == "LC_BUILD_VERSION" && platform == "MACOS" && is_dotted($2)) print $2
+      if (cmd == "LC_BUILD_VERSION" && (platform == "MACOS" || platform == "MACCATALYST") && is_dotted($2)) print $2
       next
     }
     $1 == "version" {
-      if (cmd == "LC_VERSION_MIN_MACOSX" && is_dotted($2)) print $2
+      if (cmd == "LC_VERSION_MIN_MACOSX") {
+        if (is_dotted($2)) print $2
+      } else if (cmd ~ /^LC_VERSION_MIN_/) {
+        print "non-macos"
+      }
       next
     }
   ')
@@ -183,9 +205,13 @@ is_macho_file() {
 # Fail closed: a present regular file that cannot be read is a violation — it
 # cannot be ruled out as Mach-O — and so is a Mach-O whose macOS `minos` cannot
 # be read (missing vtool, broken DEVELOPER_DIR/toolchain, nonzero vtool status,
-# corrupt slice, a non-macOS platform, or a binary with no recognised
-# build-version load command). Only non-Mach-O data files are legitimately
-# skipped: a gate that cannot verify the floor must not report that it did.
+# corrupt slice, or a binary with no recognised build-version load command).
+# A Mach-O that carries a slice for a non-macOS platform is a violation of its
+# own: on that slice's architecture dyld selects and refuses it, so the exact
+# "loads and then silently becomes the mock" failure is still reachable even
+# when another slice advertises an acceptable macOS minos. Only non-Mach-O data
+# files are legitimately skipped: a gate that cannot verify the floor must not
+# report that it did.
 # Reports every offending file with its reason, then returns 1.
 require_minos_floor() {
   # Without vtool nothing is verifiable: refuse to package rather than report a
@@ -219,6 +245,15 @@ require_minos_floor() {
         ;;
     esac
     minos="$(macho_minos "${f}")"
+    if [[ "${minos}" == "non-macos" ]]; then
+      echo "ERROR: ${f}" >&2
+      echo "       carries a slice built for a non-macOS platform. dyld selects a slice by" >&2
+      echo "       architecture, so on that architecture it would load and refuse this image —" >&2
+      echo "       the app would fall back to the mock transcriber. Rebuild without the" >&2
+      echo "       non-macOS slice (scripts/build_runtime.sh, scripts/build_tokenizer.sh), then repackage." >&2
+      violations=1
+      continue
+    fi
     if [[ -z "${minos}" ]]; then
       echo "ERROR: ${f}" >&2
       echo "       is a Mach-O but vtool reported no readable macOS minos (LC_BUILD_VERSION or" >&2
@@ -234,7 +269,7 @@ require_minos_floor() {
     fi
   done
   if (( violations )); then
-    echo "ERROR: native runtime artifacts exceed the macOS ${MACOS_FLOOR} floor or could not be verified." >&2
+    echo "ERROR: native runtime artifacts exceed the macOS ${MACOS_FLOOR} floor, carry a non-macOS slice, or could not be verified." >&2
     echo "       Fix: rebuild them with the floor set — scripts/build_runtime.sh passes" >&2
     echo "       -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_FLOOR}; libdictionary.dylib is rebuilt by" >&2
     echo "       scripts/build_tokenizer.sh. Then repackage." >&2
