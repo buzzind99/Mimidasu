@@ -25,7 +25,9 @@
 #                   to the legacy "mimi-notary" profile when the default is absent)
 #   APP_VERSION     version in the DMG filename (default: MARKETING_VERSION
 #                   parsed from project.yml — forwarded to scripts/package.sh)
-#   SKIP_PACKAGE=1  reuse the existing build/pkg/Mimidasu-<version>.dmg
+#   SKIP_PACKAGE=1  reuse the existing build/pkg/Mimidasu-<version>.dmg, after
+#                   re-verifying the Mach-Os inside it against the macOS floor
+#                   (the DMG must contain a Mimidasu.app)
 
 set -euo pipefail
 
@@ -88,6 +90,15 @@ if [[ "${SKIP_PACKAGE:-0}" != "1" ]]; then
 elif [[ ! -f "${DMG}" ]]; then
   echo "ERROR: SKIP_PACKAGE=1 but ${DMG} does not exist." >&2
   exit 1
+else
+  # A reused DMG was built by an earlier run, possibly from an older tree, so
+  # it never passed this run's packaging gate. Re-check the app it carries
+  # before notarizing: the helper mounts the DMG read-only, gates every Mach-O
+  # in the bundle, detaches, and exits on violation.
+  echo "==> Verifying reused DMG satisfies the macOS floor"
+  # shellcheck source=scripts/lib/staging.sh
+  source "${REPO_ROOT}/scripts/lib/staging.sh"
+  require_dmg_minos_floor "${DMG}"
 fi
 
 fetch_notary_log() {

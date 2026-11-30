@@ -779,6 +779,82 @@ require_bundled_minos_floor() {
   fi
 }
 
+# Verify the app inside a finished DMG against the floor: the DMG is what a user
+# installs, so a stale or re-signed artifact must not slip past the gate that
+# ran on the staging tree. Mounts read-only and nobrowse at a fresh temp
+# mountpoint, finds exactly one Mimidasu*.app at the volume root, and runs
+# require_bundled_minos_floor on it. Fail closed on every step — unmountable
+# DMG, no app (or several), a failing bundled gate — and return nonzero on a
+# failed detach too. The volume is always detached before returning (a normal
+# detach, then a forced one if a read-only mount stays busy) and only /tmp is
+# written; nothing is left mounted.
+require_dmg_minos_floor() {
+  local dmg="$1"
+  if [[ ! -f "${dmg}" ]]; then
+    echo "ERROR: DMG not found: ${dmg}; cannot verify its bundled app against the macOS ${MACOS_FLOOR} floor." >&2
+    return 1
+  fi
+  local mountpoint listing
+  if ! mountpoint="$(mktemp -d "${TMPDIR:-/tmp}/mimidasu-dmg-mount.XXXXXX")"; then
+    echo "ERROR: cannot create a mountpoint to verify ${dmg}." >&2
+    return 1
+  fi
+  if ! listing="$(mktemp "${TMPDIR:-/tmp}/mimidasu-dmg-root.XXXXXX")"; then
+    echo "ERROR: cannot create a temporary file to inspect ${dmg}." >&2
+    rmdir "${mountpoint}" 2>/dev/null || true
+    return 1
+  fi
+  local attach_output
+  if ! attach_output="$(hdiutil attach -readonly -nobrowse -mountpoint "${mountpoint}" "${dmg}" 2>&1)"; then
+    echo "ERROR: cannot mount ${dmg} read-only to verify its bundled app:" >&2
+    printf '%s\n' "${attach_output}" | sed 's/^/       /' >&2
+    rm -f "${listing}"
+    rmdir "${mountpoint}" 2>/dev/null || true
+    return 1
+  fi
+  local status=0 entry app="" app_count=0
+  if ! find "${mountpoint}" -mindepth 1 -maxdepth 1 -type d -name 'Mimidasu*.app' -print0 > "${listing}"; then
+    echo "ERROR: cannot enumerate the root of ${dmg}; cannot verify its bundled app." >&2
+    status=1
+  fi
+  if (( status == 0 )); then
+    while IFS= read -r -d '' entry; do
+      app="${entry}"
+      app_count=$((app_count + 1))
+    done < "${listing}"
+    if (( app_count == 0 )); then
+      echo "ERROR: ${dmg} has no Mimidasu*.app at its root; cannot verify the packaged app's minos." >&2
+      status=1
+    elif (( app_count > 1 )); then
+      echo "ERROR: ${dmg} has ${app_count} Mimidasu*.app bundles at its root; cannot tell which one ships." >&2
+      status=1
+    fi
+  fi
+  rm -f "${listing}"
+  if (( status == 0 )); then
+    # require_bundled_minos_floor exits on failure; the subshell keeps that
+    # exit from skipping the detach below.
+    if ! ( require_bundled_minos_floor "${app}" ); then
+      echo "ERROR: ${dmg} contains an app that does not satisfy the macOS ${MACOS_FLOOR} floor." >&2
+      status=1
+    fi
+  fi
+  local detach_status=0
+  if ! hdiutil detach "${mountpoint}" >/dev/null 2>&1; then
+    # A read-only volume we mounted ourselves is safe to force; one that stays
+    # mounted would break the next notarize/package run.
+    if ! hdiutil detach -force "${mountpoint}" >/dev/null 2>&1; then
+      echo "ERROR: cannot detach ${mountpoint} (mounted from ${dmg}); the volume may still be mounted." >&2
+      detach_status=1
+    fi
+  fi
+  rmdir "${mountpoint}" 2>/dev/null || true
+  if (( status != 0 || detach_status != 0 )); then
+    return 1
+  fi
+  return 0
+}
+
 # App Store upload validation rejects any package file that carries the
 # com.apple.quarantine extended attribute (error 91109). Browser-downloaded
 # inputs — the provisioning profile above all — pick the attribute up, and
