@@ -10,7 +10,7 @@ import SwiftUI
 /// romaji doesn't reverse to kana) render inline as plain text, so their
 /// surfaces stay top-aligned with annotated words on the same line.
 /// Consecutive plain runs fold into a single flow child.
-struct RubyTextView: View, Equatable {
+struct RubyTextView: View, @MainActor Equatable {
     let text: String
     var annotation: ReadingAnnotation = .romaji
     var surfaceFont: Font
@@ -408,10 +408,13 @@ struct RubyTextView: View, Equatable {
     /// becomes ready, so a cold-start row re-renders once annotations are
     /// available; it is also in `fingerprint`, so the flow remeasures. The
     /// conformance also lets this view's unit tests assert the rendered value
-    /// directly. The witness is `nonisolated` so the conformance needs no
-    /// `@preconcurrency`: it only reads immutable stored properties, and the
-    /// closures are tested for presence, never invoked or sent.
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    /// directly. It is a main-actor isolated conformance (SE-0470): several
+    /// compared inputs are main-actor-isolated properties, and every use of
+    /// `==` is main-actor (the transcript row's `.equatable()`, this view's
+    /// `@MainActor` tests), so the witness reads them statically without
+    /// `nonisolated(unsafe)` or a runtime `assumeIsolated`. The closures are
+    /// tested for presence, never invoked or sent.
+    @MainActor static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text
             && lhs.annotation == rhs.annotation
             && lhs.surfaceFont == rhs.surfaceFont
