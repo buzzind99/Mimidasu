@@ -228,14 +228,18 @@ final class DictionaryStoreTests {
         bundledSource: URL? = nil,
         bundledJMDictSource: URL? = nil,
         destinationDirectory: URL? = nil,
-        glossIndexAvailable: Bool = JMDictFTSIndex.isAvailable
+        glossIndexAvailable: Bool = JMDictFTSIndex.isAvailable,
+        indexUsable: @escaping @Sendable (URL) -> Bool = { url in
+            JMDictFTSIndex.isUsable(at: url)
+        }
     ) -> DictionaryStore {
         DictionaryStore(
             bundledSource: bundledSource ?? fixtureZst,
             bundledJMDictSource: bundledJMDictSource ?? fixtureZst,
             destinationDirectory: destinationDirectory ?? destination,
             ffi: ffi,
-            glossIndexAvailable: glossIndexAvailable
+            glossIndexAvailable: glossIndexAvailable,
+            indexUsable: indexUsable
         )
     }
 

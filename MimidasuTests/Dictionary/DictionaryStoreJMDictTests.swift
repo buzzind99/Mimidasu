@@ -525,6 +525,26 @@ extension DictionaryStoreTests {
         )
     }
 
+    @Test("a capable host records no degradation when the post-prepare re-probe fails")
+    func jmDictCapableHostReProbeFailureRecordsNoDegradation() async throws {
+        // The promote built and verified the real index; only the injected
+        // re-probe says otherwise. That is the transient-failure shape, so the
+        // store must not fall back to the host-capability verdict and blame
+        // this Mac for an index its own prepare just created.
+        fakePrepareCopySource = smokeDatabase
+        let store = makeStore(glossIndexAvailable: true, indexUsable: { _ in false })
+
+        let url = try await store.prepareJMDict()
+
+        #expect(JMDictFTSIndex.isPresent(at: url))
+        #expect(JMDictFTSIndex.isUsable(at: url), "the promoted database carries a real index")
+        #expect(!store.isJMDictSearchDegraded)
+        #expect(
+            store.jmdictIndexDegradationReason == nil,
+            "a host that can build the index must not be blamed when only the re-probe fails"
+        )
+    }
+
     @Test("accepts an entry carrying the most senses the rowid pack can address")
     func jmDictAcceptsTheSenseCountLimit() async throws {
         // At the refusal's edge: 128 senses (ord 0…127) still encode and the

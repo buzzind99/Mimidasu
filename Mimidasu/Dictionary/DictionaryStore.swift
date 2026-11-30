@@ -220,6 +220,12 @@ final class DictionaryStore: Sendable {
     /// both the build degradation and the adoption verdict are exercisable on
     /// a host that can create one.
     private let glossIndexAvailable: Bool
+    /// Whether a database this store just prepared carries a gloss index this
+    /// process can query. Injectable so the post-prepare verdict can be driven
+    /// to either answer — the transient re-probe failure it has to classify is
+    /// otherwise unreachable on a host whose promotion built a good index —
+    /// while the default is the real probe.
+    private let indexUsable: @Sendable (URL) -> Bool
     private let phases = Mutex(Phases())
     /// Why the adopted JMDict database has no queryable gloss index, or nil
     /// when the last successful prepare (or adoption) found one. The search
@@ -228,21 +234,26 @@ final class DictionaryStore: Sendable {
     /// it.
     private let jmdictIndexDegradation = Mutex<String?>(nil)
 
-    /// `ffi` and the locations are injectable for tests; defaults resolve the
-    /// real runtime and locations. Loading the library at init is cheap
-    /// (dlopen refcounts) and keeps prepare() free of lazy-binding races.
+    /// `ffi`, the locations, and the two index verdicts are injectable for
+    /// tests; defaults resolve the real runtime, locations, capability, and
+    /// post-prepare probe. Loading the library at init is cheap (dlopen
+    /// refcounts) and keeps prepare() free of lazy-binding races.
     init(
         bundledSource: URL? = DictionaryStore.defaultBundledSource,
         bundledJMDictSource: URL? = DictionaryStore.defaultBundledJMDictSource,
         destinationDirectory: URL = DictionaryStore.defaultDestinationDirectory,
         ffi: DictionaryFFI? = DictionaryFFI.load(),
-        glossIndexAvailable: Bool = JMDictFTSIndex.isAvailable
+        glossIndexAvailable: Bool = JMDictFTSIndex.isAvailable,
+        indexUsable: @escaping @Sendable (URL) -> Bool = { url in
+            JMDictFTSIndex.isUsable(at: url)
+        }
     ) {
         self.bundledSource = bundledSource
         self.bundledJMDictSource = bundledJMDictSource
         self.destinationDirectory = destinationDirectory
         self.ffi = ffi
         self.glossIndexAvailable = glossIndexAvailable
+        self.indexUsable = indexUsable
     }
 
     /// Decompresses the bundled model if the dictionary does not exist yet;
@@ -402,14 +413,16 @@ final class DictionaryStore: Sendable {
     /// that, so the degradation record has to agree with the stage. On a host
     /// that *can* create the index, adoption required a usable one and
     /// promotion built and verified one, so a false re-probe here is a
-    /// transient failure of the probe and records no host-blaming reason. The
-    /// `jmdictIndexDegradationReason` this writes is what the advisory
-    /// surface publishes — after a session start's preparation and after the
-    /// launch-time preparation — because the store is the one place that knows
-    /// both the verdict and the host capability behind it.
+    /// transient failure of the probe and records no host-blaming reason. Both
+    /// verdicts are injected, so this classification is exercisable whatever
+    /// the host's SQLite can build. The written
+    /// `jmdictIndexDegradationReason` is what the advisory surface publishes —
+    /// after a session start's preparation and after the launch-time
+    /// preparation — because the store is the one place that knows both the
+    /// verdict and the host capability behind it.
     private func recordJMDictIndexState(at url: URL) {
         let degradation = Self.recordedDegradation(
-            usable: JMDictFTSIndex.isUsable(at: url),
+            usable: indexUsable(url),
             hostCanBuildIndex: glossIndexAvailable
         )
         jmdictIndexDegradation.withLock { stored in stored = degradation }
