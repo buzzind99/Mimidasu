@@ -679,8 +679,13 @@ require_runtime_artifacts() {
 # checked. The main executable is also checked explicitly — it carries Xcode's
 # deployment target as its LC_BUILD_VERSION minos, so it is the last spot where
 # a project.yml/macos_floor.sh drift could turn into an app that launches above
-# the advertised floor. Call after stage_runtime; exits the packaging script on
-# violation.
+# the advertised floor. Symlinks are enumerated separately (`find -type f`
+# never follows one): a bundled symlink must resolve to an existing path inside
+# the bundle, so a dangling link (incomplete bundle) or one that escapes it (a
+# dylib the gate never saw, outside the app's control) is a violation; a link
+# resolving inside is covered by the regular-file scan, and resolving to a
+# directory is fine (standard `Foo.framework/Versions/Current` layout). Call
+# after stage_runtime; exits the packaging script on violation.
 require_bundled_minos_floor() {
   local app="$1"
   local executable="${app}/Contents/MacOS/Mimidasu"
@@ -715,6 +720,56 @@ require_bundled_minos_floor() {
     bundled_files+=("${f}")
   done < "${listing}"
   rm -f "${listing}"
+  # Same temp-file-backed enumeration for symlinks, which `find -type f` never
+  # follows: a symlinked Mach-O would otherwise ship unchecked, and one pointing
+  # outside the bundle would pull in a dylib this gate never inspected.
+  local app_real
+  app_real="$(cd "${app}" && pwd -P)" || {
+    echo "ERROR: cannot resolve ${app} to verify the symlinks it ships." >&2
+    exit 1
+  }
+  if ! listing="$(mktemp "${TMPDIR:-/tmp}/mimidasu-bundle-links.XXXXXX")"; then
+    echo "ERROR: cannot create a temporary file to enumerate symlinks in ${app}." >&2
+    exit 1
+  fi
+  if ! find "${app}" -type l -print0 > "${listing}"; then
+    rm -f "${listing}"
+    echo "ERROR: cannot enumerate symlinks in ${app}; a bundled symlink could dangle or escape the app." >&2
+    exit 1
+  fi
+  local link resolved symlink_violations=0
+  while IFS= read -r -d '' link; do
+    # realpath resolves the whole chain; python3 is the fallback for a macOS
+    # without the utility. -e is the authoritative existence test: for a
+    # dangling link some realpath builds print nothing and others print the
+    # unresolved path.
+    if command -v realpath >/dev/null 2>&1; then
+      resolved="$(realpath "${link}" 2>/dev/null)" || resolved=""
+    else
+      resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${link}" 2>/dev/null)" || resolved=""
+    fi
+    if [[ -z "${resolved}" || ! -e "${resolved}" ]]; then
+      echo "ERROR: ${link}" >&2
+      echo "       is a dangling symlink in the shipped bundle: its target does not exist," >&2
+      echo "       so the packaged app is incomplete. Restage the bundle or drop the link." >&2
+      symlink_violations=1
+      continue
+    fi
+    case "${resolved}" in
+      "${app_real}" | "${app_real}"/*) ;;
+      *)
+        echo "ERROR: ${link}" >&2
+        echo "       -> ${resolved}" >&2
+        echo "       symlink escapes the app bundle; the shipped app must be self-contained." >&2
+        symlink_violations=1
+        ;;
+    esac
+  done < "${listing}"
+  rm -f "${listing}"
+  if (( symlink_violations )); then
+    echo "ERROR: packaged app ${app} contains dangling or escaping symlinks." >&2
+    exit 1
+  fi
   # find normally lists the main executable too; checking it again keeps the
   # rule independent of where the executable sits in the enumeration.
   bundled_files+=("${executable}")
