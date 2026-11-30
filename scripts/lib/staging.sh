@@ -578,6 +578,43 @@ require_runtime_artifacts() {
   if ! require_floor_matches_project; then
     ok=0
   fi
+  # A runtime built with GGML_NATIVE=ON is tuned for the packaging machine's
+  # CPU (`-mcpu=native`, and friends) and can SIGILL on an older Apple Silicon;
+  # the minos gates cannot see it, because CPU flags do not change a Mach-O's
+  # minos. build_runtime.sh records the setting in this marker on every
+  # successful build; a tree without the marker falls back to the build tree.
+  local native_marker="${crispasr_dir}/.ggml_native"
+  local native_setting=""
+  if [[ -f "${native_marker}" ]]; then
+    if ! native_setting="$(tr -d '[:space:]' < "${native_marker}" 2>/dev/null)"; then
+      echo "ERROR: cannot read ${native_marker}; cannot verify the ASR runtime was built without CPU tuning." >&2
+      ok=0
+    elif [[ "${native_setting}" == "ON" ]]; then
+      echo "ERROR: the ASR runtime was built with GGML_NATIVE=ON (${native_marker})." >&2
+      echo "       That tunes the CPU backend with -mcpu=native and can SIGILL on an older" >&2
+      echo "       Apple Silicon. Rebuild before packaging: GGML_NATIVE=OFF scripts/build_runtime.sh" >&2
+      ok=0
+    elif [[ "${native_setting}" != "OFF" ]]; then
+      echo "ERROR: ${native_marker} does not read as ON or OFF; cannot verify the runtime is" >&2
+      echo "       free of CPU tuning. Re-run scripts/build_runtime.sh so the marker is rewritten." >&2
+      ok=0
+    fi
+  else
+    local build_ninja="${REPO_ROOT}/vendor/CrispASR/build/build.ninja"
+    if [[ -f "${build_ninja}" ]]; then
+      if [[ ! -r "${build_ninja}" ]]; then
+        echo "ERROR: ${build_ninja} is not readable; cannot verify the runtime was built without CPU tuning." >&2
+        ok=0
+      elif grep -q -E -- '-mcpu=|-march=|-mtune=' "${build_ninja}"; then
+        echo "ERROR: ${build_ninja} was configured with CPU tuning flags (-mcpu/-march/-mtune)." >&2
+        echo "       Such a runtime can SIGILL on an older Apple Silicon. Rebuild before packaging:" >&2
+        echo "       GGML_NATIVE=OFF scripts/build_runtime.sh" >&2
+        ok=0
+      fi
+    else
+      echo "NOTE: cannot verify the ASR runtime is free of CPU-tuned code (no GGML_NATIVE marker and no vendor build tree); a GGML_NATIVE=ON build would be refused here." >&2
+    fi
+  fi
   if [[ ! -f "${REPO_ROOT}/local/frameworks/libdictionary.dylib" ]]; then
     echo "ERROR: dictionary runtime not built. Run scripts/build_tokenizer.sh first." >&2
     ok=0

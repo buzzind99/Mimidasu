@@ -144,6 +144,11 @@ mkdir -p "${FRAMEWORKS_DIR}"
 # copies are re-copied below; staging ships only the named `.0`/unversioned
 # files. The VAD model is data and stays.
 rm -f "${FRAMEWORKS_DIR}"/*.dylib "${FRAMEWORKS_DIR}/crispasr"
+# The CPU-baseline marker describes the runtime in this directory; drop the
+# previous run's value while the staged copies are replaced, and write it back
+# only once staging (including the relink) has succeeded. A failed rebuild then
+# cannot leave an "OFF" marker next to a newly staged native-tuned runtime.
+rm -f "${FRAMEWORKS_DIR}/.ggml_native"
 for dylib in "${SDK_DIR}"/lib/*.dylib; do
   name="$(basename "${dylib}")"
   cp -f "${dylib}" "${FRAMEWORKS_DIR}/${name}"
@@ -253,6 +258,13 @@ echo "==> Ad-hoc signing"
 find "${FRAMEWORKS_DIR}" -type f \( -name "*.dylib" -o -name crispasr -o -name "*.gguf" \) | while read -r f; do
   codesign --force --sign - "${f}"
 done
+
+# Record the CPU baseline the staged runtime was built with. Packaging refuses
+# a runtime whose marker says ON: GGML_NATIVE=ON tunes for the build host
+# (-mcpu=native) and can SIGILL on older Apple Silicon, so it stays a
+# local-dev override. Written last — after every artifact is staged, verified
+# and signed — so it never describes a build that did not finish.
+printf '%s\n' "${GGML_NATIVE}" > "${FRAMEWORKS_DIR}/.ggml_native"
 
 echo
 echo "Done. The app picks up the runtime from ${FRAMEWORKS_DIR} when run from"
