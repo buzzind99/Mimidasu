@@ -84,7 +84,7 @@ extension AppModel {
     private func reportBeginFailure(_ error: any Error, isDictionary: Bool) {
         // Nothing the session queued will be finalized on this path, so the
         // live write window closes with the failed bring-up.
-        recordingWritesOpen = false
+        liveRecording.closeWindow()
         // A raced teardown (quit-time shutdown, or a stop during start) already
         // moved the phase off `.starting` and cleared the toasts: a failure
         // landing after it must not resurrect a failed phase or repost over
@@ -132,11 +132,11 @@ extension AppModel {
         if interruption.requiresTeardown {
             // The session the capture belonged to is over: close the write
             // window *before* the teardown flush. The concurrent stop's
-            // finalize may already have drained and reset the writer, so an
-            // append queued by the flush would create a fresh `recording` row
-            // nothing finalizes; a cancelled bring-up's last flushed sentence
-            // is dropped rather than risk that orphan row.
-            recordingWritesOpen = false
+            // finalize may already have drained and forgotten the writer's
+            // row, so an append queued by the flush would create a fresh
+            // `recording` row nothing finalizes; a cancelled bring-up's last
+            // flushed sentence is dropped rather than risk that orphan row.
+            liveRecording.closeWindow()
             await sessionController.stop()
             // The wind-back lands **after** the teardown: a session left in
             // `.stopping` would keep the stop confirmation, the sidebar title,
@@ -260,12 +260,11 @@ extension AppModel {
     }
 
     /// Persists the accumulated paused time on the live recording row. The
-    /// write is queued behind the session's sentence appends, so it lands
+    /// module queues it behind the session's sentence appends, so it lands
     /// against the row the first sentence created (a no-op when none did, and
-    /// when the session's write window has already closed).
+    /// when the session no longer accepts writes).
     func syncPausedToArchive() {
-        guard recordingWritesOpen, !archiveWriteFailed else { return }
-        archiveWriteLane.syncPaused(pausedMS: Self.milliseconds(of: sessionPausedTotal))
+        liveRecording.pause(pausedMS: Self.milliseconds(of: sessionPausedTotal))
     }
 
     /// The effective session start with paused spans excluded: advancing the

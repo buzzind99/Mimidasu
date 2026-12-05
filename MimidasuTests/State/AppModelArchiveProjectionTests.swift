@@ -74,13 +74,24 @@ struct AppModelArchiveProjectionTests {
     func finalizeJoinsTheCachedList() async throws {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
-        let id = try #require(seedRecording(store), "the live fixture seeds its recording row")
-        model.recordingSessionID = id
+        model.liveRecording.begin()
+        #expect(
+            model.liveRecording.append(
+                sentence: archiveSentence(0, text: "こんにちは"),
+                metadata: archiveMetadata(target: "en")
+            ),
+            "the fixture's begun recording accepts the first append"
+        )
+        await model.liveRecording.drain()
+        let id = try #require(
+            model.liveRecording.recordingID,
+            "the queued append creates the recording row"
+        )
         #expect(cachedRow(model, id: id) == nil, "the recording row is not listed yet")
 
         let finalized = await model.finalizeLiveSession(durationMS: 4000)
 
-        #expect(finalized, "the finalize lands against the seeded row")
+        #expect(finalized, "the finalize lands against the recording row")
         let row = cachedRow(model, id: id)
         #expect(row?.status == .complete, "the finalized row joins the cache")
         #expect(row == store.summary(id: id), "the cached row matches a fresh store read")
@@ -162,10 +173,16 @@ struct AppModelArchiveProjectionTests {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
         let seed = archiveSentence(0, text: "こんにちは")
-        model.archiveWriteLane.append(sentence: seed, metadata: archiveMetadata(target: "en"))
-        await model.archiveWriteLane.drain()
-        let id = try #require(model.recordingSessionID, "the queued append creates the recording row")
-        model.recordingWritesOpen = true
+        model.liveRecording.begin()
+        #expect(
+            model.liveRecording.append(sentence: seed, metadata: archiveMetadata(target: "en")),
+            "the begun recording accepts the live append"
+        )
+        await model.liveRecording.drain()
+        let id = try #require(
+            model.liveRecording.recordingID,
+            "the queued append creates the recording row"
+        )
         model.pane.append(seed)
         #expect(model.archiveProjection.summaries.isEmpty, "the recording row is not listed")
 
@@ -238,12 +255,23 @@ struct AppModelArchiveProjectionTests {
     func finalizeAndOpenKeepBothSurfacesInAgreement() async throws {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
-        let recordingID = try #require(seedRecording(store), "the recording row is seeded after launch")
+        model.liveRecording.begin()
+        #expect(
+            model.liveRecording.append(
+                sentence: archiveSentence(0, text: "こんにちは"),
+                metadata: archiveMetadata(target: "en")
+            ),
+            "the fixture's begun recording accepts the first append"
+        )
+        await model.liveRecording.drain()
+        let recordingID = try #require(
+            model.liveRecording.recordingID,
+            "the queued append creates the recording row"
+        )
         let archiveID = try #require(
             seedFinalized(store, sentences: ["こんにちは", "さようなら"]),
             "the finalized row is seeded alongside"
         )
-        model.recordingSessionID = recordingID
 
         #expect(await model.finalizeLiveSession(durationMS: 4000), "finalize lands")
         #expect(cachedRow(model, id: recordingID)?.status == .complete, "the finalized row joins the cache")

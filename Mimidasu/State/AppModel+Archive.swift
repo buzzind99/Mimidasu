@@ -19,57 +19,49 @@ extension AppModel {
 
     /// Persists one finalized sentence of the live session. The first
     /// success creates the `recording` row (empty sessions never create
-    /// one); the first failure latches `archiveWriteFailed` for the rest of
-    /// the session, posts one warning toast, and keeps transcribing. Gated on
-    /// the session's write window like every other live producer: a sentence
-    /// that outlives the finalize must not create a row nothing will close.
+    /// one); the first failure latches the recording's write verdict for the
+    /// rest of the session, posts one warning toast, and keeps transcribing.
+    /// The module gates on the session's write window like every other live
+    /// producer: a sentence that outlives the finalize must not create a row
+    /// nothing will close.
     func persistSentence(_ sentence: Sentence) {
-        guard recordingWritesOpen, !archiveWriteFailed else { return }
         // The metadata is assigned by `SessionController.begin` before any
         // chunk can flow, so it is always present when a sentence lands.
         guard let metadata = sessionController.sessionMetadata else { return }
-        // Queued, not written: the lane owns the row id and the FIFO order
+        // Queued, not written: the module owns the row id and the FIFO order
         // that keeps this append ahead of the pause sync and translation
         // upserts that may follow it.
-        archiveWriteLane.append(sentence: sentence, metadata: metadata)
+        liveRecording.append(sentence: sentence, metadata: metadata)
     }
 
     /// Finalizes the live recording as a Recent. Returns whether a row was
-    /// finalized — the post-stop toast's gate. Persists nothing once the
-    /// session's writes have failed (or the store is terminally degraded).
+    /// finalized — the post-stop toast's gate. The module owns the
+    /// close → drain → forget ordering; this composition supplies the one
+    /// finalize step (the projection refresh) and the warning for a lost
+    /// finalize, and persists nothing once the session's writes failed (or
+    /// the store is terminally degraded).
     @discardableResult
     func finalizeLiveSession(durationMS: Int) async -> Bool {
-        // The window closes first: everything the session accepted is already
-        // queued ahead of the drain below, while a result that lands after
-        // this point is refused instead of written against a row the archive
-        // is about to close (and instead of latching a session that saved).
-        recordingWritesOpen = false
-        // The writer owns the row id and the pause ledger, and both may still
-        // be queued when the teardown reaches this point: the drain is the
-        // barrier that makes every append, upsert, and pause sync enqueued
-        // during the session visible to the finalize below.
-        await archiveWriteLane.drain()
-        // The session is over either way: the writer forgets its row, so a
-        // pause sync, landing, or straggler append that arrives after this
-        // stop cannot land against a row the archive is closing (or has
-        // refused). Awaited so the forget is ordered before the finalize
-        // below and the reset itself is observable in tests.
-        archiveWriteLane.reset()
-        await archiveWriteLane.drain()
-        guard let id = recordingSessionID else { return false }
-        recordingSessionID = nil
-        guard !archiveWriteFailed, !archive.isDegraded,
-              archiveProjection.finalize(session: id, durationMS: durationMS, saved: false)
-        else {
-            if !archiveWriteFailed {
-                latchArchiveWriteFailure(
-                    body: "The session store couldn't be written to. "
-                        + "This session wasn't added to the archive."
+        let outcome = await liveRecording.finish { row in
+            !archive.isDegraded
+                && archiveProjection.finalize(
+                    session: row, durationMS: durationMS, saved: false
                 )
-            }
+        }
+        switch outcome {
+        case .finalized:
+            return true
+        case .noRow, .abandoned:
+            // Nothing to finalize, or a pre-finalize write was already lost
+            // and warned about. Either way there is no new card to post.
+            return false
+        case .finalizeLost:
+            latchArchiveWriteFailure(
+                body: "The session store couldn't be written to. "
+                    + "This session wasn't added to the archive."
+            )
             return false
         }
-        return true
     }
 
     /// Launch sweep: a `recording` row left by an unclean exit becomes an
@@ -79,10 +71,10 @@ extension AppModel {
     }
 
     /// Whether session persistence can be trusted this session: the terminal
-    /// open failure and the per-session write latch both make it false. While
-    /// unavailable the stop prompt is skipped and stop persists nothing.
+    /// open failure and the per-session write verdict both make it false.
+    /// While unavailable the stop prompt is skipped and stop persists nothing.
     var archiveAvailable: Bool {
-        !archive.isDegraded && !archiveWriteFailed
+        !archive.isDegraded && !liveRecording.isFailed
     }
 
     /// The one body for a live session whose archive writes failed: a
@@ -93,9 +85,11 @@ extension AppModel {
 
     /// Latches the live session's write failure — the one-shot warning for a
     /// session whose persistence can no longer be trusted — and posts it.
-    /// Internal so the write lane's failure report can latch through it.
+    /// The latch itself lives in the recording module; this is the
+    /// composition's one reporting path for it (the writer's failure callback
+    /// and the lost finalize both route here).
     func latchArchiveWriteFailure(body: String) {
-        archiveWriteFailed = true
+        liveRecording.latchFailure()
         postArchiveWriteWarning(body: body)
     }
 
@@ -279,9 +273,10 @@ extension AppModel {
 // The write-back seam archive mode and bulk runs funnel through — one upsert
 // through the archive projection, whose landed write refreshes the listed row
 // and/or the open summary from one read, plus one landed report. The live
-// recording writes its landings through the write lane instead (a `recording`
-// row is never listed), and its callers keep their row swaps and their own
-// warning policies (archive-mode cards closable; the live latch persistent).
+// recording writes its landings through `LiveRecording` instead (a
+// `recording` row is never listed), and its callers keep their row swaps and
+// their own warning policies (archive-mode cards closable; the live latch
+// persistent).
 
 extension AppModel {
     /// The one shared body for a translation whose store write was lost —

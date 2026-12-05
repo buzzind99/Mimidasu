@@ -33,7 +33,7 @@ enum ProductionSiteTable {
     static let sites: [Site] = [
         // 1
         Site(
-            number: 1, file: "Mimidasu/State/AppModel+Session.swift", line: 470, value: ".needsModel",
+            number: 1, file: "Mimidasu/State/AppModel+Session.swift", line: 469, value: ".needsModel",
             guardDescription: "the machine's `.idle` + unresolved pair (was: `if url == nil, phase == .idle`)",
             from: .idle,
             action: .modelResolved(resolved: false),
@@ -42,7 +42,7 @@ enum ProductionSiteTable {
         ),
         // 2
         Site(
-            number: 2, file: "Mimidasu/State/AppModel+Session.swift", line: 470, value: ".idle",
+            number: 2, file: "Mimidasu/State/AppModel+Session.swift", line: 469, value: ".idle",
             guardDescription: "the machine's `.needsModel` + resolved pair (was: `else if url != nil, phase == .needsModel`)",
             from: .needsModel,
             action: .modelResolved(resolved: true),
@@ -51,7 +51,7 @@ enum ProductionSiteTable {
         ),
         // 3
         Site(
-            number: 3, file: "Mimidasu/State/AppModel.swift", line: 545, value: ".sourceLost",
+            number: 3, file: "Mimidasu/State/AppModel.swift", line: 521, value: ".sourceLost",
             guardDescription: "the machine's `.running`/`.starting` legal-from set (after the .paused deferral)",
             from: .running,
             action: .captureLost("stream died"),
@@ -60,7 +60,7 @@ enum ProductionSiteTable {
         ),
         // 3 — the second legal from-phase of the same write
         Site(
-            number: 3, file: "Mimidasu/State/AppModel.swift", line: 545, value: ".sourceLost",
+            number: 3, file: "Mimidasu/State/AppModel.swift", line: 521, value: ".sourceLost",
             guardDescription: "the machine's `.running`/`.starting` legal-from set (after the .paused deferral)",
             from: .starting,
             action: .captureLost("stream died"),
@@ -69,7 +69,7 @@ enum ProductionSiteTable {
         ),
         // 4
         Site(
-            number: 4, file: "Mimidasu/State/AppModel.swift", line: 626, value: ".starting",
+            number: 4, file: "Mimidasu/State/AppModel.swift", line: 596, value: ".starting",
             guardDescription: "the machine's `.sourceLost`/`.paused` legal-from set (was an unconditional write)",
             from: .sourceLost,
             action: .captureRestartRequested,
@@ -78,7 +78,7 @@ enum ProductionSiteTable {
         ),
         // 4 — the resume-deferred caller of the same write
         Site(
-            number: 4, file: "Mimidasu/State/AppModel.swift", line: 626, value: ".starting",
+            number: 4, file: "Mimidasu/State/AppModel.swift", line: 596, value: ".starting",
             guardDescription: "the machine's `.sourceLost`/`.paused` legal-from set (was an unconditional write)",
             from: .paused,
             action: .captureRestartRequested,
@@ -87,7 +87,7 @@ enum ProductionSiteTable {
         ),
         // 5
         Site(
-            number: 5, file: "Mimidasu/State/AppModel.swift", line: 639, value: ".running",
+            number: 5, file: "Mimidasu/State/AppModel.swift", line: 609, value: ".running",
             guardDescription: "the machine's `.starting` legal-from set (was: `guard phase == .starting`)",
             from: .starting,
             action: .captureRestartSucceeded,
@@ -96,7 +96,7 @@ enum ProductionSiteTable {
         ),
         // 6
         Site(
-            number: 6, file: "Mimidasu/State/AppModel.swift", line: 648, value: ".sourceLost",
+            number: 6, file: "Mimidasu/State/AppModel.swift", line: 618, value: ".sourceLost",
             guardDescription: "the machine's `.starting` legal-from set (was: `guard phase == .starting`)",
             from: .starting,
             action: .captureRestartFailed("boom"),
@@ -182,7 +182,7 @@ enum ProductionSiteTable {
         // 12 — a stop that targets a start still parked on the previous
         // teardown: nothing began, so the wind-back runs without a host end.
         Site(
-            number: 12, file: "Mimidasu/State/AppModel+Session.swift", line: 332, value: ".idle",
+            number: 12, file: "Mimidasu/State/AppModel+Session.swift", line: 331, value: ".idle",
             guardDescription: "the machine's wind-back for a cancelled bring-up that never reached `begin`",
             from: .stopping,
             action: .teardownCompleted,
@@ -209,7 +209,7 @@ enum ProductionSiteTable {
         ),
         // 15 — the `.running` arm
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 310, value: ".stopping",
+            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 309, value: ".stopping",
             guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
             from: .running,
             action: .stopRequested,
@@ -218,7 +218,7 @@ enum ProductionSiteTable {
         ),
         // 15 — the `.paused` arm
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 310, value: ".stopping",
+            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 309, value: ".stopping",
             guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
             from: .paused,
             action: .stopRequested,
@@ -227,7 +227,7 @@ enum ProductionSiteTable {
         ),
         // 15 — the `.sourceLost` arm
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 310, value: ".stopping",
+            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 309, value: ".stopping",
             guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
             from: .sourceLost,
             action: .stopRequested,
@@ -238,7 +238,7 @@ enum ProductionSiteTable {
         // stoppable, and a stop during the bring-up must never let the
         // session come up afterwards.
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 310, value: ".stopping",
+            number: 15, file: "Mimidasu/State/AppModel+Session.swift", line: 309, value: ".stopping",
             guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
             from: .starting,
             action: .stopRequested,
@@ -265,7 +265,7 @@ enum ProductionSiteTable {
         ),
         // 17 — the `.running` arm
         Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 392, value: ".stopping",
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 391, value: ".stopping",
             guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
                 + " || .paused || .stopping || .sourceLost`)",
             from: .running,
@@ -275,7 +275,7 @@ enum ProductionSiteTable {
         ),
         // 17 — the `.sourceLost` arm
         Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 392, value: ".stopping",
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 391, value: ".stopping",
             guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
                 + " || .paused || .stopping || .sourceLost`)",
             from: .sourceLost,
@@ -285,7 +285,7 @@ enum ProductionSiteTable {
         ),
         // 17 — the `.starting` arm: quitting during the TCC-prompted bring-up
         Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 392, value: ".stopping",
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 391, value: ".stopping",
             guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
                 + " || .paused || .stopping || .sourceLost`)",
             from: .starting,
@@ -295,7 +295,7 @@ enum ProductionSiteTable {
         ),
         // 17 — the `.paused` arm: quitting while the session is paused
         Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 392, value: ".stopping",
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 391, value: ".stopping",
             guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
                 + " || .paused || .stopping || .sourceLost`)",
             from: .paused,
@@ -306,7 +306,7 @@ enum ProductionSiteTable {
         // 17 — the `.stopping` arm: a stop is already staged and owns the
         // teardown, so the machine waits for it before retiring the engine.
         Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 392, value: "(none — the staged stop owns the teardown)",
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift", line: 391, value: "(none — the staged stop owns the teardown)",
             guardDescription: "the machine's staged-stop branch (was: `await stopTask.value`)",
             from: .stopping,
             action: .terminationStarted,

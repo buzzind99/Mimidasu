@@ -182,10 +182,10 @@ struct AppModelSessionLifecycleTests {
     func failedFinalizePostsNoRecentToast() async {
         let sut = await makeSUT(polled: [sentenceFinal])
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.recordingSessionID != nil }, "the sentence creates the row")
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "the sentence creates the row")
         // A latched write makes `finalizeLiveSession` refuse the row while
         // the rest of the teardown still runs.
-        sut.model.archiveWriteFailed = true
+        sut.model.liveRecording.latchFailure()
 
         await stopAndWait(sut)
 
@@ -207,7 +207,7 @@ struct AppModelSessionLifecycleTests {
         // drain ran (and persisted) before the archive finalize.
         let sut = await makeSUT(drained: [sentenceFinal])
         await startRunning(sut)
-        #expect(sut.model.recordingSessionID == nil, "nothing persisted before the stop")
+        #expect(sut.model.liveRecording.recordingID == nil, "nothing persisted before the stop")
         sut.model.toasts.post(
             key: preStopToastKey, style: .yellowPersistent,
             title: "Pre-stop", body: "posted before the teardown"

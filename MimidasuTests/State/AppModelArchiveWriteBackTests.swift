@@ -40,18 +40,17 @@ struct AppModelArchiveWriteBackTests {
         let sentence = Sentence(index: 0, startS: 0, endS: 1, lang: "ja", text: "こんにちは")
         let model = makeIdleModel(suite: "test.AppModelArchiveWriteBack", archive: store)
         await model.initialModelCheck?.value
-        // The row is created the way a live session creates it — through the
-        // write lane — so the fixture's store reads see the same ordering the
-        // app relies on.
-        model.archiveWriteLane.append(sentence: sentence, metadata: metadata)
-        await model.archiveWriteLane.drain()
+        // The fixture stands in for a live session by beginning its recording
+        // module directly: the row is created the way a live session creates
+        // it — through the module — so the fixture's store reads see the same
+        // ordering the app relies on.
+        model.liveRecording.begin()
+        model.liveRecording.append(sentence: sentence, metadata: metadata)
+        await model.liveRecording.drain()
         let recordingID = try #require(
-            model.recordingSessionID,
-            "the first queued append adopts the recording row"
+            model.liveRecording.recordingID,
+            "the first queued append resolves the recording row"
         )
-        // The fixture stands in for a live session: its write window is open
-        // even though no controller began one.
-        model.recordingWritesOpen = true
         model.pane.append(sentence)
         return LiveSUT(model: model, store: store, recordingID: recordingID)
     }
@@ -332,7 +331,7 @@ extension AppModelArchiveWriteBackTests {
             warnings.first?.body == AppModel.lostTranslationWriteWarning,
             "the card carries the shared copy"
         )
-        #expect(!sut.model.archiveWriteFailed, "an archive-mode loss never latches the live session")
+        #expect(!sut.model.liveRecording.isFailed, "an archive-mode loss never latches the live session")
         #expect(sut.model.archiveProjection.summaries == summariesBefore, "a lost write leaves the cached rows alone")
         #expect(
             sut.model.archiveProjection.openSummary == openSummaryBefore,
@@ -362,34 +361,33 @@ extension AppModelArchiveWriteBackTests {
         )
         #expect(sut.model.archiveProjection.summaries.isEmpty, "the recording row never joins the window list")
         #expect(sut.model.archiveProjection.openSummary == nil, "a live write opens no session")
-        #expect(!sut.model.archiveWriteFailed, "a landed write never latches")
+        #expect(!sut.model.liveRecording.isFailed, "a landed write never latches")
     }
 
-    @Test("a landing queued before the row id is adopted still persists")
-    func landingBeforeAdoptionPersists() async throws {
+    @Test("a landing queued before the row id is resolved still persists")
+    func landingBeforeRowResolutionPersists() async throws {
         let store = isolatedArchive()
-        let model = makeIdleModel(suite: "test.AppModelArchiveWriteBack.adoption", archive: store)
+        let model = makeIdleModel(suite: "test.AppModelArchiveWriteBack.resolution", archive: store)
         await model.initialModelCheck?.value
         model.sessionController.onSessionBegin?()
         let sentence = Sentence(index: 0, startS: 0, endS: 1, lang: "ja", text: "こんにちは")
         model.pane.append(sentence)
-        // Queued, not drained: the writer adopts the row id on its own hop,
-        // so the main-actor mirror is still nil when the result lands.
-        model.archiveWriteLane.append(
+        // Queued together, not drained: the consumer resolves the row for the
+        // append and then applies the landing behind it.
+        model.liveRecording.append(
             sentence: sentence,
             metadata: SessionMetadata(
                 startedAt: Date(timeIntervalSince1970: 1_000_000),
                 sourceLang: "ja", targetLang: "en", model: "test-model", chunkMS: 160
             )
         )
-        #expect(model.recordingSessionID == nil, "the adoption has not hopped yet")
         let translation = SentenceTranslation(lang: "en", text: "Hello")
 
         let landed = model.applyTranslation(index: 0, translation: translation)
-        await model.archiveWriteLane.drain()
+        await model.liveRecording.drain()
 
         #expect(landed)
-        let id = try #require(model.recordingSessionID, "the drained append adopts the row")
+        let id = try #require(model.liveRecording.recordingID, "the drained append resolves the row")
         #expect(
             store.load(id: id)?.entries.first?.translations == [translation],
             "the queued landing lands behind the append that creates the row"
@@ -405,9 +403,9 @@ extension AppModelArchiveWriteBackTests {
         let storedBefore = sut.store.load(id: sut.recordingID)?.entries.first?.translations
 
         let landed = sut.model.applyTranslation(index: 0, translation: translation)
-        await sut.model.archiveWriteLane.drain()
+        await sut.model.liveRecording.drain()
         sut.model.syncPausedToArchive()
-        await sut.model.archiveWriteLane.drain()
+        await sut.model.liveRecording.drain()
 
         #expect(landed, "the row still swaps from memory")
         #expect(
@@ -418,16 +416,19 @@ extension AppModelArchiveWriteBackTests {
             sut.store.load(id: sut.recordingID)?.summary.pausedMS == pausedBefore,
             "and so is its pause ledger"
         )
-        #expect(!sut.model.archiveWriteFailed, "a refused landing is not a write failure")
+        #expect(!sut.model.liveRecording.isFailed, "a refused landing is not a write failure")
         #expect(archiveWarnings(sut.model).isEmpty, "and it posts no warning")
 
-        // The writer itself forgot the row, independent of the window gate:
-        // a direct upsert after the finalize is dropped by the reset.
-        sut.model.archiveWriteLane.upsert(translation: translation, index: 0)
-        await sut.model.archiveWriteLane.drain()
+        // A direct landing after the finalize is refused too: the finish
+        // closed the window and forgot the row.
+        #expect(
+            !sut.model.liveRecording.land(translation: translation, index: 0),
+            "the finished recording refuses a direct landing"
+        )
+        await sut.model.liveRecording.drain()
         #expect(
             sut.store.load(id: sut.recordingID)?.entries.first?.translations == storedBefore,
-            "the finalized writer no longer targets the closed row"
+            "the finalized recording no longer targets the closed row"
         )
     }
 
@@ -436,20 +437,20 @@ extension AppModelArchiveWriteBackTests {
         let sut = try await makeLiveSUT()
         let storedBefore = sut.store.load(id: sut.recordingID)?.entries.first?.translations
 
-        // Close the window without finalizing: the writer still holds the
+        // Close the window without finalizing: the module still holds the
         // row, so only the window gate can refuse the landing.
-        sut.model.recordingWritesOpen = false
+        sut.model.liveRecording.closeWindow()
         let landed = sut.model.applyTranslation(
             index: 0, translation: SentenceTranslation(lang: "en", text: "Hello")
         )
-        await sut.model.archiveWriteLane.drain()
+        await sut.model.liveRecording.drain()
 
         #expect(landed, "the display row still swaps")
         #expect(
             sut.store.load(id: sut.recordingID)?.entries.first?.translations == storedBefore,
             "the store row keeps its previous value"
         )
-        #expect(!sut.model.archiveWriteFailed, "a window refusal is not a write failure")
+        #expect(!sut.model.liveRecording.isFailed, "a window refusal is not a write failure")
         #expect(archiveWarnings(sut.model).isEmpty, "and it posts no warning")
     }
 
@@ -459,23 +460,31 @@ extension AppModelArchiveWriteBackTests {
         let oldID = sut.recordingID
         #expect(sut.store.delete(id: oldID), "the recording row is removed underneath")
 
-        // The append that finds no row latches the session one hop later.
-        sut.model.archiveWriteLane.append(
-            sentence: archiveSentence(1, text: "さようなら"),
-            metadata: archiveMetadata(target: "en")
+        // The append that finds its row gone latches the session one hop later.
+        #expect(
+            sut.model.liveRecording.append(
+                sentence: archiveSentence(1, text: "さようなら"),
+                metadata: archiveMetadata(target: "en")
+            ),
+            "the open window accepts the append whose row is gone"
         )
-        #expect(await pollUntil { sut.model.archiveWriteFailed }, "the lost append latches")
+        #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the lost append latches")
 
-        // The next session's begin resets both the latch and the writer.
+        // The next session's begin resets both the latch and the module's row.
         sut.model.sessionController.onSessionBegin?()
-        #expect(!sut.model.archiveWriteFailed, "the begin clears the latch")
-        sut.model.archiveWriteLane.append(
-            sentence: archiveSentence(0, text: "おはよう"),
-            metadata: archiveMetadata(target: "en")
+        #expect(!sut.model.liveRecording.isFailed, "the begin clears the latch")
+        #expect(
+            sut.model.liveRecording.append(
+                sentence: archiveSentence(0, text: "おはよう"),
+                metadata: archiveMetadata(target: "en")
+            ),
+            "the begun session accepts writes again"
         )
-        await sut.model.archiveWriteLane.drain()
+        await sut.model.liveRecording.drain()
 
-        let newID = try #require(sut.model.recordingSessionID, "the new session adopts its own row")
+        let newID = try #require(
+            sut.model.liveRecording.recordingID, "the new session resolves its own row"
+        )
         #expect(
             sut.store.load(id: newID)?.entries.map { entry in entry.sentence.text } == ["おはよう"],
             "the new session's append lands on its own row"
@@ -493,7 +502,7 @@ extension AppModelArchiveWriteBackTests {
 
         #expect(landed, "the display-from-memory swap still reports itself")
         #expect(
-            await pollUntil { sut.model.archiveWriteFailed },
+            await pollUntil { sut.model.liveRecording.isFailed },
             "the lost write latches the session"
         )
         #expect(!sut.model.archiveAvailable, "the latched session reads as unavailable")

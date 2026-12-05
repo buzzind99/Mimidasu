@@ -318,7 +318,7 @@ struct AppModelSessionTests {
 
         sut.model.start()
         #expect(sut.model.phase == .starting)
-        #expect(!sut.model.recordingWritesOpen, "the start is parked before begin")
+        #expect(!sut.model.liveRecording.isWritable, "the start is parked before begin")
 
         sut.model.stop()
         #expect(sut.model.phase == .stopping)

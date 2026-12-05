@@ -397,7 +397,7 @@ struct AppModelPauseTests {
             .final(text: "こんにちは。", startSample: 0, endSample: 16000, lang: "ja")
         )
         #expect(
-            await pollUntil { sut.model.recordingSessionID != nil },
+            await pollUntil { sut.model.liveRecording.recordingID != nil },
             "the sentence creates the recording row"
         )
 

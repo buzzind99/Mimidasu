@@ -191,18 +191,19 @@ final class AppModel {
 
     /// The session archive (SQLite): the live session persists through it
     /// sentence by sentence, and the archive window reads it. The live
-    /// session's writes are queued to `archiveWriteLane` and run off the main
+    /// session's writes are queued to `liveRecording` and run off the main
     /// actor; archive-mode and bulk-run writes stay synchronous under the
     /// store's mutex. Injectable for tests: the default opens the production
     /// Application Support file.
     let archive: ArchiveStore
 
-    /// The live session's ordered, off-main archive writer over `archive`.
-    /// Sentence appends, translation upserts, and the pause sync are enqueued
-    /// here instead of running on the main actor, and `finalizeLiveSession`
-    /// drains it before finalizing the row. Internal so tests can drive and
-    /// drain it directly.
-    let archiveWriteLane: ArchiveWriteLane
+    /// The live session's one archive-write module over `archive`: the
+    /// ordered, off-main FIFO, and the session-scoped recording row id, write
+    /// window, and first-loss latch behind it. Producers hand it appends,
+    /// landings, and pause ticks instead of running SQLite on the main actor;
+    /// `finalizeLiveSession` finishes it before finalizing the row. Internal
+    /// so tests can drive and drain it directly.
+    let liveRecording: LiveRecording
 
     /// The archive's one cached read surface over `archive`: it owns the
     /// listed summaries, the opened session's summary, and the typed
@@ -216,29 +217,6 @@ final class AppModel {
     /// lookup anchors, overlay visibility, the session clock, and the
     /// re-translate lane's epoch.
     let pane: TranscriptPane
-
-    /// The stored row of the live recording, created lazily with the first
-    /// finalized sentence. Nil before that (and when the archive is
-    /// unavailable). Assigned by `archiveWriteLane`'s adoption callback when
-    /// the first append lands; reset at finalize (session end).
-    var recordingSessionID: Int64?
-
-    /// Whether the live recording still accepts writes: open at the session's
-    /// begin, closed when the row is final or the bring-up failed. Every live
-    /// producer gates on this: the landing path queues on it rather than on
-    /// `recordingSessionID`, because the writer adopts the id a hop after the
-    /// first append — a landing in that window must still be queued (the lane
-    /// resolves the id when the upsert runs), while a landing that outlives
-    /// the finalize must not be. The sentence append gates on it too, so a
-    /// straggler can never create a fresh `recording` row after the drain
-    /// reset the writer.
-    var recordingWritesOpen = false
-
-    /// Latched by the first failed archive write of a session — reported by
-    /// `archiveWriteLane` one hop after the write: writes stop being
-    /// attempted, one warning toast is posted, and stop persists nothing (and
-    /// skips its prompt) for the rest of the session. Reset at session begin.
-    var archiveWriteFailed = false
 
     /// The bulk archive-translation job: one run at a time over the opened
     /// archive's sentences, with its engine resolver and landing sink wired
@@ -397,7 +375,7 @@ final class AppModel {
         self.asrModelSettings = asrModelSettings ?? ASRModelSettings()
         self.favorites = favorites ?? FavoritesStore()
         self.archive = archive ?? ArchiveStore()
-        archiveWriteLane = ArchiveWriteLane(store: self.archive)
+        liveRecording = LiveRecording(store: self.archive)
         archiveProjection = ArchiveProjection(store: self.archive)
         pane = TranscriptPane(projection: archiveProjection)
         let jmDict = jmDictLookup ?? JMDictLookup()
@@ -436,7 +414,7 @@ final class AppModel {
             )
         }
         wireSessionController()
-        bindArchiveWriteLane()
+        bindLiveRecording()
         // The coordinators captured only values (queue, settings) above, so
         // no `self` escaped before full init. The host wiring below runs
         // after every stored property is initialized: the coordinators reach
@@ -507,9 +485,7 @@ final class AppModel {
             // Archive persistence is per session too: a previous session's
             // write latch must not disable this one, and the writer must
             // forget the previous row before this session's first append.
-            archiveWriteFailed = false
-            archiveWriteLane.reset()
-            recordingWritesOpen = true
+            liveRecording.begin()
             // Dictionary state is per session too; a new session starts clean.
             tapLookup.clear()
         }
@@ -561,19 +537,13 @@ final class AppModel {
         }
     }
 
-    /// Wires the archive write lane's callbacks. Extracted from `init` because
-    /// they need the fully initialized model: adoption updates the main-actor
-    /// mirror the rest of the app reads, and a failure report lands on the
-    /// existing per-session latch.
-    private func bindArchiveWriteLane() {
-        archiveWriteLane.bind(
-            recordingIDAdopted: { [weak self] id in
-                self?.recordingSessionID = id
-            },
-            writeFailed: { [weak self] in
-                self?.latchArchiveWriteFailure(body: Self.liveArchiveWriteFailureWarning)
-            }
-        )
+    /// Wires the live recording's one callback. Extracted from `init` because
+    /// it needs the fully initialized model: a lost write lands on the
+    /// existing per-session latch and its one warning card.
+    private func bindLiveRecording() {
+        liveRecording.bind(writeFailed: { [weak self] in
+            self?.latchArchiveWriteFailure(body: Self.liveArchiveWriteFailureWarning)
+        })
     }
 
     /// A mock substituted for an unloadable native runtime is a development

@@ -33,7 +33,7 @@ struct AppModelStopConfirmationTests {
     func liveNonEmptyPrompts() async {
         let model = await makeModel()
         #expect(model.archiveAvailable, "the healthy store reads as available")
-        #expect(!model.archiveWriteFailed)
+        #expect(!model.liveRecording.isFailed)
         model.pane.append(entry("こんにちは").sentence)
 
         for phase in livePhases {
@@ -69,7 +69,7 @@ struct AppModelStopConfirmationTests {
         let model = await makeModel()
         model.pane.append(entry("こんにちは").sentence)
         model.phase = .running
-        model.archiveWriteFailed = true
+        model.liveRecording.latchFailure()
 
         #expect(!model.shouldConfirmStop)
     }

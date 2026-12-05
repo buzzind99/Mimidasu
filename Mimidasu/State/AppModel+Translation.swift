@@ -65,7 +65,7 @@ extension AppModel: TranslationSessionPort {
         // sentence appends stop, so a write-back would leave an orphan row.
         // Archive mode persists synchronously, so a lost write can keep its
         // row on the previous text; the live path queues the upsert through
-        // the write lane (which owns the row id) and lets a loss latch one
+        // `LiveRecording` (which owns the row id) and lets a loss latch one
         // hop later without withholding the row swap. Both branches precede
         // the row lookup so a result landing while the archive is closing
         // still persists (its marker is retired either way).
@@ -80,12 +80,12 @@ extension AppModel: TranslationSessionPort {
                 )
                 return false
             }
-        } else if recordingWritesOpen, !archiveWriteFailed {
-            // The writer owns the row id and the FIFO that puts this upsert
-            // behind the append that creates the row, so the gate is the
-            // session's write window — not the id mirror, which the writer
-            // adopts a hop later.
-            archiveWriteLane.upsert(translation: translation, index: index)
+        } else {
+            // The recording module owns the row id and the FIFO that puts
+            // this upsert behind the append that creates the row, so the live
+            // path only queues: the module refuses a landing outside the
+            // session's write window or after a lost write.
+            liveRecording.land(translation: translation, index: index)
         }
         return pane.replaceTranslation(index: index, translation: translation)
     }

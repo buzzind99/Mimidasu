@@ -141,22 +141,24 @@ struct AppModelArchivePersistenceTests {
     func firstSentenceCreatesAndStopFinalizes() async {
         let sut = await makeSUT(finals: [sentenceFinal])
         await startRunning(sut)
-        #expect(sut.model.recordingSessionID == nil)
+        #expect(sut.model.liveRecording.recordingID == nil)
 
-        #expect(await pollUntil { sut.model.recordingSessionID != nil }, "first sentence persists")
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "first sentence persists")
         #expect(sut.model.pane.entries.count == 1)
         #expect(sut.store.list().isEmpty, "a recording row is not listed")
 
         await stop(sut)
 
-        #expect(sut.model.recordingWritesOpen == false, "the stop closes the session's write window")
+        // Wait out the stop-time finalize before reading the closed window:
+        // the finish closes it, and the poll is the deterministic barrier.
         #expect(
             await pollUntil {
-                sut.model.recordingSessionID == nil && sut.store.list().first != nil
+                sut.model.liveRecording.recordingID == nil && sut.store.list().first != nil
             },
             "the stop drains the queued writes and finalizes the row"
         )
-        #expect(sut.model.recordingSessionID == nil)
+        #expect(!sut.model.liveRecording.isWritable, "the stop closes the session's write window")
+        #expect(sut.model.liveRecording.recordingID == nil)
         guard let summary = sut.store.list().first else {
             Issue.record("stop finalizes the session into the archive")
             return
@@ -177,12 +179,12 @@ struct AppModelArchivePersistenceTests {
         await startRunning(sut)
         #expect(await pollUntil { sut.model.pane.entries.count == 2 }, "both sentences land")
         #expect(
-            await pollUntil { sut.model.recordingSessionID != nil },
-            "the first sentence should adopt the recording row"
+            await pollUntil { sut.model.liveRecording.recordingID != nil },
+            "the first sentence should resolve the recording row"
         )
 
-        guard let id = sut.model.recordingSessionID else {
-            Issue.record("the first sentence should adopt the recording row")
+        guard let id = sut.model.liveRecording.recordingID else {
+            Issue.record("the first sentence should resolve the recording row")
             return
         }
         #expect(
@@ -209,8 +211,8 @@ struct AppModelArchivePersistenceTests {
         let sut = await makeSUT()
         await startRunning(sut)
         sut.engine.enqueue(sentenceFinal)
-        #expect(await pollUntil { sut.model.recordingSessionID != nil }, "the first sentence persists")
-        guard let firstID = sut.model.recordingSessionID else {
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "the first sentence persists")
+        guard let firstID = sut.model.liveRecording.recordingID else {
             Issue.record("the first session should own a recording row")
             return
         }
@@ -220,11 +222,11 @@ struct AppModelArchivePersistenceTests {
         sut.engine.enqueue(.final(text: "さようなら。", startSample: 16000, endSample: 32000, lang: "ja"))
         #expect(
             await pollUntil {
-                sut.model.recordingSessionID != nil && sut.model.recordingSessionID != firstID
+                sut.model.liveRecording.recordingID != nil && sut.model.liveRecording.recordingID != firstID
             },
             "the second session opens its own recording row"
         )
-        guard let secondID = sut.model.recordingSessionID else {
+        guard let secondID = sut.model.liveRecording.recordingID else {
             Issue.record("the second session should own a recording row")
             return
         }
@@ -257,8 +259,8 @@ struct AppModelArchivePersistenceTests {
     func liveTranslationPersistsMidFlightAndAfterStop() async {
         let sut = await makeSUT(finals: [sentenceFinal])
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.recordingSessionID != nil }, "the sentence creates the row")
-        guard let id = sut.model.recordingSessionID else {
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "the sentence creates the row")
+        guard let id = sut.model.liveRecording.recordingID else {
             Issue.record("the recording row should exist")
             return
         }
@@ -294,15 +296,15 @@ struct AppModelArchivePersistenceTests {
     func latchedSessionSkipsTranslationUpserts() async {
         let sut = await makeSUT(finals: [sentenceFinal])
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.recordingSessionID != nil })
-        guard let id = sut.model.recordingSessionID else {
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil })
+        guard let id = sut.model.liveRecording.recordingID else {
             Issue.record("the recording row should exist")
             return
         }
-        // A real latch also stops sentence appends, so the row would not stay
-        // healthy to receive a write; a healthy row plus the latch isolates
-        // the guard itself.
-        sut.model.archiveWriteFailed = true
+        // A real latch also stops sentence appends and landings, so the row
+        // would not stay healthy to receive a write; a healthy row plus the
+        // silent latch isolates the guard itself.
+        sut.model.liveRecording.latchFailure()
 
         sut.model.applyTranslation(
             index: 0, translation: SentenceTranslation(lang: "en", text: "Hello")
@@ -322,15 +324,15 @@ struct AppModelArchivePersistenceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sut = await makeSUT(finals: [sentenceFinal], store: store)
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.archiveWriteFailed }, "the failed append latches")
+        #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the failed append latches")
 
         await stop(sut)
-        #expect(sut.model.archiveWriteFailed, "the latch outlives its own session")
+        #expect(sut.model.liveRecording.isFailed, "the latch outlives its own session")
 
         // The scripted engine's only final was consumed by the first session,
         // so the new session runs without sentences until the reset shows.
         await startRunning(sut)
-        #expect(!sut.model.archiveWriteFailed, "a new session clears the latch")
+        #expect(!sut.model.liveRecording.isFailed, "a new session clears the latch")
         await stop(sut)
     }
 
@@ -340,7 +342,7 @@ struct AppModelArchivePersistenceTests {
     func pausedStopPersistsSpanAndExcludesItFromDuration() async {
         let sut = await makeSUT(finals: [sentenceFinal])
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.recordingSessionID != nil }, "the sentence creates the row")
+        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "the sentence creates the row")
 
         sut.model.pause()
         #expect(await pollUntil { sut.model.phase == .paused })
@@ -381,7 +383,7 @@ struct AppModelArchivePersistenceTests {
             .final(text: "さようなら。", startSample: 16000, endSample: 32000, lang: "ja")
         ], store: store)
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.archiveWriteFailed }, "the failed write latches")
+        #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the failed write latches")
         #expect(!sut.model.archiveAvailable)
         #expect(await pollUntil { sut.model.pane.entries.count == 2 }, "transcription continues regardless")
 
@@ -391,5 +393,60 @@ struct AppModelArchivePersistenceTests {
         await stop(sut)
         #expect(sut.store.list().isEmpty)
         #expect(!sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent })
+    }
+
+    // MARK: - Lost finalize
+
+    /// The one path that latches a session without a failed producer: the row
+    /// exists and the writes landed, then the finalize itself is lost. The
+    /// composition keeps the old copy, the one persistent card, and no Recent
+    /// toast, and the row stays the live `recording` row for the launch sweep.
+    @Test("a lost finalize latches the session with its own warning")
+    func lostFinalizeLatchesWithItsOwnWarning() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-lost-finalize-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = root.appendingPathComponent("archives.sqlite")
+        let store = ArchiveStore(location: location)
+        let sut = await makeSUT(finals: [sentenceFinal], store: store)
+        await startRunning(sut)
+        #expect(
+            await pollUntil { sut.model.liveRecording.recordingID != nil },
+            "the sentence creates the row"
+        )
+        let id = try #require(sut.model.liveRecording.recordingID, "the recording row exists")
+
+        // Fail the row's UPDATE status: the finalize lands after the appends
+        // drained but cannot complete.
+        let connection = try SQLiteDatabase.writable(path: location.path)
+        defer { connection.close() }
+        try connection.execute(
+            "CREATE TRIGGER inject_finalize_fault BEFORE UPDATE ON sessions "
+                + "BEGIN SELECT RAISE(ABORT, 'injected'); END"
+        )
+
+        await stop(sut)
+
+        #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the lost finalize latches")
+        #expect(!sut.model.archiveAvailable, "the latched session reads as unavailable")
+        #expect(sut.store.list().isEmpty, "the rejected row never lists as finalized")
+        #expect(
+            sut.store.load(id: id)?.summary.status == .recording,
+            "the row stays the live recording for the launch sweep"
+        )
+        let warnings = sut.model.toasts.toasts.filter { toast in toast.key == ToastKey.archiveUnavailable }
+        #expect(warnings.count == 1, "one warning for the lost finalize")
+        #expect(warnings.first?.isClosable == false, "the live warning is a persistent condition")
+        #expect(
+            warnings.first?.body
+                == "The session store couldn't be written to. "
+                + "This session wasn't added to the archive.",
+            "the lost-finalize copy survives"
+        )
+        #expect(
+            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
+            "a rejected finalize announces nothing as saved"
+        )
     }
 }
