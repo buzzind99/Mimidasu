@@ -72,10 +72,11 @@ Sidecars off the main flow:
   lane** — manual re-translate of a finalized Sentence through a selected
   provider (the two dedicated Apple sessions behind one arm module, the
   serialized lane, provenance stamps).
-- **ArchiveStore / ArchiveProjection / ArchiveTranslationJob** — every
-  finalized sentence and landed translation persists to `archives.sqlite`;
-  Recent/Saved browsing, interrupted-session sweep, bulk multi-language
-  re-translation, and archive-aware export.
+- **LiveRecording / ArchiveStore / ArchiveProjection / ArchiveTranslationJob** —
+  the live session's ordered write path (one recording row, one write window,
+  one failure verdict) plus every finalized sentence and landed translation
+  persisting to `archives.sqlite`; Recent/Saved browsing, interrupted-session
+  sweep, bulk multi-language re-translation, and archive-aware export.
 - **SessionExporter** — TXT / SRT / VTT / JSON.
 - **ToastCenter / NoticeCenter** — every error/status surface.
 
@@ -815,8 +816,8 @@ for the CLI and dev builds.
   the live translation runtime (one read-only `translationRuntime` value
   forwarded from the live-session coordinator — engine, attached provider,
   worker attachment, status, fallback latch), archive state (`archive` /
-  `archiveProjection`, `recordingSessionID`, `archiveWriteFailed`,
-  `archiveTranslationJob`), HUD pin, toast/notice
+  `archiveProjection` / `liveRecording`, `archiveTranslationJob`), HUD pin,
+  toast/notice
   stacks, audio level + latency, ASR model state, lookup state (popover +
   pinned card), the Favorites store (star outcomes + the segment matcher),
   session clock / loss / pause anchors, and the two translation
@@ -906,22 +907,39 @@ for the CLI and dev builds.
 
 ### Session archive (`Archive/`)
 - **Store:** `ArchiveStore` is a synchronous façade over `ArchiveDatabase`
-  (called on the main actor; SQLite at
-  `Application Support/Mimidasu/archives.sqlite`; container-relative in the
-  sandboxed Release build). One schema creates `sessions` (status,
-  timestamps, active `duration_ms`, `paused_ms`, target/model/chunk
-  metadata, `saved`, `name`), `sentences` (`(session_id, idx)` PK, spans,
-  lang, transcript), `translations` (`(session_id, idx, lang)` PK, text,
-  nullable `engine`), and `session_languages` membership, all with cascading
-  deletes. The schema is idempotent DDL with no version/migration mechanism.
-- **Lifecycle:** the first finalized sentence creates a `recording` row;
-  every later sentence is appended and every landed translation is
-  upserted through the write-back seam (`AppModel.writeBackTranslation`).
-  Stop finalizes the row as an unsaved Recent with pause-excluded duration;
+  (SQLite at `Application Support/Mimidasu/archives.sqlite`;
+  container-relative in the sandboxed Release build). Archive-mode and
+  bulk-run writes call it from the main actor; the live session's writes
+  reach it from `LiveRecording`'s detached consumer. One append is one
+  transaction: the `recording` row a first sentence creates and that
+  sentence land together or not at all. One schema creates `sessions`
+  (status, timestamps, active `duration_ms`, `paused_ms`,
+  target/model/chunk metadata, `saved`, `name`), `sentences`
+  (`(session_id, idx)` PK, spans, lang, transcript), `translations`
+  (`(session_id, idx, lang)` PK, text, nullable `engine`), and
+  `session_languages` membership, all with cascading deletes. The schema is
+  idempotent DDL with no version/migration mechanism.
+- **Live write module:** `LiveRecording` owns the live session's ordered,
+  off-main write FIFO and the facts its writes are gated on — the recording
+  row id, the write window, and the per-session first-loss latch. The
+  producers (`persistSentence`, a landed translation, the pause sync) hand
+  the module their work or are refused: the first successful append
+  resolves the row, later writes target it, and the first lost write
+  latches the session and reports one warning while transcription keeps
+  running. `finalizeLiveSession` closes the window, drains the FIFO,
+  forgets the row, then performs the archive finalize through the
+  projection — the module owns the ordering; `AppModel` owns the finalize
+  write, its cache refresh, and the warning copy.
+- **Lifecycle:** the live session's first finalized sentence creates a
+  `recording` row; later sentences are appended and landed translations
+  are upserted through `LiveRecording`. Archive-mode and bulk-run writes go
+  through the write-back seam (`AppModel.writeBackTranslation`). Stop
+  finalizes the row as an unsaved Recent with pause-excluded duration;
   empty sessions create no row. A launch sweep flips abandoned `recording`
   rows to `interrupted` (dating the end from the last sentence when no
   finalized duration exists). The 10-session Recent cap evicts oldest-first
-  and exempts Saved and recording rows; Saved sessions have no cap.
+  and exempts Saved and recording rows; Saved sessions have no cap. The cap
+  stays best-effort and outside the finalize transaction.
 - **Projection:** `ArchiveProjection` (@MainActor `@Observable`) owns the
   cached summary list, the one opened session's summary, and typed
   availability (`available` / `openFailed` / `readFailed`). The archive
