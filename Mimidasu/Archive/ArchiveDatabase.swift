@@ -118,38 +118,24 @@ final class ArchiveDatabase: Sendable {
         }
     }
 
-    /// Inserts the `recording` session row and returns its id. Called with
-    /// the first finalized sentence — an empty session never creates a row.
-    func insertRecordingSession(
-        startedAt: Date, targetLang: String?, model: String?, chunkMS: Int?
+    /// Appends one finalized sentence atomically. `sessionID` nil means this
+    /// is the session's first sentence: the `recording` row is inserted in the
+    /// same transaction as the sentence and its new id returned; non-nil
+    /// reuses the id. A fault between the two inserts rolls both back, so an
+    /// empty session never creates a row even then.
+    func append(
+        sentence: Sentence, sessionID: Int64?, metadata: SessionMetadata
     ) throws(Error) -> Int64 {
         try locked { db in
-            let statement = try db.statement(
-                "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved) "
-                    + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0)"
-            )
-            statement.bind(Int(startedAt.timeIntervalSince1970), at: 1)
-            statement.bind(targetLang ?? "", at: 2)
-            statement.bind(model ?? "", at: 3)
-            statement.bind(chunkMS ?? 0, at: 4)
-            _ = try statement.step()
-            return db.lastInsertRowID()
-        }
-    }
-
-    func insertSentence(sessionID: Int64, sentence: Sentence) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "INSERT OR REPLACE INTO sentences (session_id, idx, start_s, end_s, lang, transcript) "
-                    + "VALUES (:session_id, :idx, :start_s, :end_s, :lang, :transcript)"
-            )
-            statement.bind(Int(sessionID), at: 1)
-            statement.bind(sentence.index, at: 2)
-            statement.bind(sentence.startS, at: 3)
-            statement.bind(sentence.endS, at: 4)
-            statement.bind(sentence.lang, at: 5)
-            statement.bind(sentence.text, at: 6)
-            _ = try statement.step()
+            try db.transaction {
+                let id: Int64 = if let sessionID {
+                    sessionID
+                } else {
+                    try Self.insertRecordingSession(db, metadata: metadata)
+                }
+                try Self.insertSentence(db, sessionID: id, sentence: sentence)
+                return id
+            }
         }
     }
 
@@ -298,6 +284,41 @@ final class ArchiveDatabase: Sendable {
     }
 
     // MARK: - Core (mutex-held)
+
+    /// The `recording` row insert, lock-free: the caller already holds the
+    /// mutex and the enclosing transaction, so this must never acquire
+    /// either again. Returns the id recorded on this connection.
+    private static func insertRecordingSession(
+        _ db: SQLiteDatabase, metadata: SessionMetadata
+    ) throws -> Int64 {
+        let statement = try db.statement(
+            "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved) "
+                + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0)"
+        )
+        statement.bind(Int(metadata.startedAt.timeIntervalSince1970), at: 1)
+        statement.bind(metadata.targetLang ?? "", at: 2)
+        statement.bind(metadata.model ?? "", at: 3)
+        statement.bind(metadata.chunkMS, at: 4)
+        _ = try statement.step()
+        return db.lastInsertRowID()
+    }
+
+    /// The sentence upsert, lock-free on the same terms.
+    private static func insertSentence(
+        _ db: SQLiteDatabase, sessionID: Int64, sentence: Sentence
+    ) throws {
+        let statement = try db.statement(
+            "INSERT OR REPLACE INTO sentences (session_id, idx, start_s, end_s, lang, transcript) "
+                + "VALUES (:session_id, :idx, :start_s, :end_s, :lang, :transcript)"
+        )
+        statement.bind(Int(sessionID), at: 1)
+        statement.bind(sentence.index, at: 2)
+        statement.bind(sentence.startS, at: 3)
+        statement.bind(sentence.endS, at: 4)
+        statement.bind(sentence.lang, at: 5)
+        statement.bind(sentence.text, at: 6)
+        _ = try statement.step()
+    }
 
     /// The shared summary projection: the session row's scalar columns plus
     /// its sentence count and first transcript (the auto-title snippet).

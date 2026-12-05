@@ -48,23 +48,14 @@ final class ArchiveStore: Sendable {
 
     /// Appends a finalized sentence. `sessionID` nil means this is the
     /// session's first sentence: the `recording` row is inserted with it and
-    /// the new id returned for the caller to cache. Nil result = the write
-    /// failed (degraded or a transient fault).
+    /// the new id returned for the caller to cache. Row and sentence land in
+    /// one transaction — a fault leaves neither, so an empty session never
+    /// creates a row. Nil result = the write failed (degraded or a transient
+    /// fault).
     @discardableResult
     func append(sentence: Sentence, sessionID: Int64?, metadata: SessionMetadata) -> Int64? {
         do {
-            let id: Int64 = if let sessionID {
-                sessionID
-            } else {
-                try database.insertRecordingSession(
-                    startedAt: metadata.startedAt,
-                    targetLang: metadata.targetLang,
-                    model: metadata.model,
-                    chunkMS: metadata.chunkMS
-                )
-            }
-            try database.insertSentence(sessionID: id, sentence: sentence)
-            return id
+            return try database.append(sentence: sentence, sessionID: sessionID, metadata: metadata)
         } catch {
             return nil
         }

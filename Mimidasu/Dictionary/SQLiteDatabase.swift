@@ -170,6 +170,39 @@ final class SQLiteDatabase: @unchecked Sendable {
         _ = try prepared.step()
     }
 
+    /// Runs `body` inside one SQLite transaction: `BEGIN IMMEDIATE`, the
+    /// body, then `COMMIT`. A body that throws is rolled back instead and its
+    /// original error rethrown, so a caller sees the cause of the failed
+    /// operation rather than a rollback's own error.
+    ///
+    /// The handle starts clean after the normal and body-throw paths. The one
+    /// exception is a rollback that itself fails (an I/O-class fault) after a
+    /// failed commit: that failure is swallowed so the body's own error
+    /// survives, and the handle can be left inside the transaction — later
+    /// operations then fail on `BEGIN IMMEDIATE` instead of starting clean.
+    ///
+    /// `IMMEDIATE` takes the write lock at `BEGIN`, so contention fails before
+    /// any statement in the body lands instead of midway through it. Nested
+    /// calls are unsupported: the inner `BEGIN IMMEDIATE` throws and this
+    /// method's catch then rolls back the connection's current transaction, so
+    /// a nested call would abort its caller's transaction too. Keep the same
+    /// one-operation-at-a-time contract as every other method here.
+    func transaction<T>(_ body: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let value = try body()
+            try execute("COMMIT")
+            return value
+        } catch {
+            // Covers both a failed body (nothing may land) and a failed
+            // COMMIT, which can leave the transaction open: roll back whatever
+            // state remains, swallowing a rollback failure (the caller's error
+            // is the one that explains the failed operation), then rethrow.
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     /// The rowid of the most recently successful INSERT on this connection.
     /// Callers run under the database's own lock, so no other writer on this
     /// handle can interleave between the insert and this read.
