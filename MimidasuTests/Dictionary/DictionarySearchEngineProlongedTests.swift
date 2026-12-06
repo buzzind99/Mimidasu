@@ -1,10 +1,10 @@
 @testable import Mimidasu
 import Testing
 
-/// The candidate shapes the prolonged-sound and script-switch probes add:
-/// what a romaji query probes once the readings a ー hides ride the
-/// variants, and the prefix-only switch probe a mixed-script reading is
-/// reached by.
+/// The candidate shapes a romaji query probes beyond the plain conversion:
+/// the prolonged-sound and script-switch probes, the prefix-only switch probe
+/// a mixed-script reading is reached by, and the apostrophe a stranded sokuon
+/// reads back as.
 @Suite("DictionarySearchEngine prolonged candidates")
 struct DictionarySearchEngineProlongedTests {
 
@@ -42,5 +42,35 @@ struct DictionarySearchEngineProlongedTests {
 
         #expect(probe.probe == .prefix)
         #expect(probe.matchKind == .prefix)
+    }
+
+    @Test("a copied stranded-sokuon apostrophe probes the sokuon kana rows")
+    func strandedSokuonApostropheCandidates() {
+        let candidates = DictionarySearchEngine.headwordCandidates(for: "a'", caseHeadwords: .empty)
+        let exact = Set(candidates.filter { candidate in candidate.probe == .exact }.map(\.text))
+
+        // The apostrophe converts to っ, so both scripts of the reading are
+        // exact candidates beside the literal spelling and its uppercase form.
+        #expect(exact == ["あっ", "アッ", "a'", "A'"])
+        #expect(candidates.allSatisfy { candidate in candidate.highlightScalars == 2 })
+    }
+
+    @Test("a Latin contraction's apostrophe is punctuation, not a sokuon")
+    func latinContractionStaysIncomplete() throws {
+        // Widening the apostrophe to っ everywhere made `you're` a fully
+        // consumed kana query; its よー script-switch probe then outranked the
+        // English gloss rows. The forward path never prints this apostrophe,
+        // so the conversion keeps its leftover.
+        let conversion = try #require(KanaRomaji.convert("you're"))
+
+        #expect(conversion.kana == "よう")
+        #expect(conversion.fullyConsumed == false)
+        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("you're"))
+    }
+
+    @Test("an apostrophe the forward path cannot print leaves the query incomplete",
+          arguments: ["we're", "I've", "we've", "you've", "o'clock"])
+    func latinContractionOtherShapes(query: String) {
+        #expect(KanaRomaji.convert(query)?.fullyConsumed == false)
     }
 }

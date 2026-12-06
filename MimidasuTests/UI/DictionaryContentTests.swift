@@ -49,6 +49,10 @@ struct DictionaryContentTests {
     func romaji() {
         #expect(DictionaryContent.romaji(for: entry()) == "omiyake")
         #expect(DictionaryContent.romaji(for: entry(reb: nil)) == nil)
+        // A stranded sokuon is the glottal apostrophe, not the legacy "tsu".
+        #expect(DictionaryContent.romaji(for: entry(reb: "あっ")) == "a'")
+        #expect(DictionaryContent.romaji(for: entry(reb: "っ")) == "'")
+        #expect(DictionaryContent.romaji(for: entry(reb: "チェッ")) == "che'")
         // Kanji cannot convert — a kanji-string reading is not romaji-able.
         #expect(DictionaryContent.romaji(for: entry(reb: "漢字")) == nil)
     }
@@ -101,6 +105,9 @@ struct DictionaryContentTests {
     func nameGlosses() {
         // きむら → "kimura"; the stored gloss "Kimura" is the echo and drops.
         #expect(DictionaryContent.nameGlosses(for: nameEntry()) == [])
+        // A stranded-sokuon name reading renders the glottal apostrophe in the
+        // popover's headword block too.
+        #expect(DictionaryContent.romaji(for: nameEntry(reb: "あかおっ")) == "akao'")
         // The echo drops case-insensitively; other glosses stay.
         #expect(
             DictionaryContent.nameGlosses(for: nameEntry(glosses: ["KIMURA", "town in Hokkaido"]))

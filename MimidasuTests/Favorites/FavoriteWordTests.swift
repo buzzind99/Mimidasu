@@ -220,4 +220,18 @@ struct FavoriteWordTests {
 
         #expect(word.id == "見る")
     }
+
+    @Test("starring a stranded sokuon snapshots the glottal apostrophe")
+    func starredStrandedSokuon() {
+        let word = FavoriteWord.starred(headword: "あっ", reading: "あっ")
+
+        #expect(word.romaji == "a'")
+    }
+
+    @Test("starring an unmappable reading snapshots no romaji")
+    func starredUnmappableReading() {
+        let word = FavoriteWord.starred(headword: "漢", reading: "漢")
+
+        #expect(word.romaji == nil)
+    }
 }

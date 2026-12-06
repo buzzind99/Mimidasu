@@ -158,12 +158,16 @@ struct DictionaryWordRowTests {
     func romajiSource() {
         // Derived from the entry's reading at render time.
         #expect(searchRow(hit(reb: "まける")).romaji == "makeru")
+        // A stranded sokuon derives the glottal apostrophe live, like the
+        // popover and the transcript.
+        #expect(searchRow(hit(reb: "あっ")).romaji == "a'")
         // An unmappable reading drops the line.
         #expect(searchRow(hit(reb: nil)).romaji == nil)
 
         // The favorites row renders the snapshot taken when the word was
         // starred — a stale snapshot stays stale, which is the difference.
         #expect(favoritesRow(word(romaji: "makeru")).romaji == "makeru")
+        #expect(favoritesRow(word(headword: "あっ", reading: "あっ", romaji: "atsu")).romaji == "atsu")
         #expect(favoritesRow(word(romaji: nil)).romaji == nil)
     }
 
