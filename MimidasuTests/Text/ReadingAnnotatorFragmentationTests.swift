@@ -378,8 +378,8 @@ struct ReadingAnnotatorSeamFragmentationTests {
         let segments = try #require(annotator.segments(for: "うっそっかってる"))
 
         #expect(describe(segments) == [
-            ["うっ", "utsu", nil], ["そっ", "sotsu", nil],
-            ["かっ", "katsu", nil], ["てる", "teru", nil]
+            ["うっ", "u'", nil], ["そっ", "so'", nil],
+            ["かっ", "ka'", nil], ["てる", "teru", nil]
         ])
         #expect(segments.map(\.surface).joined() == "うっそっかってる")
     }
@@ -415,7 +415,7 @@ struct ReadingAnnotatorSeamFragmentationTests {
         let segments = try #require(annotator.segments(for: "なっ ちゃっ てる"))
 
         #expect(describe(segments) == [
-            ["なっ", "natsu", nil], [" ちゃっ", "chatsu", nil], [" てる", "teru", nil]
+            ["なっ", "na'", nil], [" ちゃっ", "cha'", nil], [" てる", "teru", nil]
         ])
         #expect(segments.map(\.surface).joined() == "なっ ちゃっ てる")
     }
@@ -433,7 +433,7 @@ struct ReadingAnnotatorSeamFragmentationTests {
         let segments = try #require(annotator.segments(for: "うっモいモいモいもい"))
 
         #expect(describe(segments) == [
-            ["うっ", "utsu", nil], ["モいモい", "moimoi", nil], ["モいもい", "moimoi", nil]
+            ["うっ", "u'", nil], ["モいモい", "moimoi", nil], ["モいもい", "moimoi", nil]
         ])
         #expect(segments.map(\.surface).joined() == "うっモいモいモいもい")
     }

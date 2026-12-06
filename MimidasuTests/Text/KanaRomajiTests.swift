@@ -96,11 +96,12 @@ struct KanaRomajiTests {
         #expect(KanaRomaji.romaji(fromKana: kana) == expected)
     }
 
-    /// Defensive: ん can't be prolonged, a spoken "tsu" (stranded っ) can't
+    /// Defensive: ん can't be prolonged, a glottal stop (stranded っ) can't
     /// be prolonged either, and a leading ー has no previous vowel — all
     /// fail instead of repeating a stale mora.
     @Test("choonpu with no vowel to repeat fails the conversion", arguments: [
         ("まんー", nil as String?),
+        ("あっー", nil as String?),
         ("っー", nil as String?),
         ("ー", nil as String?),
     ])
@@ -128,15 +129,51 @@ struct KanaRomajiTests {
         #expect(KanaRomaji.romaji(fromKana: kana) == expected)
     }
 
-    // Defensive: a stranded sokuon (before a vowel, or at the end of a
-    // word) degrades to a spoken "tsu"; a following vowel still converts
-    // (っあ → "tsua").
-    @Test("a stranded sokuon is spoken as standalone tsu", arguments: [
-        ("おっ", "otsu"),
-        ("っあ", "tsua"),
+    /// A stranded sokuon is an unreleased glottal stop, not a spoken "tsu":
+    /// it renders as the apostrophe the converter already uses for ん before
+    /// a vowel. The apostrophe keeps the あ/あっ distinction, and a following
+    /// vowel still converts (っあ → "'a").
+    @Test("a stranded sokuon strands as a glottal apostrophe", arguments: [
+        ("あっ", "a'"),
+        ("アッ", "a'"),
+        ("えっ", "e'"),
+        ("おっ", "o'"),
+        ("うっ", "u'"),
+        ("いっ", "i'"),
+        ("はっ", "ha'"),
+        ("ふっ", "fu'"),
+        ("わっ", "wa'"),
+        ("きゃっ", "kya'"),
+        ("ちっ", "chi'"),
+        ("チェッ", "che'"),
+        ("あーっ", "aa'"),
+        ("はーッ", "haa'"),
+        ("はっはっ", "hahha'"),
+        ("っ", "'"),
+        ("っあ", "'a"),
+        ("まっいいか", "ma'iika"),
+        ("びゅっん", "byu'n"),
+        ("めっっちゃ", "me'ccha"),
     ])
-    func strandedSokuonSpeaksTsu(kana: String, expected: String) {
+    func strandedSokuonStrands(kana: String, expected: String) {
         #expect(KanaRomaji.romaji(fromKana: kana) == expected)
+    }
+
+    /// A geminating sokuon keeps the doubled onset: the apostrophe branch is
+    /// the fallback only, so none of these lose their gemination.
+    @Test("a geminating sokuon never takes the apostrophe", arguments: [
+        ("いっかい", "ikkai"),
+        ("はっぷん", "happun"),
+        ("ベッド", "beddo"),
+        ("ざっし", "zasshi"),
+        ("まっちゃ", "maccha"),
+        ("いっつ", "ittsu"),
+    ])
+    func geminatingSokuonStaysDoubled(kana: String, expected: String) {
+        let romaji = KanaRomaji.romaji(fromKana: kana)
+
+        #expect(romaji == expected)
+        #expect(romaji?.hasSuffix("'") == false)
     }
 
     /// No dictionary reading puts っ before a kanji; the unmappable mora that

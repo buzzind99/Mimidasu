@@ -377,20 +377,20 @@ struct ReadingAnnotatorLiveTests {
         ])
     }
 
-    @Test("keeps the spoken-tsu fallback for the stranded sokuon (おっ → otsu)")
-    func spokenTsuFallback() throws {
+    @Test("renders the stranded sokuon as the glottal apostrophe (おっ → o')")
+    func strandedSokuonApostrophe() throws {
         let segments = try segments("おっ、いいね")
 
         #expect(describe(segments) == [
-            ["おっ", "otsu", nil], ["、", "、", nil], ["いい", "ii", nil], ["ね", "ne", nil]
+            ["おっ", "o'", nil], ["、", "、", nil], ["いい", "ii", nil], ["ね", "ne", nil]
         ])
     }
 
-    @Test("annotates the stem-final sokuon (そう言っ; romaji reads the isolated いっ as itsu — the KanaRomaji spoken-tsu convention)")
+    @Test("annotates the stem-final sokuon (そう言っ; romaji reads the isolated いっ as i' — the glottal-stop convention)")
     func trailingSokuonStem() throws {
         let segments = try segments("そう言っ")
 
-        #expect(describe(segments) == [["そう", "sou", nil], ["言っ", "itsu", "いっ"]])
+        #expect(describe(segments) == [["そう", "sou", nil], ["言っ", "i'", "いっ"]])
     }
 
     @Test("geminate-chains whitespace-separated sokuon tokens into one segment (ASR word spacing: なっ ちゃっ てる)")

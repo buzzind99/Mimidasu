@@ -49,7 +49,18 @@ extension KanaRomaji {
     /// all (`mk`, `zz`). Accepts both hepburn and wapuro spellings — users
     /// type hepburn, the forward path emits wapuro — plus macrons and
     /// circumflex long vowels, read under their row's doubled-vowel spelling.
-    /// The o and e rows are the two-readings rows (`ou`/`oo` → おう/おお,
+    /// The apostrophe the forward path prints for a stranded sokuon also
+    /// reads back where the forward path can print it (`a'` → あっ,
+    /// `byu'n` → びゅっん, `ma'iika` → まっいいか), so a copied display string
+    /// searches its kana row. Two classes of display string are only partially
+    /// recoverable and are pinned in the suite: an apostrophe directly after
+    /// `n` stays the moraic-n marker (`gin'` → ぎん, the ん+っ rows reach their
+    /// entry through the prefix scan), and a small ぁ/ぃ the forward path
+    /// flattens to its full-size vowel cannot be rebuilt (はぁっ → `haa'` →
+    /// はあっ, やりぃっ → `yarii'` → やりいっ). Latin apostrophes the forward path
+    /// never prints (`you're`, `I've`, `o'clock`) stay leftover, so an English
+    /// query keeps its gloss path. The o and e rows are the two-readings rows
+    /// (`ou`/`oo` → おう/おお,
     /// `ei`/`ee` → えい/ええ), and each keeps both; the other rows have one
     /// reading each.
     static func convert(_ romaji: String) -> RomajiConversion? {
@@ -196,6 +207,13 @@ private extension KanaRomaji {
     /// over instead of eating the `s` as さ. Whatever is left over at that
     /// point is either a promise (`trailingOnset`) or noise (dropped).
     ///
+    /// Two markers read back to っ: a geminating doubled consonant, and the
+    /// `'` the forward path can print for a stranded sokuon (`a'` → あっ).
+    /// The `'` after an `n` is the moraic-n marker instead, consumed by the
+    /// `n` branch below; an apostrophe anywhere the forward path cannot print
+    /// one (`you're`, `I've`, `o'clock`) stays leftover, so an English query
+    /// keeps its gloss path instead of drifting into kana prefix probes.
+    ///
     /// `table` swaps the syllable table for one of `alternateSyllableTables`,
     /// whose passes read a family of alternate readings — every key of each
     /// is a plain key of the same length, so all passes consume the same
@@ -221,6 +239,15 @@ private extension KanaRomaji {
                 scan.kana += "ん"
                 let next: Character? = index + 1 < characters.count ? characters[index + 1] : nil
                 index += next == "'" ? 2 : 1
+                continue
+            }
+            // A `'` where the forward path can print a stranded sokuon
+            // (あっ → "a'", びゅっん → "byu'n") reads back as っ. Any other
+            // apostrophe is the typed spelling's punctuation (`you're`) and
+            // stays leftover so the query keeps its English gloss path.
+            if characters[index] == "'", isStrandedSokuonApostrophe(at: index, in: characters) {
+                scan.kana += "っ"
+                index += 1
                 continue
             }
             if let (kana, length) = syllable(at: index, in: characters, table: table) {
@@ -267,6 +294,30 @@ private extension KanaRomaji {
         guard index + 2 < characters.count else { return false }
         let digraph = String(characters[index ... (index + 2)])
         return digraph == "tch" || digraph == "ssh"
+    }
+
+    /// Whether the `'` at `index` can stand for a stranded sokuon where
+    /// `romaji(fromKana:)` prints one — the end of the reading, a
+    /// vowel-initial mora (まっいいか → "ma'iika"), a following moraic `n`
+    /// (びゅっん → "byu'n"), another apostrophe (consecutive stranded っ), or
+    /// a doubled consonant onset (めっっちゃ → "me'ccha"). A `tch`/`ssh`
+    /// onset is a typed-input convention, never a forward emission, and a
+    /// `n` that starts a な行 mora is not the moraic ん the forward path
+    /// prints as `n`. An apostrophe anywhere else is the typed spelling's
+    /// punctuation, not the converter's marker, and must not soften into っ.
+    static func isStrandedSokuonApostrophe(
+        at index: Int, in characters: [Character]
+    ) -> Bool {
+        guard index + 1 < characters.count else { return true }
+        let next = characters[index + 1]
+        if "aiueo".contains(next) || next == "'" {
+            return true
+        }
+        if next == "n" {
+            return !startsNRow(at: index + 1, in: characters)
+        }
+        guard index + 2 < characters.count else { return false }
+        return next == characters[index + 2] && isConsonant(next) && next != "n"
     }
 
     /// The remainder itself, when it is a valid but unfinished onset — nil for

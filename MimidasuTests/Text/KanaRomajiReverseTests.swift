@@ -78,6 +78,83 @@ struct KanaRomajiReverseTests {
         #expect(KanaRomaji.convert("issyou")?.kana == "いっしょう")
     }
 
+    @Test("reads the apostrophe the forward path prints for a stranded sokuon")
+    func strandedSokuonApostrophe() throws {
+        // A copied display string converts whole: the apostrophe stands for
+        // the っ the forward path could not geminate.
+        let a = try #require(KanaRomaji.convert("a'"))
+        #expect(a.kana == "あっ")
+        #expect(a.fullyConsumed)
+        #expect(a.trailingOnset == nil)
+        #expect(a.variants.isEmpty)
+
+        #expect(KanaRomaji.convert("o'")?.kana == "おっ")
+        #expect(KanaRomaji.convert("che'")?.kana == "ちぇっ")
+        #expect(KanaRomaji.convert("'")?.kana == "っ")
+        #expect(KanaRomaji.convert("'a")?.kana == "っあ")
+        // Mid-word: the apostrophe stands where a sokuon stranded before a
+        // vowel (まっいいか) and before ん (びゅっん).
+        #expect(KanaRomaji.convert("ma'iika")?.kana == "まっいいか")
+        #expect(KanaRomaji.convert("byu'n")?.kana == "びゅっん")
+        #expect(KanaRomaji.convert("me'ccha")?.kana == "めっっちゃ")
+        #expect(KanaRomaji.convert("a''")?.kana == "あっっ")
+        // The moraic-n marker still wins after n: man'in stays まんいん.
+        #expect(KanaRomaji.convert("man'in")?.kana == "まんいん")
+    }
+
+    @Test("the forward path's stranded-sokuon display strings read back")
+    func strandedSokuonRoundTrip() throws {
+        for kana in [
+            "あっ", "おっ", "はっ", "きゃっ", "あーっ", "はっはっ", "まっいいか", "びゅっん"
+        ] {
+            let romaji = try #require(KanaRomaji.romaji(fromKana: kana))
+            let conversion = try #require(KanaRomaji.convert(romaji))
+            #expect(conversion.fullyConsumed, "\(romaji)")
+            #expect(conversion.kana == kana || conversion.variants.contains(kana), "\(romaji)")
+        }
+    }
+
+    @Test("keeps a Latin contraction's apostrophe as punctuation",
+          arguments: [
+              ("you're", "よう"), ("you've", "よう"), ("we're", "うぇ"),
+              ("we've", "うぇ"), ("I've", "い"), ("o'clock", "お")
+          ])
+    func latinContractionApostrophe(romaji: String, kana: String) throws {
+        // The forward path never prints these apostrophes, so they stay
+        // leftover and the English query keeps its gloss path instead of
+        // becoming a fully consumed kana prefix query.
+        let conversion = try #require(KanaRomaji.convert(romaji))
+
+        #expect(conversion.kana == kana)
+        #expect(conversion.fullyConsumed == false)
+        #expect(conversion.trailingOnset == nil)
+    }
+
+    @Test("rejects the apostrophe shapes the forward path never prints")
+    func apostropheShapesForwardNeverPrints() {
+        // A leading apostrophe before a single consonant is punctuation.
+        #expect(KanaRomaji.convert("'cause") == nil)
+        // `tch` is a typed Hepburn convention; the forward path prints a
+        // doubled consonant (cch), so an apostrophe before it is not the
+        // converter's marker.
+        #expect(KanaRomaji.convert("a'tcha")?.kana == "あ")
+        // An `n` that starts a な行 mora is not the moraic ん the forward path
+        // prints as `n`.
+        #expect(KanaRomaji.convert("a'na")?.kana == "あ")
+    }
+
+    @Test("records the display strings the copied-display promise does not cover")
+    func apostropheResiduals() {
+        // ん+っ prints "n'", and the n-apostrophe is the moraic-n marker: the
+        // string reads back as ん and reaches its entry through the prefix scan.
+        #expect(KanaRomaji.convert("byun'")?.kana == "びゅん")
+        #expect(KanaRomaji.convert("gin'")?.kana == "ぎん")
+        // Small ぁ/ぃ flatten in the forward path before the sokuon, so only
+        // the full-size vowel can be rebuilt.
+        #expect(KanaRomaji.convert("yarii'")?.kana == "やりいっ")
+        #expect(KanaRomaji.convert("haa'")?.kana == "はあっ")
+    }
+
     // MARK: Moraic n
 
     @Test("resolves n by what can follow it")

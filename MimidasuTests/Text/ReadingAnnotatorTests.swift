@@ -165,6 +165,25 @@ struct ReadingAnnotatorAnnotationTests {
         #expect(describe(segments) == [["です", "desu", nil]])
     }
 
+    @Test("renders a stranded sokuon interjection as the glottal apostrophe",
+          arguments: [("あっ", "a'"), ("えっ", "e'"), ("はっ", "ha'"), ("おっ", "o'")])
+    func strandedInterjection(surface: String, expected: String) throws {
+        let annotator = makeAnnotator([token(surface, start: 0, reading: surface)])
+
+        let segments = try #require(annotator.segments(for: surface))
+
+        #expect(describe(segments) == [[surface, expected, nil]])
+    }
+
+    @Test("keeps a stranded sokuon before punctuation as the glottal apostrophe")
+    func strandedInterjectionWithPunctuation() throws {
+        let annotator = makeAnnotator(tokens(["あっ", "！"], readings: ["あっ", nil]))
+
+        let segments = try #require(annotator.segments(for: "あっ！"))
+
+        #expect(describe(segments) == [["あっ", "a'", nil], ["！", "！", nil]])
+    }
+
     @Test("reads particles by function, not by dictionary reading",
           arguments: [("は", "wa"), ("へ", "e"), ("を", "o")])
     func particleOverride(particle: String, expected: String) throws {
@@ -257,7 +276,7 @@ struct ReadingAnnotatorAnnotationTests {
     }
 
     @Test("kana-only tokens without a reading read themselves",
-          arguments: [("かな", "kana"), ("カタカナ", "katakana"), ("っ", "tsu")])
+          arguments: [("かな", "kana"), ("カタカナ", "katakana"), ("っ", "'")])
     func kanaSelfReading(surface: String, romaji: String) throws {
         let annotator = makeAnnotator([token(surface, start: 0)])
 
@@ -323,13 +342,13 @@ struct ReadingAnnotatorAnnotationTests {
         #expect(describe(segments) == expected)
     }
 
-    @Test("a sokuon before a vowel-initial token stays stranded (spoken tsu)")
+    @Test("a sokuon before a vowel-initial token stays stranded (glottal apostrophe)")
     func sokuonBeforeVowelDoesNotMerge() throws {
         let annotator = makeAnnotator(tokens(["言っ", "あ"], readings: ["いっ", "あ"]))
 
         let segments = try #require(annotator.segments(for: "言っあ"))
 
-        #expect(describe(segments) == [["言っ", "itsu", "いっ"], ["あ", "a", nil]])
+        #expect(describe(segments) == [["言っ", "i'", "いっ"], ["あ", "a", nil]])
     }
 
     @Test("a sokuon before an overridden particle stays stranded")
@@ -338,7 +357,7 @@ struct ReadingAnnotatorAnnotationTests {
 
         let segments = try #require(annotator.segments(for: "言っは"))
 
-        #expect(describe(segments) == [["言っ", "itsu", "いっ"], ["は", "wa", nil]])
+        #expect(describe(segments) == [["言っ", "i'", "いっ"], ["は", "wa", nil]])
     }
 
     @Test("a sokuon before a numeral token stays stranded (no merge into the number)")
@@ -347,7 +366,7 @@ struct ReadingAnnotatorAnnotationTests {
 
         let segments = try #require(annotator.segments(for: "言っ六"))
 
-        #expect(describe(segments) == [["言っ", "itsu", "いっ"], ["六", "roku", "ろく"]])
+        #expect(describe(segments) == [["言っ", "i'", "いっ"], ["六", "roku", "ろく"]])
     }
 
     @Test("an overlapping token after a sokuon does not merge")
@@ -359,7 +378,7 @@ struct ReadingAnnotatorAnnotationTests {
 
         let segments = try #require(annotator.segments(for: "言って"))
 
-        #expect(describe(segments) == [["言っ", "itsu", "いっ"], ["って", "tte", nil]])
+        #expect(describe(segments) == [["言っ", "i'", "いっ"], ["って", "tte", nil]])
     }
 
     @Test("a sokuon merges across a whitespace gap (ASR word spacing)",
@@ -406,7 +425,7 @@ struct ReadingAnnotatorAnnotationTests {
         let segments = try #require(annotator.segments(for: "なっ ちゃっ あ"))
 
         #expect(describe(segments) == [
-            ["なっ ちゃっ", "nacchatsu", nil], [" ", " ", nil], ["あ", "a", nil]
+            ["なっ ちゃっ", "naccha'", nil], [" ", " ", nil], ["あ", "a", nil]
         ])
     }
 
@@ -419,7 +438,7 @@ struct ReadingAnnotatorAnnotationTests {
 
         let segments = try #require(annotator.segments(for: "言っ、て"))
 
-        #expect(describe(segments) == [["言っ", "itsu", "いっ"], ["、", "、", nil], ["て", "te", nil]])
+        #expect(describe(segments) == [["言っ", "i'", "いっ"], ["、", "、", nil], ["て", "te", nil]])
     }
 
     @Test("a trailing sokuon token has nothing to geminate with")
@@ -428,7 +447,7 @@ struct ReadingAnnotatorAnnotationTests {
 
         let segments = try #require(annotator.segments(for: "そう言っ"))
 
-        #expect(describe(segments) == [["そう", "sou", nil], ["言っ", "itsu", "いっ"]])
+        #expect(describe(segments) == [["そう", "sou", nil], ["言っ", "i'", "いっ"]])
     }
 }
 

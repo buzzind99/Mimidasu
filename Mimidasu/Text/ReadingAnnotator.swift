@@ -466,7 +466,8 @@ final class ReadingAnnotator: @unchecked Sendable {
     /// be whitespace-only — any other uncovered span blocks the merge — and
     /// folds into the merged surface so it isn't dropped. Overridden
     /// particles (って + は) and numeral runs keep their own conversions; a
-    /// genuinely stranded sokuon falls back to the spoken "tsu".
+    /// genuinely stranded sokuon falls back to the glottal apostrophe ("i'",
+    /// "naccha'").
     /// A completed sokuon chain merge: the folded surface, the accumulated
     /// kana, the index of the last absorbed token, and the seam pieces the
     /// surface was assembled from (each with its own gap-free kana).

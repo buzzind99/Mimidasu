@@ -3,8 +3,9 @@
 /// unlike the reverse). Emits the exact style the annotation suite pins:
 /// wapuro long vowels ("tou", "juu", "koohii" via ー), Hepburn consonants
 /// ("sha", "chi", "tsu"), geminated sokuons ("ikkai"; the next mora's
-/// onset doubles: っ + ち-row as "cch…", っ + ぱ-row as "pp…") and moraic
-/// ん as "n" except
+/// onset doubles: っ + ち-row as "cch…", っ + ぱ-row as "pp…"), a stranded
+/// sokuon as an apostrophe (あっ → "a'", the glottal stop no standard spells
+/// as "tsu") and moraic ん as "n" except
 /// before a vowel/y-row ("man'in"). Returns nil when any character is
 /// unmappable (kanji, Latin, digits, symbols), so callers fall back to the
 /// surface.
@@ -36,12 +37,14 @@ enum KanaRomaji {
                     lastVowel = geminated.last
                     i += consumed
                 } else {
-                    // No gemination possible (vowel, unmappable mora, end):
-                    // the sokuon is spoken as a standalone "tsu" (おっ →
-                    // "otsu", trailing 言っ → "itsu"). A spoken "tsu" can't
-                    // be prolonged, so a following ー must fail rather than
-                    // repeat a stale vowel.
-                    romaji += "tsu"
+                    // No gemination possible (vowel, ん, ー, unmappable
+                    // mora, or end): the sokuon is an unreleased glottal
+                    // stop, not a spoken "tsu" (あっ → "a'", びゅっん →
+                    // "byu'n", まっいいか → "ma'iika"). The apostrophe
+                    // reuses the ん-before-vowel convention, and a glottal
+                    // stop can't be prolonged, so a following ー must fail
+                    // rather than repeat a stale vowel.
+                    romaji += "'"
                     lastVowel = nil
                     i += 1
                 }
@@ -186,7 +189,7 @@ enum KanaRomaji {
     /// `romaji(fromKana:)` on "っ" + `kana` would double a consonant ("って"
     /// geminates, "あ"/"ん"/unmappable don't). Lets the annotator decide
     /// whether a stem-final sokuon merges with the next token or strands as
-    /// "tsu". Mirrors `geminatedSokuon`'s accept/reject logic.
+    /// the glottal apostrophe. Mirrors `geminatedSokuon`'s accept/reject logic.
     static func geminates(fromKana kana: String) -> Bool {
         let normalized = ReadingAlignment.compatibilityComposed(kana)
         let chars = Array(normalized)
