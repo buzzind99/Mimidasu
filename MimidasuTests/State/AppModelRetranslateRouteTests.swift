@@ -2,7 +2,6 @@ import Foundation
 @testable import Mimidasu
 import Synchronization
 import Testing
-import Translation
 
 /// Tests the re-translate lane's route resolution and settings surface: the
 /// plan's alternate route, the Apple selections' de facto degradation, the

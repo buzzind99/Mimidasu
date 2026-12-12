@@ -1,5 +1,4 @@
 @testable import Mimidasu
-import SwiftUI
 import Testing
 
 /// Tests the dictionary-mode view logic of `RubyTextView`: the pure

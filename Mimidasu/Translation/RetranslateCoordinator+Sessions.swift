@@ -1,5 +1,4 @@
 import Foundation
-import Translation
 
 // Dedicated re-translate sessions and the bulk job's engine resolution of
 // `RetranslateCoordinator` — the session/archive boundaries and the awaited

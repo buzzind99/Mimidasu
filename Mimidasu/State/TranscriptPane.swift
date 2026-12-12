@@ -1,4 +1,3 @@
-import Foundation
 import Observation
 
 /// One row's landed translations, owned by that row alone.
