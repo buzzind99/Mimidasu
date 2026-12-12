@@ -9,6 +9,9 @@
 #                  "Apple Distribution: …" for MAS)
 # and may set:
 #   CS_HARDEN      array of extra codesign flags (e.g. --timestamp)
+#   SEAL_ENTITLEMENTS  entitlements plist stage_verify_seal seals with
+#                      (default: Config/Mimidasu.entitlements)
+#   MAS_PROFILE    provisioning profile stage_verify_seal embeds (mas only)
 #
 # Not executable on its own.
 
@@ -965,4 +968,120 @@ stage_notices() {
   mkdir -p "${resdir}"
   cp -f "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${resdir}/THIRD_PARTY_NOTICES.txt"
   cp -f "${REPO_ROOT}/${license}" "${resdir}/${license%.md}.txt"
+}
+
+stage_readme() {
+  local app="$1"
+  local launch_notes
+  if [[ "${SIGN_IDENTITY}" == "Developer ID Application:"* ]]; then
+    launch_notes='This app is signed with a Developer ID certificate and notarized
+(distributed via scripts/notarize.sh). Just double-click Mimidasu.app to
+install — no security workarounds needed.'
+  else
+    launch_notes='This app is signed with a self-signed local certificate ("Mimidasu Dev").
+First launch may be blocked by macOS:
+  1. Double-click Mimidasu.app once.
+  2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
+  3. Or run:  xattr -cr /Applications/Mimidasu.app'
+  fi
+  cat > "/tmp/mimidasu-launch-notes.txt" <<EOF
+Mimidasu — real-time system audio transcriber/translator
+
+${launch_notes}
+
+Compatibility: Apple Silicon, macOS ${MACOS_FLOOR}+.
+First run: grant System Audio Recording access (system audio
+capture via a Core Audio process tap); one-time
+translation language-pack download prompt.
+
+$(cat "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" 2>/dev/null || true)
+EOF
+  # Append the AGPL text after the heredoc so shell expansion can't touch
+  # the license text.
+  printf '\n' >> "/tmp/mimidasu-launch-notes.txt"
+  cat "${REPO_ROOT}/LICENSE.md" >> "/tmp/mimidasu-launch-notes.txt"
+  mkdir -p "${app}/Contents/Resources"
+  cp "/tmp/mimidasu-launch-notes.txt" "${app}/Contents/Resources/README.txt"
+}
+
+# Stage a built app bundle, verify the staged bundle, and seal it — the one
+# seeded entry both packaging scripts call, so the verify-before-seal order
+# cannot drift between channels.
+#
+# Usage: stage_verify_seal "$APP" dmg|mas
+#
+# Reads the caller globals documented at the top of this file (REPO_ROOT,
+# SIGN_IDENTITY, CS_HARDEN — an array that may be unset or empty), plus, for
+# the mas channel only, MAS_PROFILE (the .provisionprofile to embed) and
+# SEAL_ENTITLEMENTS (the entitlements plist to seal with; defaults to
+# Config/Mimidasu.entitlements when unset).
+#
+# Order is load-bearing. The runtime, notices/readme, the embedded profile
+# (mas), and the symbol strip all modify the bundle, and the floor gate runs
+# only after every one of them: the staged copies are what ships, so the
+# bundle verified must be the bundle sealed, never an intermediate state.
+# The embedded profile authorizes the sandbox entitlements at launch, so it
+# must be in place before the outer bundle is sealed. Staged data files and
+# the browser-downloaded profile can carry com.apple.quarantine, which the
+# notary submission and App Store upload validation reject anywhere inside
+# the package — strip it before the seal and gate on it again after signing.
+# Signing is last for the same reason: Nested dylibs are already signed by
+# stage_runtime and this seals the outer bundle over them, and the
+# entitlements must be re-applied here — a seal without --entitlements would
+# silently drop the sandbox set the Release build embedded, shipping an
+# unsandboxed app.
+#
+# Returns 2 on a usage error and 0 only after the final quarantine gate
+# passes. The step calls below are deliberately BARE — never wrapped in
+# `|| return 1`: bash ignores errexit for the whole subtree of a command
+# invoked in a `||` context, and the step helpers rely on the caller's
+# `set -e` to abort on an inner failure (a failed copy or nested signing
+# inside stage_runtime must stop the seal, not be masked by whatever runs
+# next). Callers invoke this entry bare under `set -e` like every other
+# step, so the first failure — explicit exit or errexit — ends the script
+# before any artifact is produced.
+stage_verify_seal() {
+  if [[ $# -ne 2 ]]; then
+    echo "usage: stage_verify_seal <app> dmg|mas" >&2
+    return 2
+  fi
+  local app="$1" channel="$2"
+  case "${channel}" in
+    dmg|mas) ;;
+    *)
+      echo "usage: stage_verify_seal <app> dmg|mas" >&2
+      return 2
+      ;;
+  esac
+
+  stage_runtime "${app}"
+  if [[ "${channel}" == "dmg" ]]; then
+    stage_notices "${app}" LICENSE.md
+    stage_readme "${app}"
+  else
+    stage_notices "${app}" LICENSE-MAS.md
+    # The embedded profile authorizes the sandbox entitlements at launch;
+    # it must be in place before the outer bundle is sealed.
+    if [[ -z "${MAS_PROFILE:-}" ]]; then
+      echo "ERROR: MAS_PROFILE is unset; cannot embed a provisioning profile for the mas channel." >&2
+      return 1
+    fi
+    if [[ ! -f "${MAS_PROFILE}" ]]; then
+      echo "ERROR: provisioning profile not found at ${MAS_PROFILE}; cannot embed it." >&2
+      return 1
+    fi
+    cp -f "${MAS_PROFILE}" "${app}/Contents/embedded.provisionprofile"
+  fi
+  strip_app_binary "${app}"
+  # The floor gate: after ALL staging above, so what is verified is exactly
+  # what the seal below covers.
+  require_bundled_minos_floor "${app}"
+  strip_quarantine "${app}"
+  codesign --force --sign "${SIGN_IDENTITY}" ${CS_HARDEN[@]+"${CS_HARDEN[@]}"} \
+    --entitlements "${SEAL_ENTITLEMENTS:-${REPO_ROOT}/Config/Mimidasu.entitlements}" "${app}"
+  if [[ "${channel}" == "mas" ]]; then
+    codesign --verify --deep --strict "${app}"
+  fi
+  require_no_quarantine "${app}"
+  return 0
 }

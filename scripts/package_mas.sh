@@ -9,8 +9,8 @@
 # Output: build/mas/Mimidasu.app and build/mas/Mimidasu.pkg
 #
 # Runtime artifacts are gated by the shared staging checks in
-# scripts/lib/staging.sh — the same require_runtime_artifacts/stage_runtime the
-# DMG path uses — so a missing one hard-fails this build: a MAS build that fell
+# scripts/lib/staging.sh — the same checks the DMG path uses — so a missing
+# one hard-fails this build: a MAS build that fell
 # back to the mock transcriber would be a Guideline 2.1 rejection, never a
 # shippable artifact.
 #
@@ -129,31 +129,12 @@ rm -rf "${built}"
 # --- stage, embed profile, sign --------------------------------------------
 SIGN_IDENTITY="${MAS_IDENTITY}"
 CS_HARDEN=(--timestamp)
-echo "==> Staging runtime"
-stage_runtime "${APP}"
-# The staged copies are what ships: assert they match the floor as well (the
-# pre-build gate above checked the local/ sources they were copied from).
-require_bundled_minos_floor "${APP}"
-stage_notices "${APP}" LICENSE-MAS.md
-strip_app_binary "${APP}"
-
-# The embedded profile authorizes the sandbox entitlements at launch; it must
-# be in place before the outer bundle is sealed.
-cp -f "${MAS_PROFILE}" "${APP}/Contents/embedded.provisionprofile"
-# Browser-downloaded profiles carry com.apple.quarantine, which App Store
-# upload validation rejects anywhere inside the package — strip it before the
-# outer bundle is sealed, then gate on it after signing.
-strip_quarantine "${APP}"
-
-echo "==> Signing app bundle"
-codesign --force --sign "${MAS_IDENTITY}" --timestamp \
-  --entitlements "${MERGED_ENTITLEMENTS}" "${APP}"
-codesign --verify --deep --strict "${APP}"
-require_no_quarantine "${APP}"
-
-echo
-echo "==> Entitlements on the signed app:"
-codesign -d --entitlements :- "${APP}" 2>/dev/null | plutil -p - 2>/dev/null || true
+SEAL_ENTITLEMENTS="${MERGED_ENTITLEMENTS}"
+echo "==> Staging runtime, embedding profile, and signing app bundle"
+# One seeded entry stages the runtime, embeds the profile before the seal,
+# verifies the staged copies against the floor (the pre-build gate above
+# checked the local/ sources they were copied from), and seals the bundle.
+stage_verify_seal "${APP}" mas
 
 if [[ "${SKIP_PKG:-0}" == "1" ]]; then
   echo

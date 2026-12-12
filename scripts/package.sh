@@ -99,51 +99,6 @@ build_app() {
   rm -rf "${built}"
 }
 
-sign_app() {
-  # Sign last: staging (dylibs, README) modifies the bundle after the build,
-  # which would otherwise invalidate the seal. Nested dylibs are already
-  # signed by stage_runtime; this seals the outer bundle over them. The
-  # entitlements must be re-applied here — `codesign --force` without
-  # --entitlements would silently drop the sandbox set the Release build
-  # embedded, shipping an unsandboxed app.
-  codesign --force --sign "${SIGN_IDENTITY}" ${CS_HARDEN[@]+"${CS_HARDEN[@]}"} \
-    --entitlements "${REPO_ROOT}/Config/Mimidasu.entitlements" "$1"
-}
-
-stage_readme() {
-  local app="$1"
-  local launch_notes
-  if [[ "${SIGN_IDENTITY}" == "Developer ID Application:"* ]]; then
-    launch_notes='This app is signed with a Developer ID certificate and notarized
-(distributed via scripts/notarize.sh). Just double-click Mimidasu.app to
-install — no security workarounds needed.'
-  else
-    launch_notes='This app is signed with a self-signed local certificate ("Mimidasu Dev").
-First launch may be blocked by macOS:
-  1. Double-click Mimidasu.app once.
-  2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
-  3. Or run:  xattr -cr /Applications/Mimidasu.app'
-  fi
-  cat > "/tmp/mimidasu-launch-notes.txt" <<EOF
-Mimidasu — real-time system audio transcriber/translator
-
-${launch_notes}
-
-Compatibility: Apple Silicon, macOS ${MACOS_FLOOR}+.
-First run: grant System Audio Recording access (system audio
-capture via a Core Audio process tap); one-time
-translation language-pack download prompt.
-
-$(cat "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" 2>/dev/null || true)
-EOF
-  # Append the AGPL text after the heredoc so shell expansion can't touch
-  # the license text.
-  printf '\n' >> "/tmp/mimidasu-launch-notes.txt"
-  cat "${REPO_ROOT}/LICENSE.md" >> "/tmp/mimidasu-launch-notes.txt"
-  mkdir -p "${app}/Contents/Resources"
-  cp "/tmp/mimidasu-launch-notes.txt" "${app}/Contents/Resources/README.txt"
-}
-
 make_dmg() {
   local app="$1" name="$2"
   rm -f "${BUILD_DIR}/${name}.dmg"
@@ -155,19 +110,10 @@ make_dmg() {
 
 # --- app ---
 build_app Mimidasu Release "${BUILD_DIR}/Mimidasu.app"
-stage_runtime "${BUILD_DIR}/Mimidasu.app"
-# The staged copies are what ships: assert they match the floor as well (the
-# pre-build gate above checked the local/ sources they were copied from).
-require_bundled_minos_floor "${BUILD_DIR}/Mimidasu.app"
-stage_notices "${BUILD_DIR}/Mimidasu.app" LICENSE.md
-stage_readme "${BUILD_DIR}/Mimidasu.app"
-strip_app_binary "${BUILD_DIR}/Mimidasu.app"
-# Staged data files can carry com.apple.quarantine (any browser-downloaded
-# input does); the notary submission rejects quarantined bundle files, so
-# strip before the seal and gate after signing.
-strip_quarantine "${BUILD_DIR}/Mimidasu.app"
-sign_app "${BUILD_DIR}/Mimidasu.app"
-require_no_quarantine "${BUILD_DIR}/Mimidasu.app"
+# One seeded entry stages the bundle, verifies the staged copies against
+# the floor (the pre-build gate above checked the local/ sources they were
+# copied from), and seals it; the DMG is built only from that sealed bundle.
+stage_verify_seal "${BUILD_DIR}/Mimidasu.app" dmg
 make_dmg "${BUILD_DIR}/Mimidasu.app" "${DMG_NAME}"
 
 echo
