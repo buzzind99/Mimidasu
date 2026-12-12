@@ -244,6 +244,10 @@ struct SettingsOverlayCard: View {
             checkboxToggle(
                 title: "Locked by default", isOn: $overlay.translationLockedByDefault
             )
+            checkboxToggle(
+                title: "Open translation overlay by default",
+                isOn: $overlay.translationOpenByDefault
+            )
         }
         .onChange(of: overlay.translationWidth) { _, _ in
             applySettingsAfterStoreWrite()
@@ -256,10 +260,6 @@ struct SettingsOverlayCard: View {
     private var sharedSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("Both overlays")
-            checkboxToggle(
-                title: "Open translation overlay by default",
-                isOn: $overlay.translationOpenByDefault
-            )
             sliderRow(SliderRowSpec(
                 title: "Background opacity",
                 value: $overlay.backgroundOpacity,
