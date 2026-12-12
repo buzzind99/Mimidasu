@@ -5,8 +5,9 @@ import Foundation
 ///
 /// Writes report success so the caller can latch a session-scoped
 /// "not persisted" state on the first failure instead of retrying per
-/// sentence; reads map failures to empty results, and `isDegraded` exposes
-/// the terminal open failure for the window's unavailable state. Every call
+/// sentence; reads are typed (`ReadFailure`) so a faulted read is never
+/// mistaken for an empty archive or a missing session, and `isDegraded`
+/// exposes the terminal open failure for the window's unavailable state. Every call
 /// is synchronous under the database's mutex; the live session's writes reach
 /// it from `LiveRecording`'s writer task, while archive-mode and bulk-run
 /// writes still call it from the main actor.
@@ -118,29 +119,6 @@ final class ArchiveStore: Sendable {
 
     // MARK: - Archive window
 
-    /// Every stored session (finalized + interrupted), newest first; Saved
-    /// rows carry their flag for the window's section split.
-    func list() -> [ArchivedSessionSummary] {
-        (try? loadSummaries().get()) ?? []
-    }
-
-    /// One session with its reconstructed rows; nil when unknown or unreadable.
-    func load(id: Int64) -> ArchivedSession? {
-        do {
-            guard let summary = try database.summary(id: id) else { return nil }
-            let entries = try database.entries(sessionID: id)
-            return ArchivedSession(summary: summary, entries: entries)
-        } catch {
-            return nil
-        }
-    }
-
-    /// One session's list-row summary without loading its sentences. No
-    /// production caller — the suites read it as a direct store check.
-    func summary(id: Int64) -> ArchivedSessionSummary? {
-        (try? summaryResult(id: id).get()) ?? nil
-    }
-
     /// Registers a language on the session (idempotent). Membership persists
     /// from the moment the language is added, before any translation lands;
     /// it is never removed in v1.
@@ -207,6 +185,16 @@ extension ArchiveStore {
     /// One session's list-row summary, typed on the same terms.
     func summaryResult(id: Int64) -> Result<ArchivedSessionSummary?, ReadFailure> {
         Self.mapReadFailure({ try database.summary(id: id) }, isDegraded: database.isDegraded)
+    }
+
+    /// One session with its reconstructed rows, typed on the same terms;
+    /// `.success(nil)` is a genuinely absent id, never a fault.
+    func sessionResult(id: Int64) -> Result<ArchivedSession?, ReadFailure> {
+        Self.mapReadFailure({ () -> ArchivedSession? in
+            guard let summary = try database.summary(id: id) else { return nil }
+            let entries = try database.entries(sessionID: id)
+            return ArchivedSession(summary: summary, entries: entries)
+        }, isDegraded: database.isDegraded)
     }
 
     /// The one mapping: a terminal open is `openFailed`; any throw on a

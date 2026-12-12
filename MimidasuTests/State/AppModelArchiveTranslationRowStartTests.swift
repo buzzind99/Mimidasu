@@ -46,7 +46,7 @@ struct AppModelArchiveTranslationRowStartTests {
             "the run reads its rows from the store, not from the open pane"
         )
         #expect(
-            sut.store.load(id: otherID)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
+            ((try? sut.store.sessionResult(id: otherID).get()) ?? nil)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
                 == ["Seed", "T:merci"],
             "the seed survives and the fresh landing persists in the row's own session"
         )
@@ -77,7 +77,7 @@ struct AppModelArchiveTranslationRowStartTests {
         let otherID = appendArchive(to: sut.store)
         sut.model.archiveProjection.reload()
         sut.model.deleteArchive(id: otherID)
-        #expect(sut.store.load(id: otherID) == nil, "the session is gone before the start")
+        #expect(((try? sut.store.sessionResult(id: otherID).get()) ?? nil) == nil, "the session is gone before the start")
         let engine = ScriptedArchiveEngine()
         install(engine, for: .google, on: sut.model)
 
@@ -92,6 +92,26 @@ struct AppModelArchiveTranslationRowStartTests {
         #expect(sut.model.archiveTranslationJob.lastRun == nil)
         #expect(!sut.model.archiveTranslationRunning, "the unclaimed start leaves the gate clear")
         #expect(engine.recordedBatches.isEmpty, "no engine ever runs")
+    }
+
+    @Test("a row start over a faulted store reports retryable, not deleted")
+    func rowStartOverFaultedStoreReportsRetryable() async {
+        let (store, cleanup) = ArchiveProjectionFixtures.degradedStore()
+        defer { cleanup() }
+        let model = makeIdleModel(suite: "test.AppModelArchiveTranslationRowStart.faulted", archive: store)
+        await model.initialModelCheck?.value
+
+        model.beginArchiveTranslation(engine: .google, lang: "fr", sessionID: 999)
+
+        #expect(archiveToast(model)?.style == .yellowAuto)
+        #expect(archiveToast(model)?.title == "Archive translation unavailable")
+        #expect(
+            archiveToast(model)?.body
+                == "The session store couldn't be opened. Try again in a moment.",
+            "a faulted read is retryable — it never claims the session is gone"
+        )
+        #expect(model.archiveTranslationJob.activity == .idle, "no claim is taken")
+        #expect(model.archiveTranslationJob.lastRun == nil)
     }
 
     @Test("a direct picker request is refused while a job runs")
@@ -156,7 +176,7 @@ struct AppModelArchiveTranslationRowStartTests {
 
         sut.model.deleteArchive(id: otherID)
 
-        #expect(sut.store.load(id: otherID) != nil, "the delete is refused while the run walks it")
+        #expect(((try? sut.store.sessionResult(id: otherID).get()) ?? nil) != nil, "the delete is refused while the run walks it")
         #expect(
             sut.model.archiveTranslationJob.activity.runStatus?.sessionID == otherID,
             "the run stays claimed"
@@ -174,7 +194,7 @@ struct AppModelArchiveTranslationRowStartTests {
             "the released run walks both sentences"
         )
         #expect(
-            sut.store.load(id: otherID)?.entries.allSatisfy { entry in
+            ((try? sut.store.sessionResult(id: otherID).get()) ?? nil)?.entries.allSatisfy { entry in
                 entry.translation(for: "fr") != nil
             } == true,
             "every sentence of the refused delete persists"
@@ -234,7 +254,7 @@ struct ArchiveTranslationRowDisclosureTests {
         #expect(engine.recordedBatches == [["bonjour"], ["merci"]])
         #expect(sut.model.pane.openArchive?.id == sut.id, "the confirm never swaps the pane")
         #expect(
-            sut.store.load(id: sut.id)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
             "the open archive is untouched"
         )
     }

@@ -151,10 +151,10 @@ struct ArchiveAtomicAppendTests {
             store.append(sentence: sentence(0, text: "こんにちは"), sessionID: nil, metadata: metadata())
         )
 
-        let summary = try #require(store.summary(id: id))
+        let summary = try #require((try? store.summaryResult(id: id).get()) ?? nil)
         #expect(summary.status == .recording)
         #expect(summary.sentenceCount == 1)
-        #expect(store.load(id: id)?.entries.map { entry in entry.sentence.text } == ["こんにちは"])
+        #expect(((try? store.sessionResult(id: id).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["こんにちは"])
     }
 
     // MARK: - Atomicity across the two statements

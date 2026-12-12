@@ -127,7 +127,7 @@ struct ArchiveRenameConfirmationActionTests {
 
         confirmation.save()
 
-        #expect(model.archive.list().first?.name == "Lecture 3")
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == "Lecture 3")
         #expect(pending == nil)
     }
 
@@ -146,7 +146,7 @@ struct ArchiveRenameConfirmationActionTests {
 
         confirmation.save()
 
-        #expect(model.archive.list().first?.name == "Second")
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == "Second")
     }
 
     @Test("Cancel clears the slot and stores nothing")
@@ -163,7 +163,7 @@ struct ArchiveRenameConfirmationActionTests {
         confirmation.cancel()
 
         #expect(pending == nil)
-        #expect(model.archive.list().first?.name == nil)
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == nil)
     }
 }
 

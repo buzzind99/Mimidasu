@@ -145,7 +145,7 @@ struct AppModelArchivePersistenceTests {
 
         #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "first sentence persists")
         #expect(sut.model.pane.entries.count == 1)
-        #expect(sut.store.list().isEmpty, "a recording row is not listed")
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "a recording row is not listed")
 
         await stop(sut)
 
@@ -153,13 +153,13 @@ struct AppModelArchivePersistenceTests {
         // the finish closes it, and the poll is the deterministic barrier.
         #expect(
             await pollUntil {
-                sut.model.liveRecording.recordingID == nil && sut.store.list().first != nil
+                sut.model.liveRecording.recordingID == nil && ((try? sut.store.loadSummaries().get()) ?? []).first != nil
             },
             "the stop drains the queued writes and finalizes the row"
         )
         #expect(!sut.model.liveRecording.isWritable, "the stop closes the session's write window")
         #expect(sut.model.liveRecording.recordingID == nil)
-        guard let summary = sut.store.list().first else {
+        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first else {
             Issue.record("stop finalizes the session into the archive")
             return
         }
@@ -188,10 +188,10 @@ struct AppModelArchivePersistenceTests {
             return
         }
         #expect(
-            await pollUntil { sut.store.load(id: id)?.entries.count == 2 },
+            await pollUntil { ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.entries.count == 2 },
             "both queued appends reach the store"
         )
-        guard let loaded = sut.store.load(id: id) else {
+        guard let loaded = ((try? sut.store.sessionResult(id: id).get()) ?? nil) else {
             Issue.record("recording session should load mid-flight")
             return
         }
@@ -200,10 +200,10 @@ struct AppModelArchivePersistenceTests {
 
         await stop(sut)
         #expect(
-            await pollUntil { sut.store.list().first?.status == .complete },
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
             "the stop finalizes the recording row"
         )
-        #expect(sut.store.list().first?.sentenceCount == 2)
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).first?.sentenceCount == 2)
     }
 
     @Test("a second session with sentences gets its own archive row")
@@ -233,10 +233,10 @@ struct AppModelArchivePersistenceTests {
         await stop(sut)
 
         #expect(
-            await pollUntil { sut.store.list().count == 2 },
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).count == 2 },
             "both stops finalize their rows"
         )
-        let summaries = sut.store.list()
+        let summaries = ((try? sut.store.loadSummaries().get()) ?? [])
         #expect(summaries.count == 2, "two stopped sessions, two rows")
         #expect(Set(summaries.map(\.id)) == Set([firstID, secondID]))
         #expect(summaries.allSatisfy { summary in summary.sentenceCount == 1 })
@@ -249,7 +249,7 @@ struct AppModelArchivePersistenceTests {
 
         await stop(sut)
 
-        #expect(sut.store.list().isEmpty)
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty)
         #expect(!sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent })
     }
 
@@ -270,7 +270,7 @@ struct AppModelArchivePersistenceTests {
 
         #expect(
             await pollUntil {
-                sut.store.load(id: id)?.entries.first?.translations == [translation]
+                ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations == [translation]
             },
             "the recording row carries the landing from the queued upsert"
         )
@@ -278,10 +278,10 @@ struct AppModelArchivePersistenceTests {
         await stop(sut)
 
         #expect(
-            await pollUntil { sut.store.load(id: id)?.summary.status == .complete },
+            await pollUntil { ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.summary.status == .complete },
             "the finalize lands after the queued writes"
         )
-        guard let reopened = sut.store.load(id: id) else {
+        guard let reopened = ((try? sut.store.sessionResult(id: id).get()) ?? nil) else {
             Issue.record("the stopped session should still load")
             return
         }
@@ -311,7 +311,7 @@ struct AppModelArchivePersistenceTests {
         )
 
         #expect(
-            sut.store.load(id: id)?.entries.first?.translations.isEmpty == true,
+            ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations.isEmpty == true,
             "no orphan upsert is attempted once the latch is set"
         )
 
@@ -351,11 +351,11 @@ struct AppModelArchivePersistenceTests {
         await stop(sut)
 
         #expect(
-            await pollUntil { sut.store.list().first?.status == .complete },
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
             "the stop finalizes the row after the pause ledger is queued"
         )
         #expect(sut.model.pauseStartedAt == nil, "the stop closes the open pause span")
-        guard let summary = sut.store.list().first,
+        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first,
               let started = sut.model.sessionStartedAt,
               let ended = sut.model.sessionEndedAt
         else {
@@ -391,7 +391,7 @@ struct AppModelArchivePersistenceTests {
         #expect(warnings.count == 1, "one warning for the whole session")
 
         await stop(sut)
-        #expect(sut.store.list().isEmpty)
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty)
         #expect(!sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent })
     }
 
@@ -430,9 +430,9 @@ struct AppModelArchivePersistenceTests {
 
         #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the lost finalize latches")
         #expect(!sut.model.archiveAvailable, "the latched session reads as unavailable")
-        #expect(sut.store.list().isEmpty, "the rejected row never lists as finalized")
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "the rejected row never lists as finalized")
         #expect(
-            sut.store.load(id: id)?.summary.status == .recording,
+            ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.summary.status == .recording,
             "the row stays the live recording for the launch sweep"
         )
         let warnings = sut.model.toasts.toasts.filter { toast in toast.key == ToastKey.archiveUnavailable }

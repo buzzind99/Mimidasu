@@ -53,7 +53,7 @@ struct LiveRecordingTests {
         )
         #expect(failures.failureCount == 0, "every queued write landed")
 
-        let loaded = try #require(store.load(id: id), "the drained row reads back")
+        let loaded = try #require((try? store.sessionResult(id: id).get()) ?? nil, "the drained row reads back")
         #expect(loaded.summary.status == .recording, "the row is still the live recording")
         #expect(
             loaded.entries.map { entry in entry.sentence.text } == ["こんにちは", "さようなら"],
@@ -112,7 +112,7 @@ struct LiveRecordingTests {
         let newID = try #require(recording.recordingID, "the new session resolves its own row")
         #expect(newID != id)
         #expect(
-            store.load(id: newID)?.entries.map { entry in entry.sentence.text } == ["さようなら"],
+            ((try? store.sessionResult(id: newID).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["さようなら"],
             "the new session's writes land on its own row"
         )
         #expect(failures.failureCount == 1, "a begin clears the latch without a new report")
@@ -138,7 +138,7 @@ struct LiveRecordingTests {
         await recording.drain()
 
         #expect(
-            store.load(id: id)?.summary.pausedMS == 0,
+            ((try? store.sessionResult(id: id).get()) ?? nil)?.summary.pausedMS == 0,
             "a forgotten row takes no pause write"
         )
     }
@@ -162,7 +162,7 @@ struct LiveRecordingTests {
         // A `recording` row is not listed, so `list()` cannot see a stray
         // one: read the unlisted surface directly (the fixture's first row
         // would be id 1).
-        #expect(store.summary(id: 1) == nil, "a refused producer writes nothing")
+        #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "a refused producer writes nothing")
 
         recording.begin()
         #expect(recording.isWritable, "begin opens the window")
@@ -172,11 +172,11 @@ struct LiveRecordingTests {
 
         let id = try #require(recording.recordingID, "the begun session resolves the row")
         #expect(
-            store.load(id: id)?.entries.count == 1,
+            ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1,
             "the earlier refused producers queued nothing"
         )
         #expect(
-            store.load(id: id)?.entries.first?.translations == [translation],
+            ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations == [translation],
             "a landing queued behind the first append still lands"
         )
     }
@@ -213,7 +213,7 @@ struct LiveRecordingTests {
             "a closed window refuses landings"
         )
         await recording.drain()
-        #expect(store.load(id: id)?.entries.count == 1, "the refused producers queued nothing")
+        #expect(((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1, "the refused producers queued nothing")
 
         recording.begin()
         #expect(recording.isWritable, "the next begin reopens the window")
@@ -246,7 +246,7 @@ struct LiveRecordingTests {
         #expect(finalizedRows.isEmpty, "an empty session has nothing to finalize")
         #expect(!recording.isWritable, "the finish closes the window")
         #expect(recording.recordingID == nil)
-        #expect(store.summary(id: 1) == nil, "no recording row was created")
+        #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "no recording row was created")
     }
 
     @Test("finish with a row finalizes it and forgets the row")
@@ -277,7 +277,7 @@ struct LiveRecordingTests {
             ),
             "a finished recording refuses a later landing"
         )
-        let loaded = try #require(store.load(id: row), "the finalized row exists")
+        let loaded = try #require((try? store.sessionResult(id: row).get()) ?? nil, "the finalized row exists")
         #expect(loaded.summary.status == .complete)
         #expect(loaded.entries.map { entry in entry.sentence.text } == ["こんにちは"])
     }
@@ -341,7 +341,7 @@ struct LiveRecordingTests {
         #expect(!recording.isFailed, "the module leaves the verdict to the composition")
         #expect(recording.recordingID == nil)
         #expect(
-            store.summary(id: id)?.status == .recording,
+            ((try? store.summaryResult(id: id).get()) ?? nil)?.status == .recording,
             "the unfinalized row stays for the launch sweep"
         )
     }
@@ -386,7 +386,7 @@ struct LiveRecordingTests {
         #expect(recording.isFailed, "latching twice is still one verdict")
         #expect(failures.failureCount == 0, "the silent latch posts no failure report")
         await recording.drain()
-        #expect(store.load(id: id)?.entries.count == 1, "the refused producers queued nothing")
+        #expect(((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1, "the refused producers queued nothing")
 
         recording.begin()
         #expect(!recording.isFailed, "the begin clears the latch")

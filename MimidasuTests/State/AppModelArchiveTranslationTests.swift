@@ -187,13 +187,17 @@ struct AppModelArchiveTranslationTests {
             "the retry stays on the original run's archive"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.allSatisfy { entry in entry.translation(for: "fr") != nil } == true,
+            storedEntries(sut.store, id: sut.id).allSatisfy { entry in entry.translation(for: "fr") != nil },
             "the retry lands into the run's own archive"
         )
         #expect(
-            sut.store.load(id: otherID)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
+            storedEntries(sut.store, id: otherID).allSatisfy { entry in entry.translations.isEmpty },
             "the open session is never modified"
         )
+    }
+
+    private func storedEntries(_ store: ArchiveStore, id: Int64) -> [SessionEntry] {
+        ((try? store.sessionResult(id: id).get()) ?? nil)?.entries ?? []
     }
 }
 
@@ -269,7 +273,7 @@ extension AppModelArchiveTranslationTests {
             "every sentence is still sent after the close"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.map { entry in entry.translations } == expectedFRLandings,
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.map { entry in entry.translations } == expectedFRLandings,
             "every landing persists under its own archive's id"
         )
     }
@@ -300,7 +304,7 @@ extension AppModelArchiveTranslationTests {
         )
         #expect(engine.recordedBatches.count == 1, "no sentence starts after the cancel")
         #expect(
-            sut.store.load(id: sut.id)?.entries.first?.translations
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations
                 == [SentenceTranslation(lang: "fr", text: "T:こんにちは", engine: .google)],
             "the airborne result still persists"
         )
@@ -324,7 +328,7 @@ extension AppModelArchiveTranslationTests {
         sut.model.deleteArchive(id: sut.id)
 
         #expect(sut.model.pane.openArchive?.id == sut.id, "the open archive stays")
-        #expect(sut.store.load(id: sut.id) != nil, "the session stays in the archive")
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) != nil, "the session stays in the archive")
         #expect(sut.model.archiveTranslationRunning, "the run stays claimed")
         #expect(archiveToast(sut.model) != nil, "the run's card stays up")
         gate.release()
@@ -349,7 +353,7 @@ extension AppModelArchiveTranslationTests {
         sut.model.deleteArchive(id: sut.id)
 
         #expect(sut.model.pane.openArchive == nil, "the delete after the run closes the archive")
-        #expect(sut.store.load(id: sut.id) == nil, "the delete after the run removes it")
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) == nil, "the delete after the run removes it")
     }
 
     // MARK: - One job at a time
@@ -437,7 +441,10 @@ extension AppModelArchiveTranslationTests {
         #expect(toast?.progress == nil, "no progress card is ever posted")
         #expect(retranslateToast(sut.model) == nil, "the per-row lane's key is untouched")
         #expect(!sut.model.archiveTranslationRunning, "the claim releases with the report")
-        #expect(sut.model.archive.load(id: sut.id)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true)
+        #expect(
+            ((try? sut.model.archive.sessionResult(id: sut.id).get()) ?? nil)?.entries.allSatisfy { entry in entry.translations.isEmpty }
+                == true
+        )
     }
 
     // MARK: - Open-archive snapshot

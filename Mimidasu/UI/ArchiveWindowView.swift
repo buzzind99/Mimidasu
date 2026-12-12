@@ -185,14 +185,29 @@ struct ArchiveWindowView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 22))
                 .foregroundStyle(Theme.dotYellow)
-            Text("Archive unavailable")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Theme.primaryText)
-            Text("The session store couldn't be opened. Sessions can't be saved or listed; transcription continues.")
+            if model.archiveProjection.availability == .readFailed {
+                Text("Couldn't read the archive")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.primaryText)
+                Text("The session store couldn't be read just now. Sessions are safe; transcription continues.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+                Button("Try Again") {
+                    model.archiveProjection.reloadIfUnavailable()
+                }
                 .font(.system(size: 11))
-                .foregroundStyle(Theme.secondaryText)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
+            } else {
+                Text("Archive unavailable")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.primaryText)
+                Text("The session store couldn't be opened. Sessions can't be saved or listed; transcription continues.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

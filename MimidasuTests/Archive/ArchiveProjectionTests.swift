@@ -441,7 +441,31 @@ extension ArchiveStoreTests {
 
         #expect(store.loadSummaries() == .failure(.openFailed))
         #expect(store.summaryResult(id: 1) == .failure(.openFailed))
-        #expect(store.list().isEmpty)
-        #expect(store.summary(id: 1) == nil)
+        #expect(store.sessionResult(id: 1) == .failure(.openFailed))
+    }
+
+    @Test("sessionResult is success-nil for an unknown id")
+    func sessionResultUnknownIDIsSuccessNil() {
+        let store = isolatedArchive()
+
+        #expect(store.sessionResult(id: 999) == .success(nil))
+    }
+
+    @Test("sessionResult loads the session's reconstructed rows")
+    func sessionResultLoadsEntries() throws {
+        let store = isolatedArchive()
+        guard let id = store.append(
+            sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
+            metadata: ArchiveProjectionFixtures.metadata()
+        ) else {
+            Issue.record("append should succeed")
+            return
+        }
+        store.upsert(translation: SentenceTranslation(lang: "en", text: "Hello"), index: 0, session: id)
+
+        let loaded = try #require(try store.sessionResult(id: id).get())
+        #expect(loaded.summary.id == id)
+        #expect(loaded.entries.first?.sentence.text == "こんにちは")
+        #expect(loaded.entries.first?.translations == [SentenceTranslation(lang: "en", text: "Hello")])
     }
 }

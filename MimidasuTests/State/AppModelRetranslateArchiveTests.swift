@@ -118,7 +118,7 @@ struct AppModelRetranslateArchiveTests {
         sut.model.retranslate.retranslateSentence(target)
 
         #expect(sut.model.retranslate.pendingRetranslations.isEmpty)
-        #expect(sut.store.load(id: sut.id)?.entries.first?.translations.isEmpty == true)
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations.isEmpty == true)
     }
 
     @Test("opening an archive retires every pending marker")
@@ -178,7 +178,7 @@ struct AppModelRetranslateArchiveTests {
         )
 
         // Durable: the store is the home of the result.
-        let stored = sut.store.load(id: sut.id)?.entries.first?.translations
+        let stored = ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations
         #expect(stored == [SentenceTranslation(lang: "fr", text: "FR:こんにちは", engine: .appleFast)])
 
         // And a reopen reads it back into the pane.
@@ -229,7 +229,7 @@ struct AppModelRetranslateArchiveTests {
         // The flight resolves and its guards retire it; nothing lands and
         // the store never sees the orphan.
         #expect(await pollUntil(timeout: resultTimeout) { sut.model.retranslate.pendingRetranslations.isEmpty })
-        #expect(sut.store.load(id: sut.id)?.entries.first?.translations.isEmpty == true)
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations.isEmpty == true)
         #expect(sut.model.pane.entries.isEmpty, "the pane emptied with the close")
     }
 
@@ -276,7 +276,7 @@ struct AppModelRetranslateArchiveTests {
             sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.retranslate },
             "the unbuildable engine reports unavailable"
         )
-        #expect(sut.store.load(id: sut.id)?.entries.first?.translations.isEmpty == true)
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations.isEmpty == true)
     }
 
     // MARK: - Identity and arming
@@ -409,7 +409,7 @@ struct AppModelRetranslateArchiveTests {
         gate.release()
         #expect(
             await pollUntil(timeout: resultTimeout) {
-                let entries = sut.store.load(id: sut.id)?.entries ?? []
+                let entries = ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries ?? []
                 return entries.count == 2 && entries.allSatisfy { entry in
                     entry.translation(for: "fr") != nil
                 }
@@ -417,7 +417,8 @@ struct AppModelRetranslateArchiveTests {
             "both flights land under the click-time language"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.map { entry in entry.translations.first?.lang } == ["fr", "fr"],
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.map { entry in entry.translations.first?.lang }
+                == ["fr", "fr"],
             "both stored results name the click-time language, not the switched viewing language"
         )
         #expect(

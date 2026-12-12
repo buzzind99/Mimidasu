@@ -48,7 +48,8 @@ extension AppModelArchiveTranslationTests {
         #expect(!sut.model.archiveTranslationRunning)
         #expect(sut.model.archiveTranslationJob.lastRun == nil)
         #expect(
-            sut.model.archive.load(id: sut.id)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true
+            ((try? sut.model.archive.sessionResult(id: sut.id).get()) ?? nil)?.entries.allSatisfy { entry in entry.translations.isEmpty }
+                == true
         )
     }
 

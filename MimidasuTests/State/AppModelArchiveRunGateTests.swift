@@ -25,7 +25,7 @@ struct AppModelArchiveRunGateTests {
 
         sut.model.deleteArchive(id: sut.id)
 
-        #expect(sut.store.load(id: sut.id) != nil, "the run's session survives the refused delete")
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) != nil, "the run's session survives the refused delete")
         #expect(sut.model.pane.openArchive?.id == sut.id, "the pane stays on the run's session")
         #expect(sut.model.archiveTranslationJob.activity.runStatus == claimed, "the run stays claimed")
 
@@ -82,7 +82,7 @@ struct AppModelArchiveRunGateTests {
 
         sut.model.deleteArchive(id: otherID)
 
-        #expect(sut.store.load(id: otherID) == nil, "the foreign session is deleted")
+        #expect(((try? sut.store.sessionResult(id: otherID).get()) ?? nil) == nil, "the foreign session is deleted")
         #expect(sut.model.pane.openArchive?.id == sut.id, "the run's pane is untouched")
 
         gate.open()
@@ -123,12 +123,12 @@ struct AppModelArchiveRunGateTests {
             "the run lands both sentences"
         )
         #expect(
-            sut.store.load(id: otherID)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
+            ((try? sut.store.sessionResult(id: otherID).get()) ?? nil)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
                 == ["T:bonjour", "T:merci"],
-            "both landings persist under the running status's session"
+            "both landings persist under the request's session"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
             "the open pane's session is never written"
         )
     }
@@ -294,6 +294,39 @@ extension AppModelArchiveRunGateTests {
             await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 2) },
             "the released run finishes its remaining sentences"
         )
+    }
+
+    @Test("retry over a faulted store reports retryable, not deleted")
+    func retryOverFaultedStoreReportsRetryable() async {
+        let (store, cleanup) = ArchiveProjectionFixtures.degradedStore()
+        defer { cleanup() }
+        let model = makeIdleModel(suite: "test.AppModelArchiveRunGate.retryFaulted", archive: store)
+        await model.initialModelCheck?.value
+        let engine = ScriptedArchiveEngine()
+        model.archiveTranslationJob.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .google)
+        }
+        #expect(model.archiveTranslationJob.claim(
+            ArchiveTranslationJobFixtures.makeRequest(sessionID: 999)
+        ))
+        await model.archiveTranslationJob.run()
+
+        #expect(model.archiveTranslationJob.lastRun != nil, "the first run began")
+        #expect(
+            !model.archiveTranslationJob.failureIndexes.isEmpty,
+            "the faulted write-back loses every landing, leaving a retry set"
+        )
+        #expect(!model.archiveTranslationRunning, "the first run released the slot")
+
+        model.retryFailedArchiveTranslation()
+
+        #expect(archiveToast(model)?.title == "Archive translation unavailable")
+        #expect(
+            archiveToast(model)?.body
+                == "The session store couldn't be opened. Try again in a moment.",
+            "a faulted existence read is retryable — it never claims the session is gone"
+        )
+        #expect(model.archiveTranslationJob.activity == .idle, "the faulted retry claims nothing")
     }
 
     // MARK: - Cancel guard

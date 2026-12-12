@@ -21,7 +21,7 @@ final class ArchiveProjection {
     private let store: ArchiveStore
     private let loadSummaries: @MainActor () -> Result<[ArchivedSessionSummary], ArchiveStore.ReadFailure>
     private let loadSummary: @MainActor (Int64) -> Result<ArchivedSessionSummary?, ArchiveStore.ReadFailure>
-    private let loadSession: @MainActor (Int64) -> ArchivedSession?
+    private let loadSession: @MainActor (Int64) -> Result<ArchivedSession?, ArchiveStore.ReadFailure>
 
     private(set) var summaries: [ArchivedSessionSummary] = []
     /// The one stored copy of the session opened in the transcript pane; the
@@ -36,12 +36,12 @@ final class ArchiveProjection {
         store: ArchiveStore,
         loadSummaries: (@MainActor () -> Result<[ArchivedSessionSummary], ArchiveStore.ReadFailure>)? = nil,
         loadSummary: (@MainActor (Int64) -> Result<ArchivedSessionSummary?, ArchiveStore.ReadFailure>)? = nil,
-        loadSession: (@MainActor (Int64) -> ArchivedSession?)? = nil
+        loadSession: (@MainActor (Int64) -> Result<ArchivedSession?, ArchiveStore.ReadFailure>)? = nil
     ) {
         self.store = store
         self.loadSummaries = loadSummaries ?? { store.loadSummaries() }
         self.loadSummary = loadSummary ?? { id in store.summaryResult(id: id) }
-        self.loadSession = loadSession ?? { id in store.load(id: id) }
+        self.loadSession = loadSession ?? { id in store.sessionResult(id: id) }
         reload()
     }
 
@@ -77,15 +77,34 @@ final class ArchiveProjection {
 
     /// Opens one stored session: loads its rows, stores its summary as the
     /// one open copy, and refreshes a listed row from that same value. An
-    /// unlisted session is not inserted into the list. Returns nil when the
-    /// store cannot load it; the failure leaves availability untouched.
+    /// unlisted session is not inserted into the list. A genuinely missing
+    /// id returns nil leaving availability untouched; a faulted read
+    /// returns nil and records why in availability.
     func open(id: Int64) -> ArchivedSession? {
-        guard let loaded = loadSession(id) else { return nil }
-        openSummary = loaded.summary
-        if summaries.contains(where: { row in row.id == loaded.id }) {
-            place(loaded.summary)
+        switch loadSession(id) {
+        case let .success(.some(loaded)):
+            // A stale transient fault clears only through a successful
+            // LIST read, never on this session read alone: availability
+            // is the cached list's verdict, so reloading here (which
+            // re-records availability either way) keeps it truthful even
+            // when the fault was in the list and this open is unlisted.
+            if availability == .readFailed {
+                reload()
+            }
+            openSummary = loaded.summary
+            if summaries.contains(where: { row in row.id == loaded.id }) {
+                place(loaded.summary)
+            }
+            return loaded
+        case .success(nil):
+            return nil
+        case .failure(.openFailed):
+            availability = .openFailed
+            return nil
+        case .failure(.readFailed):
+            availability = .readFailed
+            return nil
         }
-        return loaded
     }
 
     /// Clears the opened summary without touching the store.

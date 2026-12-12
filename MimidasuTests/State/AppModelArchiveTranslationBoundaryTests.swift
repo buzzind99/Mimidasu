@@ -62,7 +62,7 @@ struct AppModelArchiveTranslationBoundaryTests {
             "the run stays on its own archive"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
                 == ["T:こんにちは", "T:さようなら", "T:おはよう"],
             "every landing persists under the run's archive"
         )

@@ -77,9 +77,9 @@ struct ArchiveStoreTests {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        #expect(store.list().isEmpty)
-        #expect(store.load(id: 1) == nil)
-        #expect(store.summary(id: 999) == nil)
+        #expect(store.loadSummaries() == .success([]))
+        #expect(store.sessionResult(id: 1) == .success(nil))
+        #expect(store.summaryResult(id: 999) == .success(nil))
     }
 
     @Test("the first sentence creates the session and later ones reuse it")
@@ -92,7 +92,7 @@ struct ArchiveStoreTests {
         let second = store.append(sentence: sentence(1, start: 2, end: 3), sessionID: first, metadata: metadata())
         #expect(second == first)
 
-        guard let loaded = store.load(id: first ?? -1) else {
+        guard let loaded = ((try? store.sessionResult(id: first ?? -1).get()) ?? nil) else {
             Issue.record("session should load")
             return
         }
@@ -107,7 +107,7 @@ struct ArchiveStoreTests {
 
         startSession(store)
 
-        #expect(store.list().isEmpty)
+        #expect(((try? store.loadSummaries().get()) ?? []).isEmpty)
     }
 
     @Test("sentence spans and text round-trip through load")
@@ -123,7 +123,7 @@ struct ArchiveStoreTests {
             return
         }
 
-        let loaded = store.load(id: id)
+        let loaded = ((try? store.sessionResult(id: id).get()) ?? nil)
         #expect(loaded?.entries.first?.sentence.startS == 1.25)
         #expect(loaded?.entries.first?.sentence.endS == 3.75)
         #expect(loaded?.entries.first?.sentence.text == "今日はいい天気ですね。")
@@ -144,7 +144,7 @@ struct ArchiveStoreTests {
         )
         #expect(ok)
 
-        let entry = store.load(id: id)?.entries.first
+        let entry = ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first
         #expect(entry?.translations == [
             SentenceTranslation(lang: "en", text: "Hello", engine: .google)
         ])
@@ -166,13 +166,16 @@ struct ArchiveStoreTests {
             index: 0, session: id
         )
 
-        let entry = store.load(id: id)?.entries.first
+        let entry = ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first
         #expect(entry?.translations.count == 1)
         #expect(entry?.translations.first?.text == "two")
         #expect(entry?.translations.first?.engine == .deepl)
         // Back to the session engine: the engine is cleared, not carried over.
         store.upsert(translation: SentenceTranslation(lang: "en", text: "three"), index: 0, session: id)
-        #expect(store.load(id: id)?.entries.first?.translations == [SentenceTranslation(lang: "en", text: "three")])
+        #expect(
+            ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations
+                == [SentenceTranslation(lang: "en", text: "three")]
+        )
     }
 
     // MARK: - Finalize & the recents cap
@@ -188,7 +191,7 @@ struct ArchiveStoreTests {
         }
         #expect(store.finalize(session: id, durationMS: 12500, saved: false))
 
-        guard let summary = store.list().first else {
+        guard let summary = ((try? store.loadSummaries().get()) ?? []).first else {
             Issue.record("finalized session should be listed")
             return
         }
@@ -225,11 +228,14 @@ struct ArchiveStoreTests {
             recentIDs.append(id)
             store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: id)
             if offset == ArchiveStore.recentCap {
-                #expect(store.list().filter { summary in !summary.saved }.count == ArchiveStore.recentCap, "nothing evicted at ten")
+                #expect(
+                    ((try? store.loadSummaries().get()) ?? []).filter { summary in !summary.saved }.count
+                        == ArchiveStore.recentCap, "nothing evicted at ten"
+                )
             }
         }
 
-        let listed = store.list()
+        let listed = ((try? store.loadSummaries().get()) ?? [])
         let recents = listed.filter { summary in !summary.saved }
         #expect(recents.count == ArchiveStore.recentCap)
         #expect(!recents.contains { summary in summary.id == recentIDs[0] })
@@ -237,7 +243,7 @@ struct ArchiveStoreTests {
         #expect(listed.contains { summary in summary.id == saved })
         #expect(try rawRowCount(at: location, table: "sentences", id: recentIDs[0]) == 0)
         #expect(try rawRowCount(at: location, table: "translations", id: recentIDs[0]) == 0)
-        #expect(recording.flatMap { id in store.load(id: id)?.summary.status } == .recording)
+        #expect(recording.flatMap { id in ((try? store.sessionResult(id: id).get()) ?? nil)?.summary.status } == .recording)
     }
 
     @Test("promote moves a recent to the Saved tier")
@@ -251,7 +257,7 @@ struct ArchiveStoreTests {
         }
         #expect(store.promote(id: id))
 
-        #expect(store.list().first?.saved == true)
+        #expect(((try? store.loadSummaries().get()) ?? []).first?.saved == true)
     }
 
     // MARK: - Open / delete / rename
@@ -267,11 +273,11 @@ struct ArchiveStoreTests {
         }
         store.finalize(session: id, durationMS: 1000, saved: false)
 
-        let loaded = store.load(id: id)
+        let loaded = ((try? store.sessionResult(id: id).get()) ?? nil)
         #expect(loaded?.summary.displayTitle.isEmpty == false)
         #expect(loaded?.entries.map { entry in entry.sentence.text } == ["一つ目"])
         #expect(loaded?.characterCount == 3)
-        #expect(store.load(id: id + 999) == nil)
+        #expect(((try? store.sessionResult(id: id + 999).get()) ?? nil) == nil)
     }
 
     @Test("delete removes the session and cascades to its sentences and translations")
@@ -286,8 +292,8 @@ struct ArchiveStoreTests {
         store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: id)
         #expect(store.delete(id: id))
 
-        #expect(store.list().isEmpty)
-        #expect(store.load(id: id) == nil)
+        #expect(((try? store.loadSummaries().get()) ?? []).isEmpty)
+        #expect(((try? store.sessionResult(id: id).get()) ?? nil) == nil)
         #expect(try rawRowCount(at: location, table: "sentences", id: id) == 0, "no orphan sentence survives")
         #expect(try rawRowCount(at: location, table: "translations", id: id) == 0, "no orphan translation survives")
     }
@@ -302,10 +308,10 @@ struct ArchiveStoreTests {
             return
         }
         #expect(store.rename(id: id, name: "  Interview with Tanaka-san  "))
-        #expect(store.list().first?.name == "Interview with Tanaka-san")
+        #expect(((try? store.loadSummaries().get()) ?? []).first?.name == "Interview with Tanaka-san")
 
         #expect(store.rename(id: id, name: "   "))
-        #expect(store.list().first?.name == nil)
+        #expect(((try? store.loadSummaries().get()) ?? []).first?.name == nil)
     }
 
     @Test("rows list newest first")
@@ -317,7 +323,7 @@ struct ArchiveStoreTests {
         finalizeRecent(store, startedAt: 3000)
         finalizeRecent(store, startedAt: 2000)
 
-        let startedAts = store.list().map { summary in summary.startedAt.timeIntervalSince1970 }
+        let startedAts = ((try? store.loadSummaries().get()) ?? []).map { summary in summary.startedAt.timeIntervalSince1970 }
         #expect(startedAts == [3000, 2000, 1000])
     }
 
@@ -339,14 +345,17 @@ struct ArchiveStoreTests {
         let second = ArchiveStore(location: location)
         #expect(second.sweepInterrupted())
 
-        guard let summary = second.list().first else {
+        guard let summary = ((try? second.loadSummaries().get()) ?? []).first else {
             Issue.record("swept session should be listed")
             return
         }
         #expect(summary.id == id)
         #expect(summary.status == .interrupted)
         #expect(summary.durationS == 42)
-        #expect(second.load(id: id)?.entries.first?.sentence.text == "こんにちは", "a second store sees the text")
+        #expect(
+            ((try? second.sessionResult(id: id).get()) ?? nil)?.entries.first?.sentence.text
+                == "こんにちは", "a second store sees the text"
+        )
     }
 
     @Test("sweep never touches finalized sessions")
@@ -364,8 +373,8 @@ struct ArchiveStoreTests {
         let second = ArchiveStore(location: location)
         second.sweepInterrupted()
 
-        #expect(second.list().first?.status == .complete)
-        #expect(second.list().first?.durationS == 9)
+        #expect(((try? second.loadSummaries().get()) ?? []).first?.status == .complete)
+        #expect(((try? second.loadSummaries().get()) ?? []).first?.durationS == 9)
     }
 
     // MARK: - Paused total
@@ -382,7 +391,7 @@ struct ArchiveStoreTests {
         #expect(store.syncPaused(session: id, pausedMS: 95000))
         store.finalize(session: id, durationMS: 300_000, saved: false)
 
-        guard let summary = store.list().first else {
+        guard let summary = ((try? store.loadSummaries().get()) ?? []).first else {
             Issue.record("finalized session should be listed")
             return
         }
@@ -408,14 +417,16 @@ struct ArchiveStoreTests {
 
         #expect(store.isDegraded)
         #expect(store.append(sentence: sentence(0), sessionID: nil, metadata: metadata()) == nil)
-        #expect(store.list().isEmpty)
+        #expect(store.loadSummaries() == .failure(.openFailed))
         #expect(store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: 1) == false)
         #expect(store.promote(id: 1) == false && store.delete(id: 1) == false)
         #expect(store.finalize(session: 1, durationMS: 1, saved: false) == false
             && store.syncPaused(session: 1, pausedMS: 1) == false
             && store.addLanguage(id: 1, lang: "fr") == false
             && store.rename(id: 1, name: "x") == false)
-        #expect(store.sweepInterrupted() == false && store.summary(id: 1) == nil && store.load(id: 1) == nil)
+        #expect(store.sweepInterrupted() == false
+            && store.summaryResult(id: 1) == .failure(.openFailed)
+            && store.sessionResult(id: 1) == .failure(.openFailed))
     }
 }
 
@@ -452,7 +463,7 @@ extension ArchiveStoreTests {
         #expect(store.addLanguage(id: id, lang: "fr"))
 
         #expect(try rawRowCount(at: location, table: "session_languages", id: id) == 1, "the repeat add inserts once")
-        #expect(store.summary(id: id)?.langs.map { count in count.lang } == ["en", "fr"])
+        #expect(((try? store.summaryResult(id: id).get()) ?? nil)?.langs.map { count in count.lang } == ["en", "fr"])
     }
 
     @Test("membership lists at zero translated before any translation lands")
@@ -468,10 +479,10 @@ extension ArchiveStoreTests {
         #expect(store.addLanguage(id: id, lang: "fr"))
 
         #expect(
-            store.summary(id: id)?.languageCount(for: "fr")
+            ((try? store.summaryResult(id: id).get()) ?? nil)?.languageCount(for: "fr")
                 == ArchiveLanguageCount(lang: "fr", translated: 0)
         )
-        #expect(store.list().first?.languageCount(for: "fr")?.translated == 0)
+        #expect(((try? store.loadSummaries().get()) ?? []).first?.languageCount(for: "fr")?.translated == 0)
     }
 
     @Test("the language count reflects exactly the upserted rows")
@@ -490,7 +501,7 @@ extension ArchiveStoreTests {
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "trois"), index: 2, session: id)
 
         #expect(
-            store.summary(id: id)?.languageCount(for: "fr")
+            ((try? store.summaryResult(id: id).get()) ?? nil)?.languageCount(for: "fr")
                 == ArchiveLanguageCount(lang: "fr", translated: 2)
         )
     }
@@ -516,27 +527,33 @@ extension ArchiveStoreTests {
         #expect(store.addLanguage(id: second, lang: "it"))
 
         #expect(
-            store.summary(id: first)?.languageCount(for: "fr")
+            ((try? store.summaryResult(id: first).get()) ?? nil)?.languageCount(for: "fr")
                 == ArchiveLanguageCount(lang: "fr", translated: 1)
         )
         #expect(
-            store.summary(id: first)?.languageCount(for: "de") == nil,
+            ((try? store.summaryResult(id: first).get()) ?? nil)?.languageCount(for: "de") == nil,
             "another session's language stays out of the scoped read"
         )
         #expect(
-            store.summary(id: first)?.languageCount(for: "it") == nil,
+            ((try? store.summaryResult(id: first).get()) ?? nil)?.languageCount(for: "it") == nil,
             "another session's untranslated membership stays out too"
         )
 
-        let listed = store.list()
+        let listed = ((try? store.loadSummaries().get()) ?? [])
         #expect(listed.first { summary in summary.id == first }?.languageCount(for: "fr")?.translated == 1)
         #expect(listed.first { summary in summary.id == second }?.languageCount(for: "de")?.translated == 1)
         #expect(listed.first { summary in summary.id == second }?.languageCount(for: "it")?.translated == 0)
 
         // A direct load scopes the same way: each session's translations come back alone.
-        #expect(store.load(id: first)?.entries.map { entry in entry.sentence.text } == ["こんにちは"])
-        #expect(store.load(id: first)?.entries.first?.translations.map { translation in translation.text } == ["un"])
-        #expect(store.load(id: second)?.entries.first?.translations.map { translation in translation.text } == ["eins"])
+        #expect(((try? store.sessionResult(id: first).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["こんにちは"])
+        #expect(
+            ((try? store.sessionResult(id: first).get()) ?? nil)?.entries.first?.translations.map { translation in translation.text }
+                == ["un"]
+        )
+        #expect(
+            ((try? store.sessionResult(id: second).get()) ?? nil)?.entries.first?.translations.map { translation in translation.text }
+                == ["eins"]
+        )
     }
 
     @Test("languages order target first, then membership, then translation-only")
@@ -552,7 +569,7 @@ extension ArchiveStoreTests {
         #expect(store.addLanguage(id: id, lang: "de"))
         store.upsert(translation: SentenceTranslation(lang: "es", text: "Hola"), index: 0, session: id)
 
-        #expect(store.summary(id: id)?.langs.map { count in count.lang } == ["en", "fr", "de", "es"])
+        #expect(((try? store.summaryResult(id: id).get()) ?? nil)?.langs.map { count in count.lang } == ["en", "fr", "de", "es"])
     }
 
     @Test("a session without membership lists its target and translation languages")
@@ -567,8 +584,8 @@ extension ArchiveStoreTests {
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0, session: id)
         store.upsert(translation: SentenceTranslation(lang: "es", text: "Hola"), index: 0, session: id)
 
-        #expect(store.summary(id: id)?.langs.map { count in count.lang } == ["en", "fr", "es"])
-        #expect(store.summary(id: id)?.languageCount(for: "fr")?.translated == 1)
+        #expect(((try? store.summaryResult(id: id).get()) ?? nil)?.langs.map { count in count.lang } == ["en", "fr", "es"])
+        #expect(((try? store.summaryResult(id: id).get()) ?? nil)?.languageCount(for: "fr")?.translated == 1)
     }
 
     @Test("delete cascades to the session's membership rows")
@@ -585,7 +602,7 @@ extension ArchiveStoreTests {
         #expect(store.delete(id: id))
 
         let reopened = ArchiveStore(location: location)
-        #expect(reopened.summary(id: id) == nil, "the deleted id can't be queried")
+        #expect(((try? reopened.summaryResult(id: id).get()) ?? nil) == nil, "the deleted id can't be queried")
         #expect(try rawRowCount(at: location, table: "session_languages", id: id) == 0, "no orphan membership row survives")
     }
 }

@@ -44,15 +44,19 @@ extension AppModel {
         if let opened = pane.openArchive, opened.id == sessionID {
             // The pane's rows carry every landing since the archive opened.
             entries = pane.entries
-        } else if let stored = archive.load(id: sessionID) {
-            entries = stored.entries
         } else {
-            toasts.post(
-                key: ToastKey.archiveTranslation, style: .yellowAuto,
-                title: "Archive translation unavailable",
-                body: "This session is no longer in the archive."
-            )
-            return
+            switch archive.sessionResult(id: sessionID) {
+            case let .success(.some(stored)):
+                entries = stored.entries
+            case .success(nil):
+                postArchiveTranslationUnavailable(
+                    body: "This session is no longer in the archive."
+                )
+                return
+            case let .failure(failure):
+                postArchiveTranslationUnavailable(body: Self.retryableUnavailableBody(failure))
+                return
+            }
         }
         let translated = Self.translatedIndexes(in: entries, lang: lang)
         let scope: ArchiveTranslationJob.Scope =
@@ -85,12 +89,21 @@ extension AppModel {
               let run = archiveTranslationJob.lastRun,
               !archiveTranslationJob.failureIndexes.isEmpty
         else { return }
-        guard archive.load(id: run.request.sessionID) != nil else {
-            toasts.post(
-                key: ToastKey.archiveTranslation, style: .yellowAuto,
-                title: "Archive translation unavailable",
+        // The preflight reads the whole session, not just its summary: a
+        // faulted entries read must refuse here, before the run claims and
+        // spends engine calls on a session whose stored sentences cannot
+        // currently be read back. The run itself still walks the captured
+        // request sentences.
+        switch archive.sessionResult(id: run.request.sessionID) {
+        case .success(.some):
+            break
+        case .success(nil):
+            postArchiveTranslationUnavailable(
                 body: "This session is no longer in the archive."
             )
+            return
+        case let .failure(failure):
+            postArchiveTranslationUnavailable(body: Self.retryableUnavailableBody(failure))
             return
         }
         claimAndRunArchiveTranslation(
@@ -158,6 +171,27 @@ extension AppModel {
         guard canOpenArchivedSession, archiveTranslationJob.claim(request) else { return }
         Task { [archiveTranslationJob] in
             await archiveTranslationJob.run()
+        }
+    }
+
+    /// The unavailable card for a bulk start that never claimed: a genuinely
+    /// missing session reads as deleted; a faulted store reads as retryable
+    /// (see `retryableUnavailableBody`).
+    private func postArchiveTranslationUnavailable(body: String) {
+        toasts.post(
+            key: ToastKey.archiveTranslation, style: .yellowAuto,
+            title: "Archive translation unavailable", body: body
+        )
+    }
+
+    /// Copy for a faulted preflight read: the session may still be there
+    /// once the read works again, so nothing here claims it is gone.
+    private static func retryableUnavailableBody(_ failure: ArchiveStore.ReadFailure) -> String {
+        switch failure {
+        case .openFailed:
+            "The session store couldn't be opened. Try again in a moment."
+        case .readFailed:
+            "This session couldn't be read. Try again in a moment."
         }
     }
 

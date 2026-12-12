@@ -94,7 +94,7 @@ struct AppModelArchiveProjectionTests {
         #expect(finalized, "the finalize lands against the recording row")
         let row = cachedRow(model, id: id)
         #expect(row?.status == .complete, "the finalized row joins the cache")
-        #expect(row == store.summary(id: id), "the cached row matches a fresh store read")
+        #expect(row == ((try? store.summaryResult(id: id).get()) ?? nil), "the cached row matches a fresh store read")
         #expect(model.archiveProjection.openSummary == nil, "finalizing opens no session")
         #expect(model.pane.openArchive == nil, "the pane stays empty")
     }
@@ -115,7 +115,7 @@ struct AppModelArchiveProjectionTests {
             "the cached row carries the new language count"
         )
         #expect(
-            cachedRow(sut.model, id: sut.id) == sut.store.summary(id: sut.id),
+            cachedRow(sut.model, id: sut.id) == ((try? sut.store.summaryResult(id: sut.id).get()) ?? nil),
             "the cached row matches a fresh store read"
         )
         #expect(
@@ -165,7 +165,7 @@ struct AppModelArchiveProjectionTests {
         #expect(cachedRow(sut.model, id: sut.id) == nil, "the deleted row leaves the cache")
         #expect(sut.model.archiveProjection.openSummary == nil, "the deleted open summary clears")
         #expect(sut.model.pane.openArchive == nil, "the pane closes with the deleted session")
-        #expect(sut.store.summary(id: sut.id) == nil, "the store holds nothing")
+        #expect(((try? sut.store.summaryResult(id: sut.id).get()) ?? nil) == nil, "the store holds nothing")
     }
 
     @Test("a live recording write lands in its row and adds no window row")
@@ -196,7 +196,7 @@ struct AppModelArchiveProjectionTests {
         #expect(model.pane.openArchive == nil, "the pane stays empty")
         #expect(
             await pollUntil {
-                store.load(id: id)?.entries.first?.translations
+                ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations
                     == [SentenceTranslation(lang: "en", text: "Hello")]
             },
             "the recording row carries the write"
@@ -217,7 +217,7 @@ struct AppModelArchiveProjectionTests {
 
         #expect(cachedRow(model, id: id)?.status == .interrupted, "the cached row keeps its status")
         #expect(
-            cachedRow(model, id: id) == store.summary(id: id),
+            cachedRow(model, id: id) == ((try? store.summaryResult(id: id).get()) ?? nil),
             "the cached row matches a fresh store read"
         )
         #expect(model.archiveProjection.openSummary == nil, "the sweep opens no session")
@@ -275,7 +275,7 @@ struct AppModelArchiveProjectionTests {
 
         #expect(await model.finalizeLiveSession(durationMS: 4000), "finalize lands")
         #expect(cachedRow(model, id: recordingID)?.status == .complete, "the finalized row joins the cache")
-        #expect(cachedRow(model, id: recordingID) == store.summary(id: recordingID))
+        #expect(cachedRow(model, id: recordingID) == ((try? store.summaryResult(id: recordingID).get()) ?? nil))
         #expect(model.archiveProjection.openSummary == nil, "finalizing opens no session")
 
         model.openArchiveSession(id: archiveID)
@@ -348,7 +348,7 @@ struct AppModelArchiveProjectionTests {
         #expect(cachedRow(sut.model, id: sut.id) == nil, "the deleted row leaves the cache")
         #expect(sut.model.archiveProjection.openSummary == nil, "the deleted open summary clears")
         #expect(sut.model.pane.openArchive == nil, "the pane closes with the deleted session")
-        #expect(sut.store.summary(id: sut.id) == nil, "the store holds nothing")
+        #expect(((try? sut.store.summaryResult(id: sut.id).get()) ?? nil) == nil, "the store holds nothing")
     }
 
     @Test("append and pause leave the cached list and the open summary alone")

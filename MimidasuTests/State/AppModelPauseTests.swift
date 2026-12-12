@@ -409,11 +409,11 @@ struct AppModelPauseTests {
         #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
 
         #expect(
-            await pollUntil { sut.store.list().first?.status == .complete },
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
             "the stop finalizes the row after the pause ledger is queued"
         )
         #expect(sut.model.pauseStartedAt == nil, "the open pause span is closed by the stop")
-        guard let summary = sut.store.list().first,
+        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first,
               let started = sut.model.sessionStartedAt,
               let ended = sut.model.sessionEndedAt
         else {

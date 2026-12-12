@@ -303,7 +303,7 @@ struct AppModelArchiveTests {
         #expect(model.pane.openArchive?.summary.saved == false)
 
         model.saveOpenArchive()
-        #expect(model.archive.list().first?.saved == true)
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.saved == true)
         #expect(model.pane.openArchive?.summary.saved == true)
         #expect(
             model.archiveProjection.summaries.first { summary in summary.id == id }?.saved == true,
@@ -328,7 +328,7 @@ struct AppModelArchiveTests {
 
         model.saveOpenArchive()
 
-        #expect(model.archive.list().first?.saved == false)
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.saved == false)
         #expect(model.archiveProjection.summaries == summariesBefore)
         #expect(model.archiveProjection.openSummary == nil)
     }
@@ -339,7 +339,7 @@ struct AppModelArchiveTests {
         model.openArchiveSession(id: id)
 
         model.renameArchive(id: id, name: "Lecture 3")
-        #expect(model.archive.list().first?.name == "Lecture 3")
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == "Lecture 3")
         #expect(
             model.archiveProjection.summaries.first?.name == "Lecture 3",
             "the cached row carries the new name"
@@ -348,7 +348,7 @@ struct AppModelArchiveTests {
         #expect(model.pane.openArchive?.summary == model.archiveProjection.openSummary)
 
         model.renameArchive(id: id, name: "  ")
-        #expect(model.archive.list().first?.name == nil)
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == nil)
         #expect(model.archiveProjection.summaries.first?.name == nil, "the cached row clears the name")
         #expect(model.pane.openArchive?.summary.name == nil)
         #expect(model.pane.openArchive?.summary == model.archiveProjection.openSummary)
@@ -398,8 +398,8 @@ struct AppModelArchiveTests {
         #expect(model.archiveProjection.openSummary == nil)
         #expect(model.archiveProjection.summaries.isEmpty)
         #expect(model.pane.entries.isEmpty)
-        #expect(model.archive.list().isEmpty)
-        #expect(model.archive.load(id: id) == nil)
+        #expect(((try? model.archive.loadSummaries().get()) ?? []).isEmpty)
+        #expect(((try? model.archive.sessionResult(id: id).get()) ?? nil) == nil)
     }
 
     // MARK: - Finalize guard
@@ -469,12 +469,12 @@ extension AppModelArchiveTests {
             "no sentence is dropped by the swap"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.compactMap { entry in entry.translation(for: "fr")?.text }
                 == ["T:こんにちは", "T:さようなら", "T:おはよう"],
             "every landing persists under the first archive"
         )
         #expect(
-            sut.store.load(id: secondID)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
+            ((try? sut.store.sessionResult(id: secondID).get()) ?? nil)?.entries.allSatisfy { entry in entry.translations.isEmpty } == true,
             "the swapped-in archive is never modified"
         )
     }

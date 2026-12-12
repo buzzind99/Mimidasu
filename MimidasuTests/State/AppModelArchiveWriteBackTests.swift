@@ -108,7 +108,7 @@ struct AppModelArchiveWriteBackTests {
 
         #expect(landed, "a stored session's write reports its landing")
         #expect(
-            sut.store.load(id: sut.id)?.entries.first?.translations == [translation],
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations == [translation],
             "the row reads back from the store"
         )
         #expect(
@@ -149,7 +149,7 @@ struct AppModelArchiveWriteBackTests {
         #expect(sut.model.archiveProjection.openSummary == openSummaryBefore, "the open summary is untouched")
         #expect(sut.model.pane.openArchive?.summary == openSummaryBefore, "the pane reads the unchanged summary")
         #expect(sut.model.pane.openArchive?.summary.langs == langsBefore, "the open summary is untouched")
-        #expect(sut.store.load(id: sut.id) == nil, "the store still holds nothing")
+        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) == nil, "the store still holds nothing")
         #expect(archiveWarnings(sut.model).isEmpty, "the seam itself posts no warning")
     }
 
@@ -177,15 +177,15 @@ struct AppModelArchiveWriteBackTests {
         )
         #expect(
             sut.model.archiveProjection.summaries.first { summary in summary.id == second }
-                == sut.store.summary(id: second),
+                == ((try? sut.store.summaryResult(id: second).get()) ?? nil),
             "the listed row matches the store"
         )
         #expect(
-            sut.store.load(id: second)?.entries.first?.translations == [translation],
+            ((try? sut.store.sessionResult(id: second).get()) ?? nil)?.entries.first?.translations == [translation],
             "the foreign row reads back"
         )
         #expect(
-            sut.store.summary(id: second)?.languageCount(for: "fr")
+            ((try? sut.store.summaryResult(id: second).get()) ?? nil)?.languageCount(for: "fr")
                 == ArchiveLanguageCount(lang: "fr", translated: 1),
             "the foreign session's own summary counts it"
         )
@@ -203,7 +203,7 @@ struct AppModelArchiveWriteBackTests {
         #expect(sut.model.pane.openArchive == nil, "nothing opens on the write")
         #expect(sut.model.archiveProjection.openSummary == nil, "no open summary is stored")
         #expect(
-            sut.store.load(id: sut.id)?.entries.first?.translations == [translation],
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations == [translation],
             "the closed session's row reads back"
         )
         #expect(
@@ -226,7 +226,7 @@ struct AppModelArchiveWriteBackTests {
 
         #expect(first && second, "both repeats land")
         #expect(
-            sut.store.load(id: sut.id)?.entries.first?.translations
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations
                 == [SentenceTranslation(lang: "fr", text: "Second")],
             "the repeat replaced the row in place"
         )
@@ -263,7 +263,7 @@ extension AppModelArchiveWriteBackTests {
 
         #expect(landed, "the per-row landing reports its row swap")
         #expect(
-            sut.store.load(id: sut.id)?.entries.first?.translations == [translation],
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.first?.translations == [translation],
             "the store row reads back"
         )
         #expect(
@@ -351,7 +351,7 @@ extension AppModelArchiveWriteBackTests {
         #expect(landed, "the live landing reports its row swap")
         #expect(
             await pollUntil {
-                sut.store.load(id: sut.recordingID)?.entries.first?.translations == [translation]
+                ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations == [translation]
             },
             "the recording row carries the queued landing"
         )
@@ -389,7 +389,7 @@ extension AppModelArchiveWriteBackTests {
         #expect(landed)
         let id = try #require(model.liveRecording.recordingID, "the drained append resolves the row")
         #expect(
-            store.load(id: id)?.entries.first?.translations == [translation],
+            ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations == [translation],
             "the queued landing lands behind the append that creates the row"
         )
     }
@@ -398,9 +398,9 @@ extension AppModelArchiveWriteBackTests {
     func landingAfterWindowCloseSwapsOnly() async throws {
         let sut = try await makeLiveSUT()
         let translation = SentenceTranslation(lang: "en", text: "Hello")
-        let pausedBefore = sut.store.load(id: sut.recordingID)?.summary.pausedMS
+        let pausedBefore = ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.summary.pausedMS
         #expect(await sut.model.finalizeLiveSession(durationMS: 4000), "the session finalizes")
-        let storedBefore = sut.store.load(id: sut.recordingID)?.entries.first?.translations
+        let storedBefore = ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations
 
         let landed = sut.model.applyTranslation(index: 0, translation: translation)
         await sut.model.liveRecording.drain()
@@ -409,11 +409,11 @@ extension AppModelArchiveWriteBackTests {
 
         #expect(landed, "the row still swaps from memory")
         #expect(
-            sut.store.load(id: sut.recordingID)?.entries.first?.translations == storedBefore,
+            ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations == storedBefore,
             "the closed session's store row is untouched"
         )
         #expect(
-            sut.store.load(id: sut.recordingID)?.summary.pausedMS == pausedBefore,
+            ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.summary.pausedMS == pausedBefore,
             "and so is its pause ledger"
         )
         #expect(!sut.model.liveRecording.isFailed, "a refused landing is not a write failure")
@@ -427,7 +427,7 @@ extension AppModelArchiveWriteBackTests {
         )
         await sut.model.liveRecording.drain()
         #expect(
-            sut.store.load(id: sut.recordingID)?.entries.first?.translations == storedBefore,
+            ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations == storedBefore,
             "the finalized recording no longer targets the closed row"
         )
     }
@@ -435,7 +435,7 @@ extension AppModelArchiveWriteBackTests {
     @Test("the closed window alone refuses a landing, before any finalize")
     func closedWindowRefusesLandingWithoutFinalize() async throws {
         let sut = try await makeLiveSUT()
-        let storedBefore = sut.store.load(id: sut.recordingID)?.entries.first?.translations
+        let storedBefore = ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations
 
         // Close the window without finalizing: the module still holds the
         // row, so only the window gate can refuse the landing.
@@ -447,7 +447,7 @@ extension AppModelArchiveWriteBackTests {
 
         #expect(landed, "the display row still swaps")
         #expect(
-            sut.store.load(id: sut.recordingID)?.entries.first?.translations == storedBefore,
+            ((try? sut.store.sessionResult(id: sut.recordingID).get()) ?? nil)?.entries.first?.translations == storedBefore,
             "the store row keeps its previous value"
         )
         #expect(!sut.model.liveRecording.isFailed, "a window refusal is not a write failure")
@@ -486,7 +486,7 @@ extension AppModelArchiveWriteBackTests {
             sut.model.liveRecording.recordingID, "the new session resolves its own row"
         )
         #expect(
-            sut.store.load(id: newID)?.entries.map { entry in entry.sentence.text } == ["おはよう"],
+            ((try? sut.store.sessionResult(id: newID).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["おはよう"],
             "the new session's append lands on its own row"
         )
     }
@@ -534,7 +534,7 @@ extension AppModelArchiveWriteBackTests {
         )
         #expect(engine.recordedBatches == [["こんにちは"], ["さようなら"], ["おはよう"]])
         #expect(
-            sut.store.load(id: sut.id)?.entries.map { entry in entry.translations }
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.map { entry in entry.translations }
                 == expectedLandings,
             "every landed pull persists in the store"
         )
@@ -601,8 +601,8 @@ extension AppModelArchiveWriteBackTests {
         // store holds nothing, neither cached surface changes, one closable
         // card carries the shared copy, and no pane row claims a translation
         // the store lacks.
-        #expect(perRow.store.load(id: perRow.id) == nil, "per-row: the store holds no session")
-        #expect(bulk.store.load(id: bulk.id) == nil, "bulk: the store holds no session")
+        #expect(((try? perRow.store.sessionResult(id: perRow.id).get()) ?? nil) == nil, "per-row: the store holds no session")
+        #expect(((try? bulk.store.sessionResult(id: bulk.id).get()) ?? nil) == nil, "bulk: the store holds no session")
         #expect(
             perRow.model.archiveProjection.summaries == perRowSummariesBefore,
             "per-row: the cached rows are unchanged"

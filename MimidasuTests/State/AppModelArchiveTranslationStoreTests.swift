@@ -95,7 +95,7 @@ struct AppModelArchiveTranslationStoreTests {
             "the whole session is sent, not the (empty) missing set"
         )
         #expect(
-            sut.store.load(id: sut.id)?.entries.map { entry in entry.translations } == expectedFRLandings,
+            ((try? sut.store.sessionResult(id: sut.id).get()) ?? nil)?.entries.map { entry in entry.translations } == expectedFRLandings,
             "every stored seed is overwritten by the fresh pass"
         )
     }

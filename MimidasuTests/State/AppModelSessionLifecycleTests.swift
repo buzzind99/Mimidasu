@@ -171,7 +171,7 @@ struct AppModelSessionLifecycleTests {
 
         await stopAndWait(sut)
 
-        #expect(sut.store.list().isEmpty, "an empty session persists nothing")
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "an empty session persists nothing")
         #expect(
             !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
             "no finalize, no Recent toast"
@@ -190,7 +190,7 @@ struct AppModelSessionLifecycleTests {
         await stopAndWait(sut)
 
         #expect(sut.model.sessionEndedAt != nil, "the host completion runs regardless")
-        #expect(sut.store.list().isEmpty, "the latched row is never finalized")
+        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "the latched row is never finalized")
         #expect(
             !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
             "a rejected finalize must not announce itself"
@@ -220,10 +220,10 @@ struct AppModelSessionLifecycleTests {
         // before the archive finalize: the row shows up only after the
         // writer's drain and the finalize that follows it.
         #expect(
-            await pollUntil { sut.store.list().first?.status == .complete },
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
             "the drain-flushed sentence should finalize into a Recent row"
         )
-        guard let summary = sut.store.list().first else {
+        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first else {
             Issue.record("the drain-flushed sentence should finalize into a Recent row")
             return
         }

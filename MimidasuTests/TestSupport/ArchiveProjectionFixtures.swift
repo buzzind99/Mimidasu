@@ -55,7 +55,7 @@ enum ArchiveProjectionFixtures {
             },
             loadSession: { id in
                 recorder.sessionCalls += 1
-                return store.load(id: id)
+                return store.sessionResult(id: id)
             }
         )
     }

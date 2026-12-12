@@ -119,12 +119,12 @@ struct AppModelArchiveLanguageTests {
         #expect(added)
         #expect(sut.model.archiveViewingCode == "en", "another session's membership never switches")
         #expect(
-            sut.model.archive.summary(id: second)?.languageCount(for: "fr")
+            ((try? sut.model.archive.summaryResult(id: second).get()) ?? nil)?.languageCount(for: "fr")
                 == ArchiveLanguageCount(lang: "fr", translated: 0),
             "the re-read summary carries the membership at 0/2"
         )
         #expect(
-            sut.model.archive.list().first { summary in summary.id == second }?.langs.map(\.lang)
+            ((try? sut.model.archive.loadSummaries().get()) ?? []).first { summary in summary.id == second }?.langs.map(\.lang)
                 == ["en", "fr"],
             "the list row carries it too"
         )
