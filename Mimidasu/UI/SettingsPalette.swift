@@ -103,5 +103,30 @@ struct SettingsPill: View {
             Capsule(), isEnabled: isEnabled,
             tint: prominent ? .white : Palette.accent, opacity: prominent ? 0.15 : 0.12
         )
+        .settingsLinkCursor(isEnabled: isEnabled)
+    }
+}
+
+/// The link cursor for interactive settings controls, only while
+/// `isEnabled`: a disabled control must never offer the pointing hand.
+/// The no-op `onHover` activates `pointerStyle` on hover-tracking views
+/// (bare plain-style buttons need it).
+private struct SettingsLinkCursorModifier: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onHover { _ in }.pointerStyle(.link)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Pointing-hand cursor for an interactive settings control while
+    /// `isEnabled`; plain content (the normal cursor) when not.
+    func settingsLinkCursor(isEnabled: Bool = true) -> some View {
+        modifier(SettingsLinkCursorModifier(isEnabled: isEnabled))
     }
 }

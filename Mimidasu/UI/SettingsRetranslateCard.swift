@@ -56,6 +56,7 @@ struct SettingsRetranslateCard: View {
                 .foregroundStyle(Palette.secondaryText)
         }
         .toggleStyle(AccentCheckboxStyle())
+        .settingsLinkCursor()
     }
 
     // MARK: - Selection card
@@ -100,6 +101,7 @@ struct SettingsRetranslateCard: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous),
             tint: Palette.accent, opacity: 0.06
         )
+        .settingsLinkCursor()
         .accessibilityLabel("Re-translate engine: \(displayed.title)")
         .popover(isPresented: $showsOptions, arrowEdge: .bottom) {
             optionsMenu
@@ -179,9 +181,10 @@ struct SettingsRetranslateCard: View {
         )
         .hoverHighlight(
             RoundedRectangle(cornerRadius: 10, style: .continuous),
-            isEnabled: !isDisplayed,
+            isEnabled: !isPersisted,
             tint: Palette.accent, opacity: 0.06
         )
+        .settingsLinkCursor(isEnabled: !isPersisted)
         .accessibilityLabel("\(option.title). \(option.subtitle)")
         .accessibilityAddTraits(isDisplayed ? [.isSelected] : [])
     }

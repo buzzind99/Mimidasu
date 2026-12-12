@@ -125,9 +125,10 @@ struct SettingsTargetLanguageCard: View {
         .disabled(sessionIsLive)
         .hoverHighlight(
             RoundedRectangle(cornerRadius: 9, style: .continuous),
-            isEnabled: !selected,
+            isEnabled: !selected && !sessionIsLive,
             tint: Palette.primaryText, opacity: 0.05
         )
+        .settingsLinkCursor(isEnabled: !sessionIsLive && !selected)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 

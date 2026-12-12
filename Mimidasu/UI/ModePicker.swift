@@ -16,6 +16,7 @@ struct ModePicker<M: Equatable & Identifiable>: View {
     var track: Color = Theme.cardFill
     var selectedFill: Color = Theme.accentPink
     var unselectedColor: Color = Theme.secondaryText
+    var showsLinkCursor = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -54,5 +55,6 @@ struct ModePicker<M: Equatable & Identifiable>: View {
         }
         .buttonStyle(.plain)
         .hoverHighlight(Capsule(), isEnabled: !isSelected)
+        .settingsLinkCursor(isEnabled: showsLinkCursor && !isSelected)
     }
 }

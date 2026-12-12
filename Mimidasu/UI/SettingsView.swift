@@ -244,10 +244,7 @@ struct SettingsView: View {
                         .multilineTextAlignment(.center)
                         .accessibilityHint("Opens the App Store review page for Mimidasu")
                         .help("Opens the App Store review page for Mimidasu")
-                        // pointerStyle needs a hover-tracking view; the no-op
-                        // onHover activates it (same as ToastStackView).
-                        .onHover { _ in }
-                        .pointerStyle(.link)
+                        .settingsLinkCursor()
                         .padding(.vertical, 4)
                 }
                 Spacer()
@@ -319,7 +316,8 @@ struct SettingsView: View {
                 icon: \.systemImage,
                 track: Palette.segmentTrack,
                 selectedFill: Palette.segmentFill,
-                unselectedColor: Palette.mutedText
+                unselectedColor: Palette.mutedText,
+                showsLinkCursor: true
             )
         }
         .padding(16)
@@ -432,6 +430,7 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .hoverHighlight(Circle(), isEnabled: !disabled, tint: Palette.accent, opacity: 0.12)
+        .settingsLinkCursor(isEnabled: !disabled)
         .help(systemName == "chevron.left" ? "Previous model" : "Next model")
         .accessibilityLabel(systemName == "chevron.left" ? "Previous model" : "Next model")
     }
@@ -596,8 +595,10 @@ private extension SettingsView {
         .buttonStyle(.plain)
         .hoverHighlight(
             RoundedRectangle(cornerRadius: 8, style: .continuous),
+            isEnabled: verifyingProvider != provider,
             tint: Palette.accent, opacity: 0.1
         )
+        .settingsLinkCursor(isEnabled: verifyingProvider != provider)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 

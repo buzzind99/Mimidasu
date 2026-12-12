@@ -291,6 +291,7 @@ struct ModelChoiceCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .settingsLinkCursor(isEnabled: !chrome.actionIsBlocked)
         // Onboarding marks the pick by surface colour alone; the trait keeps
         // the selection audible to VoiceOver on both surfaces.
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -368,6 +369,7 @@ private extension ModelChoiceCard {
                 }
                 .buttonStyle(.plain)
                 .hoverHighlight(Circle(), tint: Palette.accent, opacity: 0.12)
+                .settingsLinkCursor()
                 .help("Download \(choice.displayName) model (\(choice.approximateSize))")
             }
         }
@@ -388,6 +390,7 @@ private extension ModelChoiceCard {
         }
         .buttonStyle(.plain)
         .hoverHighlight(Circle(), tint: Palette.statusRed, opacity: 0.16)
+        .settingsLinkCursor()
         .help("Delete downloaded model")
         .accessibilityLabel("Delete downloaded \(choice.displayName) model")
     }
