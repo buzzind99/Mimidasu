@@ -189,13 +189,6 @@ macho_file_kind() {
   return 0
 }
 
-# True (exit 0) when $1 is Mach-O. Thin wrapper over macho_file_kind for
-# callers that only need the boolean; unreadable and absent paths are both
-# "not Mach-O" here, so a floor gate must use macho_file_kind instead.
-is_macho_file() {
-  [[ "$(macho_file_kind "$1")" == "macho" ]]
-}
-
 # Refuse any Mach-O built for a macOS newer than MACOS_FLOOR: the file passes
 # every presence check, yet dyld rejects it on the floor and the app silently
 # falls back to the mock transcriber. Absent paths are skipped, so a --cpu

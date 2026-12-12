@@ -121,7 +121,6 @@ def main(json_path, names_json_path, log_path):
         # The first word sits on the already-consumed "words": [ line.
         if first.strip():
             yield first
-        started = True
         for raw in fobj:
             s = raw.strip()
             if s in ("]}", "]"):
