@@ -1047,14 +1047,25 @@ for the CLI and dev builds.
   toggle. Single chevrons step its pin through translated entries
   (stepping to the newest clears the pin and re-follows), double chevrons
   jump to the ends — oldest pins the first entry, newest re-follows
-  (`HUDHistory` holds the pure semantics).
+  (`HUDHistory` holds the pure semantics). Saved placement/appearance
+  defaults live in `OverlaySettings` (per-panel width, 9-anchor + offset
+  clamped inside the active screen, locked-by-default; shared panel and
+  background opacities) and are re-applied at every appearance — live
+  drags/resizes/unlocks of the real panel never write back (opacity alone
+  is live); height stays auto-fit.
 - **Translation-only overlay:** an independently shown/hidden sibling of
   the HUD (`TranslationOverlayWindow`) — an always-on-top panel listing
   every finalized translation in a bottom-pinned scroll view with its own
   jump buttons and a translation-overlay toggle; padlock-locked it is click-through
   except for its button cluster, unlocked it drags/resizes. The sidebar's
   overlay master switch closes both overlays when any is open and reopens
-  the HUD when none are (`toggleOverlays`).
+  the HUD when none are (`toggleOverlays`). Its saved size/anchor/offset/
+  lock follow the same apply-at-show rule, and whether it opens is
+  re-decided from `translationOpenByDefault` at every HUD appearance
+  (`AppModel.hudVisible` funnel). The Settings overlay card edits these
+  defaults against two real draggable dummy panels (`OverlayDummyWindow`)
+  whose drags/resizes are the only writers of anchor+offset; the card is
+  collapsed on every Settings visit and the dummies hide with the window.
 - **Reference window:** the two-mode Dictionary/Favorites surface described
   under Dictionary search and Favorites.
 - **Settings:** its own window that auto-closes on resign-key (click
@@ -1065,7 +1076,9 @@ for the CLI and dev builds.
   always, Apple (NMT) unless provably already live, Apple Intelligence
   only when offered — plus the provenance-marker toggle), TARGET LANGUAGE
   card (runtime-discovered catalog, disabled while a session is live or
-  paused), appearance card, SPEECH MODEL card with a Re-check action,
+  paused), appearance card, OVERLAY card (collapsed per visit; expanded it
+  edits the overlay placement/opacity defaults against the dummy panels),
+  SPEECH MODEL card with a Re-check action,
   SESSION diagnostics (Entries / Engine / a Translation row naming the
   attached provider), and an App Store write-review link in the footer.
 - **Onboarding:** the main shell's pre-model state (see Onboarding above).
