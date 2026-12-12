@@ -4,7 +4,7 @@ import Testing
 
 /// The scoped busy gate at the app-model seam: the delete refusal follows
 /// the run's own session regardless of language and never touches a foreign
-/// session, the landing sink and progress poster read the running status,
+/// session, the landing sink writes through the request's session,
 /// and the command guards only act while the job is claimed or running.
 /// A parked resolution makes the claimed window observable; a permit-gated
 /// engine parks the walk.
@@ -94,8 +94,8 @@ struct AppModelArchiveRunGateTests {
 
     // MARK: - Landing and progress
 
-    @Test("the land sink writes through the running status's session")
-    func landSinkUsesTheRunningStatusSession() async {
+    @Test("the land sink writes through the session the request captured")
+    func landSinkUsesTheRequestSession() async {
         let sut = await makeSUT()
         let otherID = appendArchive(to: sut.store, sentences: ["bonjour", "merci"])
         let gate = PermitGate()

@@ -87,7 +87,7 @@ extension AppModel: TranslationSessionPort {
             // session's write window or after a lost write.
             liveRecording.land(translation: translation, index: index)
         }
-        return pane.replaceTranslation(index: index, translation: translation)
+        return pane.land(translation, index: index, expecting: .live)
     }
 }
 

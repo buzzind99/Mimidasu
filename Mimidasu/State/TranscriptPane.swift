@@ -138,17 +138,41 @@ final class TranscriptPane {
         entriesRevision &+= 1
     }
 
-    /// Swaps one row's translation in place. Returns false when the pane no
+    /// What a landing expects the pane to be showing: the live feed, or one
+    /// opened archive record. `.live` is convention-guarded (the caller
+    /// knows its session is the feed); `.archived` is checked against the
+    /// open record, so a bulk result for a session the pane no longer shows
+    /// never swaps another record's row.
+    enum LandingExpectation: Equatable {
+        case live
+        case archived(Int64)
+    }
+
+    /// Lands one translation on its row, in place. Returns false when the
+    /// expectation is an archive this pane does not show, or when the pane no
     /// longer holds that sentence — cleared or swapped underneath the result.
     ///
-    /// The landing mutates the row (the snapshot every non-observing reader
+    /// The swap mutates the row (the snapshot every non-observing reader
     /// uses) and the row's cell (the value its body observes), then bumps the
     /// landing signal. `entriesRevision` deliberately stays put. A delivery
     /// that leaves the row's translations unchanged writes neither the cell
     /// nor the signal: re-sending identical text (a retranslate with the same
     /// engine) must not re-run the landing-inclusive readers.
     @discardableResult
-    func replaceTranslation(index: Int, translation: SentenceTranslation) -> Bool {
+    func land(
+        _ translation: SentenceTranslation, index: Int,
+        expecting: LandingExpectation = .live
+    ) -> Bool {
+        if case let .archived(sessionID) = expecting {
+            guard openSessionID == sessionID else { return false }
+        }
+        return swapTranslation(translation, index: index)
+    }
+
+    /// The one swap core behind `land`: resolves the row by sentence index
+    /// and writes row, cell, and signal only on an actual change.
+    @discardableResult
+    private func swapTranslation(_ translation: SentenceTranslation, index: Int) -> Bool {
         guard let at = positionBySentence[index] else { return false }
         let previous = rows[at].translations
         rows[at].replaceTranslation(translation)
@@ -156,16 +180,6 @@ final class TranscriptPane {
         cells[index]?.translations = rows[at].translations
         landingRevision &+= 1
         return true
-    }
-
-    /// A bulk run's landing: swaps the row only while the pane still shows
-    /// the run's session.
-    @discardableResult
-    func replaceTranslation(
-        in sessionID: Int64, index: Int, translation: SentenceTranslation
-    ) -> Bool {
-        guard openSessionID == sessionID else { return false }
-        return replaceTranslation(index: index, translation: translation)
     }
 
     /// The row's landing cell, so its own body can observe exactly that

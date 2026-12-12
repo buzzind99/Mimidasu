@@ -72,6 +72,7 @@ struct ArchiveTranslationJobTests {
         await job.run()
 
         #expect(scriptedEngine.recordedBatches == [["s0"], ["s1"], ["s2"]], "one sentence per engine call")
+        #expect(recorder.landedSessionIDs == [42, 42, 42], "the sink receives the request's session id")
         #expect(recorder.landedIndexes == [0, 1, 2])
         #expect(recorder.landed == [
             SentenceTranslation(lang: language, text: "T:s0", engine: .google),

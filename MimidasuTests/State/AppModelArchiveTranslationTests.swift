@@ -498,7 +498,7 @@ extension AppModelArchiveTranslationTests {
         // leaves behind: the open summary keeps its open-time counts while
         // the entries carry every landing.
         for (index, translations) in expectedFRLandings.enumerated() {
-            sut.model.pane.replaceTranslation(index: index, translation: translations[0])
+            sut.model.pane.land(translations[0], index: index)
         }
         #expect(sut.model.pane.openArchive?.summary.languageCount(for: "fr")?.translated == 0)
         #expect(sut.model.pane.entries.allSatisfy { entry in entry.translation(for: "fr") != nil })

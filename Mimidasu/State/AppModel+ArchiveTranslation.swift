@@ -22,9 +22,11 @@ extension AppModel {
                 selection: engine, target: target
             )
         }
-        archiveTranslationJob.land = { [weak self] index, translation in
-            guard let self else { return false }
-            return landArchiveTranslation(index: index, translation: translation)
+        archiveTranslationJob.land = { [weak self] sessionID, index, translation in
+            guard let self else { return .lostWrite }
+            return landArchiveTranslation(
+                sessionID: sessionID, index: index, translation: translation
+            )
         }
         archiveTranslationJob.onEvent = { [weak self] event in
             self?.handleArchiveTranslationEvent(event)
@@ -214,25 +216,28 @@ extension AppModel {
     }
 
     /// Lands one bulk result through the one write-back seam, keyed by the
-    /// run's captured session id (so an airborne result at close time still
-    /// persists): the row swap happens only when the write landed and the
-    /// pane still shows that archive. Returns whether the write landed; a
-    /// lost write posts the run's archive warning and makes the sentence a
-    /// retryable failure in the job's accounting — the row keeps its
-    /// previous text, so the display never claims a translation the store
-    /// lacks.
-    private func landArchiveTranslation(index: Int, translation: SentenceTranslation) -> Bool {
-        guard let sessionID = archiveTranslationJob.activity.runStatus?.sessionID else { return false }
+    /// session id the job passes from its captured request (so an airborne
+    /// result at close time still persists): the row swap happens only when
+    /// the write landed and the pane still shows that archive. A lost write
+    /// posts the run's archive warning and reports `.lostWrite`, making the
+    /// sentence a retryable failure in the job's accounting — the row keeps
+    /// its previous text, so the display never claims a translation the store
+    /// lacks. A stored write reports whether the pane displayed it.
+    private func landArchiveTranslation(
+        sessionID: Int64, index: Int, translation: SentenceTranslation
+    ) -> ArchiveTranslationJob.ArchivedLanding {
         guard writeBackTranslation(translation, index: index, session: sessionID) else {
             // The run's row vanishing mid-flight is expected when the run was
             // cancelled; only a genuine fault reports.
             if !archiveTranslationJob.isCancelled {
                 reportArchiveWriteFailure()
             }
-            return false
+            return .lostWrite
         }
-        _ = pane.replaceTranslation(in: sessionID, index: index, translation: translation)
-        return true
+        let displayed = pane.land(
+            translation, index: index, expecting: .archived(sessionID)
+        )
+        return .stored(displayed: displayed)
     }
 
     /// Posts the archive warning once per run: repeats are skipped while the

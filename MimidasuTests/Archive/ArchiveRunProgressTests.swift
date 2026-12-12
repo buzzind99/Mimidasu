@@ -39,7 +39,7 @@ struct ArchiveRunProgressTests {
         let gate = AsyncGate()
         let engine = ScriptedEngine(gate: gate)
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
         let run = Task { await job.run() }
@@ -66,7 +66,7 @@ struct ArchiveRunProgressTests {
         let gate = PermitGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(scope: .all)))
         let run = Task { await job.run() }
@@ -105,7 +105,7 @@ struct ArchiveRunProgressTests {
         let engine = ScriptedArchiveEngine(gate: gate)
         engine.fail(on: ["s1"])
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(scope: .all)))
         let run = Task { await job.run() }
@@ -141,7 +141,7 @@ struct ArchiveRunProgressTests {
         let job = makeJob()
         let engine = ScriptedEngine()
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
         await job.run()
@@ -227,7 +227,7 @@ struct ArchiveRunProgressTests {
         let job = makeJob()
         let firstEngine = ScriptedEngine()
         job.resolveEngine = { _, _ in .ready(engine: firstEngine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
         await job.run()

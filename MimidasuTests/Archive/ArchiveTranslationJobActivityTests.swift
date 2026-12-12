@@ -60,7 +60,7 @@ struct ArchiveTranslationJobActivityTests {
         let job = makeJob()
         let engine = ScriptedEngine()
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
         let original = ArchiveTranslationJobFixtures.makeRequest()
 
         #expect(job.claim(original))
@@ -105,7 +105,7 @@ struct ArchiveTranslationJobActivityTests {
             await resolutionGate.wait()
             return .ready(engine: engine, kind: .google)
         }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
         let request = ArchiveTranslationJobFixtures.makeRequest()
 
         #expect(job.claim(request))
@@ -158,7 +158,7 @@ struct ArchiveTranslationJobActivityTests {
         let engine = ScriptedArchiveEngine(gate: gate)
         engine.fail(on: ["s1"])
         job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
         let request = ArchiveTranslationJobFixtures.makeRequest(scope: .all)
 
         #expect(job.claim(request))
@@ -286,7 +286,7 @@ struct ArchiveTranslationJobActivityTests {
         let job = makeJob()
         let firstEngine = ScriptedEngine()
         job.resolveEngine = { _, _ in .ready(engine: firstEngine, kind: .google) }
-        job.land = { _, _ in true }
+        job.land = { _, _, _ in .stored(displayed: true) }
         let first = ArchiveTranslationJobFixtures.makeRequest()
 
         #expect(job.claim(first))

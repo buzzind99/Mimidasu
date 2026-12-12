@@ -96,11 +96,22 @@ final class ArchiveTranslationJob {
             .unavailable(reason: "No translation engine attached — try again in a moment.")
         }
 
-    /// Lands one fresh translation: the caller (the app model) owns the
-    /// store upsert and the row swap, and reports whether the result actually
-    /// landed — a false return records the index as a retryable failure
-    /// instead of counting success.
-    @ObservationIgnored var land: @MainActor (Int, SentenceTranslation) -> Bool = { _, _ in true }
+    /// What the landing sink reports for one sentence: the store write
+    /// landed (whether or not the pane still shows that session), or the
+    /// write was lost.
+    enum ArchivedLanding: Equatable {
+        case stored(displayed: Bool)
+        case lostWrite
+    }
+
+    /// Lands one fresh translation for the run's session: the caller (the app
+    /// model) owns the store upsert and the row swap, and reports the
+    /// outcome — a `.lostWrite` records the index as a retryable failure
+    /// instead of counting success, while a stored write counts success
+    /// whether or not the pane still displayed the session.
+    @ObservationIgnored var land:
+        @MainActor (Int64, Int, SentenceTranslation) -> ArchivedLanding =
+        { _, _, _ in .stored(displayed: true) }
 
     /// Progress/finish notifications; nil stays silent (tests).
     @ObservationIgnored var onEvent: (@MainActor (Event) -> Void)?
@@ -225,13 +236,15 @@ final class ArchiveTranslationJob {
             }
             // A result that arrived after a cancel still lands: partial
             // results stay stored, and a fill-missing re-run resumes for
-            // free. A sink reporting a lost write makes the sentence a
-            // retryable failure instead of a phantom success.
-            let landed = land(
-                sentence.index,
+            // free. Job accounting counts store writes: a stored landing is
+            // a success whether or not the pane still displayed it, and a
+            // lost write makes the sentence a retryable failure instead of
+            // a phantom success.
+            let landing = land(
+                request.sessionID, sentence.index,
                 SentenceTranslation(lang: request.lang, text: text, engine: kind)
             )
-            if landed {
+            if case .stored = landing {
                 translatedCount += 1
             } else {
                 failureIndexes.append(sentence.index)

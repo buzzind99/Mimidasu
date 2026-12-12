@@ -92,14 +92,14 @@ struct TranscriptPaneTests {
         #expect(pane.openSessionID == nil)
     }
 
-    @Test("replaceTranslation swaps the known row in place")
-    func replaceTranslationSwapsKnownRowInPlace() {
+    @Test("land swaps the known row in place")
+    func landSwapsKnownRowInPlace() {
         let pane = makePane()
         pane.append(sentence(0, text: "おはよう"))
         pane.append(sentence(1, text: "こんにちは"))
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
 
-        let replaced = pane.replaceTranslation(index: 1, translation: translation)
+        let replaced = pane.land(translation, index: 1)
 
         #expect(replaced)
         #expect(pane.entries[1].translations == [translation])
@@ -121,7 +121,7 @@ struct TranscriptPaneTests {
         let landings = pane.landingRevision
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
 
-        #expect(pane.replaceTranslation(index: 0, translation: translation))
+        #expect(pane.land(translation, index: 0))
 
         #expect(cell.translations == [translation], "the row's own reader sees the landing")
         #expect(
@@ -137,13 +137,13 @@ struct TranscriptPaneTests {
         let pane = makePane()
         pane.append(sentence(0, text: "おはよう"))
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
-        #expect(pane.replaceTranslation(index: 0, translation: translation))
+        #expect(pane.land(translation, index: 0))
         let cell = try #require(pane.translationCell(for: 0))
         let landing = pane.landingRevision
         let cellReader = ObservedValuesRecorder(read: { cell.translations })
 
         // A retranslate with the same engine delivers byte-identical text.
-        #expect(pane.replaceTranslation(index: 0, translation: translation))
+        #expect(pane.land(translation, index: 0))
         await flushObservations()
 
         #expect(cellReader.values.isEmpty, "a same-value delivery re-runs no row body")
@@ -158,8 +158,8 @@ struct TranscriptPaneTests {
         let rows = ObservedValuesRecorder(read: { pane.entries })
         let inclusive = ObservedValuesRecorder(read: { pane.entriesIncludingLandings })
 
-        pane.replaceTranslation(
-            index: 0, translation: SentenceTranslation(lang: "fr", text: "Bonjour")
+        pane.land(
+            SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0
         )
         await flushObservations()
 
@@ -195,8 +195,8 @@ struct TranscriptPaneTests {
         let firstReader = ObservedValuesRecorder(read: { first.translations })
         let secondReader = ObservedValuesRecorder(read: { second.translations })
 
-        pane.replaceTranslation(
-            index: 0, translation: SentenceTranslation(lang: "fr", text: "Bonjour")
+        pane.land(
+            SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0
         )
         await flushObservations()
 
@@ -246,7 +246,7 @@ struct TranscriptPaneTests {
         #expect(firstCell.translations == [firstStored], "the replaced record's cell is untouched")
 
         let landing = SentenceTranslation(lang: "de", text: "Hallo")
-        #expect(pane.replaceTranslation(index: 0, translation: landing))
+        #expect(pane.land(landing, index: 0))
         #expect(
             pane.translationCell(for: 0)?.translations.contains(where: { entry in
                 entry.lang == "de"
@@ -274,14 +274,14 @@ struct TranscriptPaneTests {
         #expect(fixture.pane.translationCell(for: 0) == nil, "a fresh live session starts empty")
     }
 
-    @Test("replaceTranslation rejects an index the pane does not hold")
-    func replaceTranslationRejectsUnknownIndex() {
+    @Test("land rejects an index the pane does not hold")
+    func landRejectsUnknownIndex() {
         let pane = makePane()
         pane.append(sentence(0, text: "おはよう"))
         let before = pane.entries
 
-        let replaced = pane.replaceTranslation(
-            index: 99, translation: SentenceTranslation(lang: "fr", text: "Bonjour")
+        let replaced = pane.land(
+            SentenceTranslation(lang: "fr", text: "Bonjour"), index: 99
         )
 
         #expect(!replaced)
@@ -305,8 +305,8 @@ struct TranscriptPaneTests {
         #expect(fixture.pane.openArchive == nil)
         #expect(fixture.pane.entriesRevision == start + 1)
         #expect(
-            !fixture.pane.replaceTranslation(
-                index: 0, translation: SentenceTranslation(lang: "fr", text: "Bonjour")
+            !fixture.pane.land(
+                SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0
             ),
             "the position map cleared with the rows"
         )
@@ -351,9 +351,10 @@ struct TranscriptPaneTests {
         fixture.pane.selectViewingLanguage("fr")
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
 
-        let landed = fixture.pane.replaceTranslation(in: id, index: 0, translation: translation)
-        let rejected = fixture.pane.replaceTranslation(
-            in: otherID, index: 0, translation: SentenceTranslation(lang: "fr", text: "Autre")
+        let landed = fixture.pane.land(translation, index: 0, expecting: .archived(id))
+        let rejected = fixture.pane.land(
+            SentenceTranslation(lang: "fr", text: "Autre"), index: 0,
+            expecting: .archived(otherID)
         )
 
         #expect(landed)
@@ -379,8 +380,8 @@ struct TranscriptPaneTests {
         #expect(fixture.pane.openArchive == nil)
         #expect(fixture.pane.entriesRevision == start + 1)
         #expect(
-            !fixture.pane.replaceTranslation(
-                index: 0, translation: SentenceTranslation(lang: "fr", text: "Bonjour")
+            !fixture.pane.land(
+                SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0
             ),
             "the position map cleared with the rows"
         )
@@ -416,5 +417,36 @@ struct TranscriptPaneTests {
         #expect(fixture.pane.openArchive?.summary.name == "Lecture 3")
         #expect(fixture.pane.openArchive?.summary == fixture.projection.openSummary)
         #expect(fixture.pane.openArchive?.entries.map(\.sentence.text) == ["こんにちは", "さようなら"])
+    }
+}
+
+extension TranscriptPaneTests {
+    @Test("an archived landing with no open record is dropped")
+    func archivedLandingWithoutOpenRecordIsDropped() {
+        let pane = makePane()
+        pane.append(sentence(0, text: "おはよう"))
+        let before = pane.entries
+
+        let landed = pane.land(
+            SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0,
+            expecting: .archived(42)
+        )
+
+        #expect(!landed, "no record is open, so the archived expectation cannot match")
+        #expect(pane.entries == before, "the live row is untouched")
+    }
+
+    @Test("an identical archived landing returns true without bumping the landing signal")
+    func identicalArchivedLandingSkipsTheSignal() throws {
+        let fixture = makeArchiveFixture()
+        let id = try #require(fixture.id)
+        fixture.pane.openSession(id: id)
+        let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
+        #expect(fixture.pane.land(translation, index: 0, expecting: .archived(id)))
+        let landing = fixture.pane.landingRevision
+
+        #expect(fixture.pane.land(translation, index: 0, expecting: .archived(id)))
+
+        #expect(fixture.pane.landingRevision == landing, "an identical redelivery writes no signal")
     }
 }

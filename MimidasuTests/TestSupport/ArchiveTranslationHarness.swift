@@ -261,6 +261,7 @@ enum ArchiveTranslationJobFixtures {
 @MainActor
 final class Recorder {
     private(set) var events: [ArchiveTranslationJob.Event] = []
+    private(set) var landedSessionIDs: [Int64] = []
     private(set) var landedIndexes: [Int] = []
     private(set) var landed: [SentenceTranslation] = []
 
@@ -275,14 +276,17 @@ final class Recorder {
     /// Indexes whose landing reports a lost write (an upsert that failed).
     var unlandedIndexes: Set<Int> = []
 
-    func recordLanding(_ index: Int, _ translation: SentenceTranslation) -> Bool {
+    func recordLanding(
+        _ sessionID: Int64, _ index: Int, _ translation: SentenceTranslation
+    ) -> ArchiveTranslationJob.ArchivedLanding {
+        landedSessionIDs.append(sessionID)
         landedIndexes.append(index)
         landed.append(translation)
         if landedIndexes.count == cancelAfterLandings {
             cancelAfterLandings = nil
             cancel?()
         }
-        return !unlandedIndexes.contains(index)
+        return unlandedIndexes.contains(index) ? .lostWrite : .stored(displayed: true)
     }
 }
 
