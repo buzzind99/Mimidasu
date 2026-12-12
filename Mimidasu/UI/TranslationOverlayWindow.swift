@@ -55,38 +55,23 @@ final class TranslationOverlayWindowController {
     /// settings. Falls back to the constant defaults while no model is
     /// bound. The origin is computed from the final size set here.
     private func applySavedDefaults(to panel: TranslationOverlayPanel) {
-        let overlay = model?.overlaySettings
-        panel.alphaValue = CGFloat(overlay?.panelOpacity ?? OverlaySettings.panelOpacityDefault)
-        panel.locked = overlay?.translationLockedByDefault ?? OverlaySettings.translationLockedDefault
+        let snapshot = OverlaySettingsSnapshot(settings: model?.overlaySettings)
+        let plan = OverlayPresentation.translationPlan(
+            snapshot: snapshot,
+            visibleFrame: OverlayPresentation.resolveVisibleFrame(
+                main: NSScreen.main?.visibleFrame,
+                panelScreen: panel.screen?.visibleFrame,
+                firstScreen: NSScreen.screens.first?.visibleFrame
+            )
+        )
+        panel.alphaValue = plan.alpha
+        panel.locked = plan.locked
 
         var frame = panel.frame
-        frame.size = CGSize(
-            width: CGFloat(overlay?.translationWidth ?? OverlaySettings.translationWidthDefault),
-            height: CGFloat(overlay?.translationHeight ?? OverlaySettings.translationHeightDefault)
-        )
+        frame.size = plan.size
         panel.setFrame(frame, display: true, animate: false)
 
-        let anchor = overlay?.translationAnchor ?? OverlaySettings.translationAnchorDefault
-        let offset = CGPoint(
-            x: CGFloat(overlay?.translationOffsetX ?? OverlaySettings.translationOffsetXDefault),
-            y: CGFloat(overlay?.translationOffsetY ?? OverlaySettings.translationOffsetYDefault)
-        )
-        let placed = OverlayPlacement.frame(
-            visibleFrame: Self.visibleFrame(for: panel),
-            size: panel.frame.size,
-            anchor: anchor,
-            offset: offset
-        )
-        panel.setFrameOrigin(placed.origin)
-    }
-
-    /// The placement surface: the main screen's visible frame, then the
-    /// panel's own screen, then the first screen, then a fixed fallback.
-    private static func visibleFrame(for panel: TranslationOverlayPanel) -> CGRect {
-        NSScreen.main?.visibleFrame
-            ?? panel.screen?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.setFrameOrigin(plan.frame.origin)
     }
 
     // MARK: - Panel

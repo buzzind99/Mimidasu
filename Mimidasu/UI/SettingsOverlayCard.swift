@@ -26,15 +26,16 @@ struct SettingsOverlayCard: View {
         _overlay = Bindable(wrappedValue: model.overlaySettings)
     }
 
-    /// The visible frame the size slider ranges cap against: the key
-    /// window's screen, else the main screen, else the first screen
-    /// there is, else a fixed fallback — the same shape the dummy
-    /// controller captures at show time.
+    /// The visible frame the size slider ranges cap against, resolved
+    /// through the shared editor capture: the key window's screen, else
+    /// the main screen, else the first screen there is, else the fixed
+    /// fallback — the same capture the dummy controller takes at show.
     private var displayVisibleFrame: CGRect {
-        let screen = NSApplication.shared.keyWindow?.screen
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        return screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        OverlayPresentation.editorShowVisibleFrame(
+            keyWindowScreen: NSApplication.shared.keyWindow?.screen?.visibleFrame,
+            main: NSScreen.main?.visibleFrame,
+            firstScreen: NSScreen.screens.first?.visibleFrame
+        )
     }
 
     /// The size ranges capped against this display, shared by each

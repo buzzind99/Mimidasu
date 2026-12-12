@@ -109,7 +109,9 @@ final class TranslationSessionPanelController {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screen = OverlayPresentation.resolveVisibleFrame(
+            main: NSScreen.main?.visibleFrame, panelScreen: nil, firstScreen: nil
+        )
         panel.setFrameOrigin(NSPoint(x: screen.minX, y: screen.minY))
         // All three session hosts in one view tree: stacking multiple
         // `.translationTask` modifiers on a single view is not reliable, and

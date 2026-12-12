@@ -68,36 +68,82 @@ final class AppModel {
     var modelURL: URL?
     /// Floating subtitle overlay, shown/hidden from the sidebar's overlay
     /// button, the HUD's own close button, or the translation overlay's
-    /// subtitle button; not persisted (starts hidden each launch). Each
-    /// appearance sets `translationOverlayVisible` from
-    /// `overlaySettings.translationOpenByDefault` before posting
-    /// `.mimidasuHUDVisibilityDidChange` — every show path (sidebar toggle,
-    /// either overlay's HUD toggle) writes this var, so this one funnel
-    /// covers them all. In-session toggles never rewrite that default, and
-    /// hiding the HUD leaves the translation overlay's state untouched.
-    /// Each flip posts `.mimidasuHUDVisibilityDidChange`.
-    var hudVisible = false {
-        didSet {
-            guard hudVisible != oldValue else { return }
-            if hudVisible {
-                translationOverlayVisible = overlaySettings.translationOpenByDefault
-            }
-            NotificationCenter.default.post(name: .mimidasuHUDVisibilityDidChange, object: self)
-        }
-    }
+    /// subtitle button; not persisted (starts hidden each launch). All
+    /// writes go through the show/hide/toggle verbs below: showing applies
+    /// `overlaySettings.translationOpenByDefault` to the translation
+    /// overlay before its own flip posts, while hiding leaves the
+    /// translation overlay's state untouched. Each actual flip posts
+    /// `.mimidasuHUDVisibilityDidChange` with this model as the object.
+    private(set) var hudVisible = false
 
     /// Translation-only companion overlay: a scrollable, bottom-pinned list
     /// of every finalized translation. Shown/hidden from the HUD's translate
     /// button, the overlay's own close button, or the sidebar's overlay
     /// master switch (which closes it); not persisted (starts hidden each
     /// launch, then follows `overlaySettings.translationOpenByDefault` at
-    /// each HUD appearance — see `hudVisible`). Each flip posts
-    /// `.mimidasuTranslationOverlayVisibilityDidChange`.
-    var translationOverlayVisible = false {
-        didSet {
-            guard translationOverlayVisible != oldValue else { return }
-            NotificationCenter.default.post(name: .mimidasuTranslationOverlayVisibilityDidChange, object: self)
+    /// each HUD appearance — see `showHUD()`). Each actual flip posts
+    /// `.mimidasuTranslationOverlayVisibilityDidChange` with this model as
+    /// the object.
+    private(set) var translationOverlayVisible = false
+
+    /// Shows the subtitle overlay; the appearance also applies the
+    /// translation overlay's open-by-default setting.
+    func showHUD() {
+        setHUDVisible(true)
+    }
+
+    /// Hides the subtitle overlay only; the translation overlay stays as-is.
+    func hideHUD() {
+        setHUDVisible(false)
+    }
+
+    /// Flips the subtitle overlay. A flip to shown applies the translation
+    /// overlay's open-by-default setting, exactly like `showHUD()`.
+    func toggleHUD() {
+        setHUDVisible(!hudVisible)
+    }
+
+    /// Shows the translation-only companion overlay.
+    func showTranslationOverlay() {
+        setTranslationOverlayVisible(true)
+    }
+
+    /// Hides the translation-only companion overlay.
+    func hideTranslationOverlay() {
+        setTranslationOverlayVisible(false)
+    }
+
+    /// Flips the translation-only companion overlay.
+    func toggleTranslationOverlay() {
+        setTranslationOverlayVisible(!translationOverlayVisible)
+    }
+
+    /// Hides both overlays. Unlike a HUD appearance this never applies the
+    /// translation overlay's open-by-default setting, so both end hidden.
+    func hideOverlays() {
+        setHUDVisible(false)
+        setTranslationOverlayVisible(false)
+    }
+
+    /// The one HUD write path: a no-op when the value is unchanged, and on
+    /// a flip to shown the translation default lands before the HUD
+    /// notification posts, so observers never see the HUD up with a stale
+    /// translation-overlay state.
+    private func setHUDVisible(_ newValue: Bool) {
+        guard newValue != hudVisible else { return }
+        hudVisible = newValue
+        if newValue {
+            setTranslationOverlayVisible(overlaySettings.translationOpenByDefault)
         }
+        NotificationCenter.default.post(name: .mimidasuHUDVisibilityDidChange, object: self)
+    }
+
+    /// The one translation-overlay write path: a no-op when unchanged,
+    /// otherwise the flip posts its notification with this model as object.
+    private func setTranslationOverlayVisible(_ newValue: Bool) {
+        guard newValue != translationOverlayVisible else { return }
+        translationOverlayVisible = newValue
+        NotificationCenter.default.post(name: .mimidasuTranslationOverlayVisibilityDidChange, object: self)
     }
 
     /// HUD translation history cursor: the pinned sentence index while

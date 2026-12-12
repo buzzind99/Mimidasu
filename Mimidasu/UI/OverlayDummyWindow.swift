@@ -16,8 +16,6 @@ import SwiftUI
 final class OverlayDummyWindowController {
     static let shared = OverlayDummyWindowController()
 
-    private static let fallbackVisibleFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
-
     private var hudPanel: NSPanel?
     private var translationPanel: NSPanel?
     private weak var model: AppModel?
@@ -31,7 +29,7 @@ final class OverlayDummyWindowController {
     /// Visible frame of the screen the dummies were shown on, captured at
     /// show time from the key Settings window; the fallback for panels
     /// AppKit has not placed on a screen yet.
-    private var showVisibleFrame = OverlayDummyWindowController.fallbackVisibleFrame
+    private var showVisibleFrame = OverlayPresentation.fallbackVisibleFrame
 
     /// The last frame each panel was knowingly placed at — set by
     /// `applySettings` and refreshed by the write-back handlers after a
@@ -57,7 +55,11 @@ final class OverlayDummyWindowController {
         }
         self.model = model
         let settings = model.overlaySettings
-        showVisibleFrame = currentShowVisibleFrame()
+        showVisibleFrame = OverlayPresentation.editorShowVisibleFrame(
+            keyWindowScreen: NSApplication.shared.keyWindow?.screen?.visibleFrame,
+            main: NSScreen.main?.visibleFrame,
+            firstScreen: NSScreen.screens.first?.visibleFrame
+        )
 
         let hudPanel = hudPanel ?? makeHUDPanel(settings: settings)
         let translationPanel = translationPanel ?? makeTranslationPanel(settings: settings)
@@ -130,8 +132,16 @@ final class OverlayDummyWindowController {
         self.model = model
         guard let hudPanel, let translationPanel else { return }
         let settings = model.overlaySettings
-        let hudVisibleFrame = fromShow ? showVisibleFrame : (hudPanel.screen?.visibleFrame ?? showVisibleFrame)
-        let translationVisibleFrame = fromShow ? showVisibleFrame : (translationPanel.screen?.visibleFrame ?? showVisibleFrame)
+        let hudVisibleFrame = fromShow
+            ? showVisibleFrame
+            : OverlayPresentation.editorVisibleFrame(
+                panelScreen: hudPanel.screen?.visibleFrame, captured: showVisibleFrame
+            )
+        let translationVisibleFrame = fromShow
+            ? showVisibleFrame
+            : OverlayPresentation.editorVisibleFrame(
+                panelScreen: translationPanel.screen?.visibleFrame, captured: showVisibleFrame
+            )
 
         // Effective sizes cap at the display dimension less the margin
         // before anything is measured or pinned; the stored values are
@@ -172,44 +182,15 @@ final class OverlayDummyWindowController {
             )
         )
 
-        // Only touch panels whose placement actually changes: a resize
-        // echo recomputes the panel being dragged back to (near-)its live
-        // frame and must leave the other panel's frame alone. On the echo
-        // path a panel still resting at its handler-written frame (store
-        // size unchanged since, so a slider tick — which changes the size
-        // — never matches this shape) keeps that frame even when the
-        // clamped recompute would move it.
-        let preserveHUD = preserveHandlerFrames
-            && framesMatch(hudPanel.frame, lastHandledHUDFrame)
-            && sizesMatch(hudPanel.frame.size, hudFrame.size)
-        if !preserveHUD {
-            if !framesMatch(hudPanel.frame, hudFrame) {
-                hudPanel.setFrame(hudFrame, display: true, animate: false)
-            }
-            lastHandledHUDFrame = hudFrame
-        }
-        let preserveTranslation = preserveHandlerFrames
-            && framesMatch(translationPanel.frame, lastHandledTranslationFrame)
-            && sizesMatch(translationPanel.frame.size, translationFrame.size)
-        if !preserveTranslation {
-            if !framesMatch(translationPanel.frame, translationFrame) {
-                translationPanel.setFrame(translationFrame, display: true, animate: false)
-            }
-            lastHandledTranslationFrame = translationFrame
-        }
+        applyComputedFrames(
+            hudPanel: hudPanel, hudFrame: hudFrame,
+            translationPanel: translationPanel, translationFrame: translationFrame,
+            preserveHandlerFrames: preserveHandlerFrames
+        )
 
-        let opacity = CGFloat(settings.panelOpacity)
+        let opacity = OverlayPresentation.alpha(settings.panelOpacity)
         hudPanel.alphaValue = opacity
         translationPanel.alphaValue = opacity
-    }
-
-    /// The screen the dummies belong on: the Settings window's screen when
-    /// it is key, else the main screen, else the first screen there is.
-    private func currentShowVisibleFrame() -> NSRect {
-        let screen = NSApplication.shared.keyWindow?.screen
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        return screen?.visibleFrame ?? Self.fallbackVisibleFrame
     }
 
     // MARK: - Panels
@@ -679,7 +660,7 @@ private struct OverlayDummyHUDSampleView: View {
         .frame(minWidth: 360, minHeight: 170)
         .overlay(alignment: .topTrailing) { headerCluster }
         .onChange(of: settings.panelOpacity) { _, newValue in
-            panel.alphaValue = CGFloat(newValue)
+            panel.alphaValue = OverlayPresentation.alpha(newValue)
         }
     }
 
@@ -754,7 +735,7 @@ private struct OverlayDummyTranslationSampleView: View {
         .frame(minWidth: 280, minHeight: 200)
         .overlay(alignment: .topTrailing) { headerCluster }
         .onChange(of: settings.panelOpacity) { _, newValue in
-            panel.alphaValue = CGFloat(newValue)
+            panel.alphaValue = OverlayPresentation.alpha(newValue)
         }
     }
 
@@ -791,5 +772,39 @@ private struct OverlayDummyTranslationSampleView: View {
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
             .frame(width: 24, height: 24)
+    }
+}
+
+extension OverlayDummyWindowController {
+    /// Only touch panels whose placement actually changes: a resize
+    /// echo recomputes the panel being dragged back to (near-)its live
+    /// frame and must leave the other panel's frame alone. On the echo
+    /// path a panel still resting at its handler-written frame (store
+    /// size unchanged since, so a slider tick — which changes the size
+    /// — never matches this shape) keeps that frame even when the
+    /// clamped recompute would move it.
+    func applyComputedFrames(
+        hudPanel: NSPanel, hudFrame: CGRect,
+        translationPanel: NSPanel, translationFrame: CGRect,
+        preserveHandlerFrames: Bool
+    ) {
+        let preserveHUD = preserveHandlerFrames
+            && framesMatch(hudPanel.frame, lastHandledHUDFrame)
+            && sizesMatch(hudPanel.frame.size, hudFrame.size)
+        if !preserveHUD {
+            if !framesMatch(hudPanel.frame, hudFrame) {
+                hudPanel.setFrame(hudFrame, display: true, animate: false)
+            }
+            lastHandledHUDFrame = hudFrame
+        }
+        let preserveTranslation = preserveHandlerFrames
+            && framesMatch(translationPanel.frame, lastHandledTranslationFrame)
+            && sizesMatch(translationPanel.frame.size, translationFrame.size)
+        if !preserveTranslation {
+            if !framesMatch(translationPanel.frame, translationFrame) {
+                translationPanel.setFrame(translationFrame, display: true, animate: false)
+            }
+            lastHandledTranslationFrame = translationFrame
+        }
     }
 }

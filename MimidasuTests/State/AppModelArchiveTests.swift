@@ -145,8 +145,8 @@ struct AppModelArchiveTests {
     func openLoadsRowsAndResetsAnchors() async {
         let (model, id) = await makeModel(tapLookupResolver: StubTapLookupResolver())
         model.pane.append(entry("live row").sentence)
-        model.hudVisible = true
-        model.translationOverlayVisible = true
+        model.showHUD()
+        model.showTranslationOverlay()
         model.sessionStartedAt = ContinuousClock.now
         model.sessionEndedAt = ContinuousClock.now
         await seedLookup(model)

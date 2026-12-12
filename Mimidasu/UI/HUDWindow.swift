@@ -51,43 +51,30 @@ final class HUDWindowController {
     /// is computed from the final size, after the width-driven refit
     /// settles the height.
     private func applySavedDefaults(to panel: HUDPanel) {
-        let overlay = model?.overlaySettings
-        panel.alphaValue = CGFloat(overlay?.panelOpacity ?? OverlaySettings.panelOpacityDefault)
-        panel.locked = overlay?.hudLockedByDefault ?? OverlaySettings.hudLockedDefault
+        let snapshot = OverlaySettingsSnapshot(settings: model?.overlaySettings)
+        let plan = OverlayPresentation.hudPlan(
+            snapshot: snapshot,
+            visibleFrame: OverlayPresentation.resolveVisibleFrame(
+                main: NSScreen.main?.visibleFrame,
+                panelScreen: panel.screen?.visibleFrame,
+                firstScreen: NSScreen.screens.first?.visibleFrame
+            )
+        )
+        panel.alphaValue = plan.alpha
+        panel.locked = plan.locked
 
         var frame = panel.frame
-        frame.size.width = CGFloat(overlay?.hudWidth ?? OverlaySettings.hudWidthDefault)
+        frame.size.width = plan.width
         panel.setFrame(frame, display: true, animate: false)
         // Cap the refit against the placement screen, not the panel's own
         // screen: while ordered out the panel may have no screen yet, or
         // a stale one from a since-disconnected display.
-        let visibleFrame = Self.visibleFrame(for: panel)
         let hostingView = panel.contentView as? HUDHostingView
-        hostingView?.placementHeightCap = visibleFrame.height
+        hostingView?.placementHeightCap = plan.visibleFrame.height
         hostingView?.refitHeight()
         hostingView?.placementHeightCap = nil
 
-        let anchor = overlay?.hudAnchor ?? OverlaySettings.hudAnchorDefault
-        let offset = CGPoint(
-            x: CGFloat(overlay?.hudOffsetX ?? OverlaySettings.hudOffsetXDefault),
-            y: CGFloat(overlay?.hudOffsetY ?? OverlaySettings.hudOffsetYDefault)
-        )
-        let placed = OverlayPlacement.frame(
-            visibleFrame: visibleFrame,
-            size: panel.frame.size,
-            anchor: anchor,
-            offset: offset
-        )
-        panel.setFrameOrigin(placed.origin)
-    }
-
-    /// The placement surface: the main screen's visible frame, then the
-    /// panel's own screen, then the first screen, then a fixed fallback.
-    private static func visibleFrame(for panel: HUDPanel) -> CGRect {
-        NSScreen.main?.visibleFrame
-            ?? panel.screen?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.setFrameOrigin(plan.origin(forFittedSize: panel.frame.size))
     }
 
     // MARK: - Panel

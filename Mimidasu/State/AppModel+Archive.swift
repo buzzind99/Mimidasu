@@ -152,8 +152,7 @@ extension AppModel {
         // any in-flight lookup belong to the previous rows.
         tapLookup.clear()
         hudPinnedIndex = nil
-        hudVisible = false
-        translationOverlayVisible = false
+        hideOverlays()
         // The SESSION card is hidden in archive mode; closing restores the
         // idle card state, so the live-session clock anchors go now.
         sessionStartedAt = nil

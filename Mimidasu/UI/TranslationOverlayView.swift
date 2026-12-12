@@ -104,7 +104,7 @@ struct TranslationOverlayView: View {
                     .padding(.trailing, 10)
             }
             .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
-                panel.alphaValue = CGFloat(newPanelOpacity)
+                panel.alphaValue = OverlayPresentation.alpha(newPanelOpacity)
             }
         }
     }
@@ -200,7 +200,7 @@ struct TranslationOverlayView: View {
     /// color while the HUD is on screen.
     private var subtitleOverlayButton: some View {
         Button {
-            model.hudVisible.toggle()
+            model.toggleHUD()
         } label: {
             Image(systemName: "rectangle.on.rectangle")
                 .font(.system(size: 10))
@@ -232,7 +232,7 @@ struct TranslationOverlayView: View {
 
     private var closeButton: some View {
         Button {
-            model.translationOverlayVisible = false
+            model.hideTranslationOverlay()
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .semibold))

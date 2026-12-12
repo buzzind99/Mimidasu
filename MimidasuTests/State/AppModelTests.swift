@@ -246,17 +246,17 @@ struct AppModelTests {
     @Test("showing the HUD applies the translation-open default; hiding it leaves the overlay alone")
     func hudVisibilityAppliesTranslationOpenDefault() async {
         let model = await makeSUT()
-        model.translationOverlayVisible = true
+        model.showTranslationOverlay()
 
-        model.hudVisible = true
+        model.showHUD()
         #expect(!model.translationOverlayVisible, "showing the HUD applies the closed-by-default setting")
 
-        model.translationOverlayVisible = true
+        model.showTranslationOverlay()
 
-        model.hudVisible = false
+        model.hideHUD()
         #expect(model.translationOverlayVisible, "hiding the HUD leaves the overlay visible")
 
-        model.hudVisible = true
+        model.showHUD()
         #expect(!model.translationOverlayVisible, "re-showing the HUD re-applies the default")
     }
 
@@ -269,10 +269,10 @@ struct AppModelTests {
         ) { _ in flips.withLock { count in count += 1 } }
         defer { NotificationCenter.default.removeObserver(observer) }
 
-        model.hudVisible = true
-        // Assigning the current value is a no-op for observers too.
-        model.hudVisible = true
-        model.hudVisible = false
+        model.showHUD()
+        // Showing an already-shown HUD is a no-op for observers too.
+        model.showHUD()
+        model.hideHUD()
 
         #expect(flips.withLock { count in count } == 2)
     }
@@ -283,11 +283,11 @@ struct AppModelTests {
 
         #expect(!model.anyOverlayVisible)
 
-        model.hudVisible = true
+        model.showHUD()
         #expect(model.anyOverlayVisible)
 
-        model.hudVisible = false
-        model.translationOverlayVisible = true
+        model.hideHUD()
+        model.showTranslationOverlay()
         #expect(model.anyOverlayVisible)
     }
 
@@ -305,20 +305,20 @@ struct AppModelTests {
     func togglingOverlaysClosesEverythingFromAnyOpenState() async {
         let model = await makeSUT()
 
-        model.hudVisible = true
+        model.showHUD()
         model.toggleOverlays()
 
         #expect(!model.hudVisible)
         #expect(!model.translationOverlayVisible)
 
-        model.translationOverlayVisible = true
+        model.showTranslationOverlay()
         model.toggleOverlays()
 
         #expect(!model.hudVisible)
         #expect(!model.translationOverlayVisible)
 
-        model.hudVisible = true
-        model.translationOverlayVisible = true
+        model.showHUD()
+        model.showTranslationOverlay()
         model.toggleOverlays()
 
         #expect(!model.hudVisible)

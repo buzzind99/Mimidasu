@@ -24,10 +24,9 @@ extension AppModel {
     /// pressing reopens the subtitle overlay only.
     func toggleOverlays() {
         if anyOverlayVisible {
-            hudVisible = false
-            translationOverlayVisible = false
+            hideOverlays()
         } else {
-            hudVisible = true
+            showHUD()
         }
     }
 }

@@ -45,7 +45,7 @@ struct HUDView: View {
         .frame(minWidth: 360, minHeight: 170)
         .overlay(alignment: .topTrailing) { headerButtons }
         .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
-            panel.alphaValue = CGFloat(newPanelOpacity)
+            panel.alphaValue = OverlayPresentation.alpha(newPanelOpacity)
         }
     }
 
@@ -67,7 +67,7 @@ struct HUDView: View {
     /// Hides the subtitle overlay (the translation overlay stays up).
     private var closeButton: some View {
         Button {
-            model.hudVisible = false
+            model.hideHUD()
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .semibold))
@@ -83,7 +83,7 @@ struct HUDView: View {
     /// translation color while the overlay is on screen.
     private var translationOverlayButton: some View {
         Button {
-            model.translationOverlayVisible.toggle()
+            model.toggleTranslationOverlay()
         } label: {
             Image(systemName: "translate")
                 .font(.system(size: 10))

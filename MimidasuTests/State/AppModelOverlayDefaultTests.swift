@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// The translation overlay's open-by-default setting, applied at each HUD
-/// appearance through the `hudVisible` funnel.
+/// appearance through `showHUD()`.
 @MainActor
 @Suite("AppModel overlay defaults")
 struct AppModelOverlayDefaultTests {
@@ -24,7 +24,7 @@ struct AppModelOverlayDefaultTests {
     func showingHUDOpensTranslationOverlayWhenDefaultOn() {
         let model = makeSUT(translationOpenByDefault: true)
 
-        model.hudVisible = true
+        model.showHUD()
 
         #expect(model.translationOverlayVisible, "the HUD appearance applies the open-by-default setting")
     }
@@ -33,7 +33,7 @@ struct AppModelOverlayDefaultTests {
     func showingHUDKeepsTranslationOverlayClosedWhenDefaultOff() {
         let model = makeSUT(translationOpenByDefault: false)
 
-        model.hudVisible = true
+        model.showHUD()
 
         #expect(!model.translationOverlayVisible, "the HUD appearance applies the closed-by-default setting")
     }
@@ -53,7 +53,7 @@ struct AppModelOverlayDefaultTests {
     @Test("toggling overlays from any-open closes both and the default does not reopen the translation overlay")
     func togglingOverlaysFromOpenClosesBothAndDefaultDoesNotReopen() {
         let model = makeSUT(translationOpenByDefault: true)
-        model.hudVisible = true
+        model.showHUD()
 
         model.toggleOverlays()
 
@@ -68,10 +68,10 @@ struct AppModelOverlayDefaultTests {
     @Test("hiding the HUD alone leaves a manually opened translation overlay open")
     func hidingHUDAloneLeavesTranslationOverlayOpen() {
         let model = makeSUT(translationOpenByDefault: false)
-        model.hudVisible = true
-        model.translationOverlayVisible = true
+        model.showHUD()
+        model.showTranslationOverlay()
 
-        model.hudVisible = false
+        model.hideHUD()
 
         #expect(model.translationOverlayVisible, "hiding the HUD never touches the translation overlay directly")
     }
@@ -79,11 +79,11 @@ struct AppModelOverlayDefaultTests {
     @Test("reshowing the HUD reapplies a closed-by-default setting over a manually opened overlay")
     func reshowingHUDReappliesClosedDefault() {
         let model = makeSUT(translationOpenByDefault: false)
-        model.hudVisible = true
-        model.translationOverlayVisible = true
-        model.hudVisible = false
+        model.showHUD()
+        model.showTranslationOverlay()
+        model.hideHUD()
 
-        model.hudVisible = true
+        model.showHUD()
 
         #expect(!model.translationOverlayVisible, "the next HUD appearance applies the default again")
     }
@@ -91,11 +91,11 @@ struct AppModelOverlayDefaultTests {
     @Test("reshowing the HUD reapplies an open-by-default setting over a manually closed overlay")
     func reshowingHUDReappliesOpenDefault() {
         let model = makeSUT(translationOpenByDefault: true)
-        model.hudVisible = true
-        model.translationOverlayVisible = false
-        model.hudVisible = false
+        model.showHUD()
+        model.hideTranslationOverlay()
+        model.hideHUD()
 
-        model.hudVisible = true
+        model.showHUD()
 
         #expect(model.translationOverlayVisible, "the next HUD appearance applies the default again")
     }
