@@ -53,6 +53,9 @@ struct DictionaryContentTests {
         #expect(DictionaryContent.romaji(for: entry(reb: "あっ")) == "a'")
         #expect(DictionaryContent.romaji(for: entry(reb: "っ")) == "'")
         #expect(DictionaryContent.romaji(for: entry(reb: "チェッ")) == "che'")
+        // A greeting reading takes its lexical spelling, not the bare
+        // conversion's mechanical one.
+        #expect(DictionaryContent.romaji(for: entry(reb: "こんにちは")) == "konnichiwa")
         // Kanji cannot convert — a kanji-string reading is not romaji-able.
         #expect(DictionaryContent.romaji(for: entry(reb: "漢字")) == nil)
     }

@@ -22,7 +22,7 @@ struct FavoritesLookupStateTests {
     }
 
     private let word = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 0
+        headword: "見る", reading: "みる", addedAt: 0
     )
 
     /// A flag the gated query sets from its detached task and the test polls
@@ -171,7 +171,7 @@ struct FavoritesLookupStateTests {
         let url = fixture.url
         let sut = FavoritesLookupState(lookup: JMDictLookup(resolveDatabase: { url }))
         let word = FavoriteWord(
-            headword: "尾", reading: "お", romaji: "o", addedAt: 0
+            headword: "尾", reading: "お", addedAt: 0
         )
 
         sut.toggle(word)
@@ -189,7 +189,7 @@ struct FavoritesLookupStateTests {
         let url = fixture.url
         let sut = FavoritesLookupState(lookup: JMDictLookup(resolveDatabase: { url }))
         let word = FavoriteWord(
-            headword: "あああああ", reading: "あああああ", romaji: "aaaaa", addedAt: 0
+            headword: "あああああ", reading: "あああああ", addedAt: 0
         )
 
         sut.toggle(word)

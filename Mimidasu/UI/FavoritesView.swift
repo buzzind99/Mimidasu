@@ -276,21 +276,25 @@ func favoritesWordRow<Extras: View, ResolvedContent: View>(
 /// The Favorites row's readings of a starred word — the divergences from the
 /// search row, spelled out once and shared by the view and its tests.
 ///
-/// The Favorites row reads a *stored* word, so every one of these is the
-/// stored truth rather than a derivation: the romaji is the snapshot taken
-/// when the word was starred, not a live transliteration.
+/// The Favorites row reads a *stored* word: the reading it shows is the
+/// stored one. Its romaji, though, is derived from that reading through
+/// the shared display entry — the same derivation the search row makes
+/// from an entry's reading — and the column behind Favorites search is
+/// rewritten from the reading when the file opens, so display and
+/// search spell a word alike instead of stranding the transliteration
+/// captured at star time.
 extension FavoriteWord {
     /// The reading the row shows, or nil when the word carries none. There
     /// is **no** kanji gate here: a kana-only favorite stores its reading as
-    /// its headword, and the row shows both — the stored truth. The search
-    /// row keeps its own gate, and sharing the rule would render a kana-only
-    /// favorite's kana twice.
+    /// its headword, and the row shows both. The search row keeps its own
+    /// gate, and sharing the rule would render a kana-only favorite's
+    /// kana twice.
     var rowReading: String? {
         reading
     }
 
-    /// The romaji line the row shows: the snapshot stored when the word was
-    /// starred. The search row derives its romaji live instead.
+    /// The romaji line the row shows: the word's computed romaji, derived
+    /// from its stored reading.
     var rowRomaji: String? {
         romaji
     }

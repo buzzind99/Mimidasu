@@ -47,10 +47,11 @@ enum DictionaryContent {
         return PitchPill(hatsuon: hatsuon, zoPatts: zo)
     }
 
-    /// Romaji line under the headword: kana→romaji over the reading; nil
-    /// when the reading is missing or unmappable (no line).
+    /// Romaji line under the headword: the reading's display romaji
+    /// (established lexical spellings included); nil when the reading
+    /// is missing or unmappable (no line).
     static func romaji(for entry: JMDictEntry) -> String? {
-        entry.reb.flatMap { reb in KanaRomaji.romaji(fromKana: reb) }
+        entry.reb.flatMap(ReadingRomaji.display(reading:))
     }
 
     /// Every tag of the stored comma-joined POS string, in stored order,

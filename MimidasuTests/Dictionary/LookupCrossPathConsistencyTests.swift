@@ -19,7 +19,7 @@ struct LookupCrossPathConsistencyTests {
     }
 
     private let word = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 0
+        headword: "見る", reading: "みる", addedAt: 0
     )
 
     @MainActor

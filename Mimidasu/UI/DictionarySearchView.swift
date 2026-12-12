@@ -407,7 +407,7 @@ private extension DictionarySearchView {
     /// never read by the lookup path, so the transient value stays zero.
     private func lookupWord(for hit: DictionarySearchHit) -> FavoriteWord? {
         hit.headword.map { headword in
-            FavoriteWord(headword: headword, reading: hit.reb, romaji: nil, addedAt: 0)
+            FavoriteWord(headword: headword, reading: hit.reb, addedAt: 0)
         }
     }
 
@@ -501,11 +501,13 @@ extension DictionarySearchHit {
         keb != nil ? reb : nil
     }
 
-    /// The romaji line, derived live from the entry's reading — the reason a
-    /// romaji query and a kana query land on a row that looks the same. The
-    /// Favorites row renders a stored snapshot instead.
+    /// The romaji line, derived live from the entry's reading through
+    /// the shared display entry — the reason a romaji query and a kana
+    /// query land on a row that looks the same. A starred word's romaji
+    /// derives from its stored reading through that same entry, so the
+    /// two modes spell a word alike.
     var rowRomaji: String? {
-        reb.flatMap { reading in KanaRomaji.romaji(fromKana: reading) }
+        reb.flatMap(ReadingRomaji.display(reading:))
     }
 
     /// The span lit up in the headword: the kanji writing when the kanji

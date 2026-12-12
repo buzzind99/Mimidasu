@@ -17,12 +17,12 @@ struct PendingRemovalCase: Sendable {
 private let pendingRemovalCases: [PendingRemovalCase] = [
     PendingRemovalCase(
         favorites: [
-            FavoriteWord(headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000),
-            FavoriteWord(headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001)
+            FavoriteWord(headword: "見る", reading: "みる", addedAt: 1000),
+            FavoriteWord(headword: "食べる", reading: "たべる", addedAt: 1001)
         ],
         query: "食べ",
         expanded: FavoriteWord(
-            headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001
+            headword: "食べる", reading: "たべる", addedAt: 1001
         ),
         removedHeadword: "食べる",
         visibleAfterRemoval: ["見る"],
@@ -30,9 +30,9 @@ private let pendingRemovalCases: [PendingRemovalCase] = [
     ),
     PendingRemovalCase(
         favorites: [
-            FavoriteWord(headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000),
-            FavoriteWord(headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001),
-            FavoriteWord(headword: "おい", reading: "おい", romaji: "oi", addedAt: 1002)
+            FavoriteWord(headword: "見る", reading: "みる", addedAt: 1000),
+            FavoriteWord(headword: "食べる", reading: "たべる", addedAt: 1001),
+            FavoriteWord(headword: "おい", reading: "おい", addedAt: 1002)
         ],
         query: "おい",
         expanded: nil,
@@ -50,13 +50,13 @@ private let pendingRemovalCases: [PendingRemovalCase] = [
 @Suite("FavoritesWindowState")
 struct FavoritesWindowStateTests {
     private static let miru = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000
+        headword: "見る", reading: "みる", addedAt: 1000
     )
     private static let taberu = FavoriteWord(
-        headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001
+        headword: "食べる", reading: "たべる", addedAt: 1001
     )
     private static let oi = FavoriteWord(
-        headword: "おい", reading: "おい", romaji: "oi", addedAt: 1002
+        headword: "おい", reading: "おい", addedAt: 1002
     )
 
     /// A lookup pointed at a database file that is not there — expanding a
@@ -191,7 +191,7 @@ struct FavoritesWindowStateTests {
         #expect(await pollUntil(timeout: 5) { state.debouncedQuery == "おい" }, "the live query lands before the mutation")
 
         model.favorites.add(FavoriteWord(
-            headword: "追い", reading: "おい", romaji: "oi", addedAt: 1003
+            headword: "追い", reading: "おい", addedAt: 1003
         ))
         state.favoritesChanged()
         #expect(state.results.map(\.headword) == ["追い", "おい"])

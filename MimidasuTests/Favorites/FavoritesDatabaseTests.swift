@@ -11,13 +11,26 @@ import Testing
 struct FavoritesDatabaseTests {
 
     private static let ko = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000
+        headword: "見る", reading: "みる", addedAt: 1000
     )
 
     private struct Fixture {
         let location: URL
         let database: FavoritesDatabase
         let cleanup: () -> Void
+    }
+
+    /// Writes a romaji spelling straight into the column through a raw
+    /// handle, the way a file written at star time by an older build
+    /// would carry it — bypassing `insert`, which binds the derived value.
+    private func stampStaleRomaji(location: URL, headword: String, romaji: String) throws {
+        let raw = try SQLiteDatabase.writable(path: location.path)
+        let statement = try raw.statement(
+            "UPDATE favorites SET romaji = :romaji WHERE headword = :headword"
+        )
+        statement.bind(romaji, at: 1)
+        statement.bind(headword, at: 2)
+        _ = try statement.step()
     }
 
     private func makeDatabase() -> Fixture {
@@ -106,5 +119,40 @@ struct FavoritesDatabaseTests {
 
         try blocker.execute("ROLLBACK")
         #expect(try fixture.database.all().count == 1)
+    }
+
+    @Test("opening rewrites stored romaji from the reading, greetings included")
+    func openHealsStoredRomaji() throws {
+        let fixture = makeDatabase()
+        defer { fixture.cleanup() }
+        try fixture.database.insert(
+            FavoriteWord(headword: "あっ", reading: "あっ", addedAt: 2000)
+        )
+        try fixture.database.insert(
+            FavoriteWord(headword: "今日は", reading: "こんにちは", addedAt: 2001)
+        )
+        try fixture.database.insert(
+            FavoriteWord(headword: "50%", reading: nil, addedAt: 2002)
+        )
+        // Stamp the spellings an older converter captured at star time,
+        // straight into the column.
+        try stampStaleRomaji(location: fixture.location, headword: "あっ", romaji: "atsu")
+        try stampStaleRomaji(location: fixture.location, headword: "今日は", romaji: "konnichiha")
+        try stampStaleRomaji(location: fixture.location, headword: "50%", romaji: "stale")
+
+        let reopened = FavoritesDatabase(location: fixture.location)
+
+        // Search reads the column, so finding the healed spelling — and
+        // no longer finding the stale one — is the heal observed where
+        // it matters; the row's computed romaji agrees.
+        #expect(try reopened.search("a'").map(\.headword) == ["あっ"])
+        #expect(try reopened.search("a'").first?.romaji == "a'")
+        #expect(try reopened.search("atsu").isEmpty)
+        #expect(try reopened.search("konnichiwa").map(\.headword) == ["今日は"])
+        #expect(try reopened.search("konnichiha").isEmpty)
+        // A row with no reading derives nothing: its stale spelling
+        // heals away rather than answering a search.
+        #expect(try reopened.search("stale").isEmpty)
+        #expect(try reopened.all().first { word in word.headword == "50%" }?.romaji == nil)
     }
 }

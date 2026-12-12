@@ -47,10 +47,9 @@ struct DictionaryWordRowTests {
 
     private func word(
         headword: String = "負ける",
-        reading: String? = "まける",
-        romaji: String? = "makeru"
+        reading: String? = "まける"
     ) -> FavoriteWord {
-        FavoriteWord(headword: headword, reading: reading, romaji: romaji, addedAt: 0)
+        FavoriteWord(headword: headword, reading: reading, addedAt: 0)
     }
 
     /// The search row as the search view builds it.
@@ -154,21 +153,26 @@ struct DictionaryWordRowTests {
 
     // MARK: - The romaji
 
-    @Test("the search row derives its romaji live; the favorites row shows the stored snapshot")
+    @Test("both rows derive their romaji from the reading, so the modes spell a word alike")
     func romajiSource() {
         // Derived from the entry's reading at render time.
         #expect(searchRow(hit(reb: "まける")).romaji == "makeru")
         // A stranded sokuon derives the glottal apostrophe live, like the
         // popover and the transcript.
         #expect(searchRow(hit(reb: "あっ")).romaji == "a'")
+        // A greeting reading takes its lexical spelling.
+        #expect(searchRow(hit(reb: "こんにちは")).romaji == "konnichiwa")
         // An unmappable reading drops the line.
         #expect(searchRow(hit(reb: nil)).romaji == nil)
 
-        // The favorites row renders the snapshot taken when the word was
-        // starred — a stale snapshot stays stale, which is the difference.
-        #expect(favoritesRow(word(romaji: "makeru")).romaji == "makeru")
-        #expect(favoritesRow(word(headword: "あっ", reading: "あっ", romaji: "atsu")).romaji == "atsu")
-        #expect(favoritesRow(word(romaji: nil)).romaji == nil)
+        // The favorites row derives the same romaji from the word's
+        // stored reading — never a snapshot from star time — so a word
+        // built from a stranded-sokuon reading spells "a'" here too,
+        // and a greeting spells its lexical form.
+        #expect(favoritesRow(word()).romaji == "makeru")
+        #expect(favoritesRow(word(headword: "あっ", reading: "あっ")).romaji == "a'")
+        #expect(favoritesRow(word(headword: "今日は", reading: "こんにちは")).romaji == "konnichiwa")
+        #expect(favoritesRow(word(reading: nil)).romaji == nil)
     }
 
     // MARK: - The headword and the controls

@@ -9,8 +9,15 @@ struct FavoriteWord: Identifiable, Equatable, Sendable {
     let headword: String
     /// The entry's kana reading (`reb`).
     let reading: String?
-    /// The reading transliterated for the row's mono sub-line.
-    let romaji: String?
+    /// The reading transliterated for the row's mono sub-line, derived
+    /// from the reading every time it is read — never a snapshot taken
+    /// when the word was starred, so a converter change reaches
+    /// already-starred words instead of stranding the spelling captured
+    /// at star time.
+    var romaji: String? {
+        reading.flatMap(ReadingRomaji.display(reading:))
+    }
+
     /// Epoch **milliseconds**, written once and never updated. Millisecond
     /// resolution keeps two stars made in the same second distinct, so the
     /// newest-first ordering never degrades to an alphabetical tiebreak
@@ -23,8 +30,8 @@ struct FavoriteWord: Identifiable, Equatable, Sendable {
     }
 
     /// A favorite being starred right now, built the one way every star site
-    /// builds it: the headword the star keys on, the entry's kana reading, its
-    /// romaji, and the epoch-millisecond stamp the newest-first ordering needs.
+    /// builds it: the headword the star keys on, the entry's kana reading,
+    /// and the epoch-millisecond stamp the newest-first ordering needs.
     ///
     /// Shared rather than written per site because the stamp is the part that
     /// goes quietly wrong — a favorite written with a second-resolution `addedAt`
@@ -34,7 +41,6 @@ struct FavoriteWord: Identifiable, Equatable, Sendable {
         FavoriteWord(
             headword: headword,
             reading: reading,
-            romaji: reading.flatMap(KanaRomaji.romaji(fromKana:)),
             addedAt: Int(Date.now.timeIntervalSince1970 * 1000)
         )
     }

@@ -422,9 +422,10 @@ final class ReadingAnnotator: @unchecked Sendable {
     }
 
     /// Surface + raw kana reading → final romaji/furigana: the
-    /// surfaceReadings → lexicalKana → spokenKana repairs, KanaRomaji
-    /// conversion, then the lexicalRomaji/particleRomaji overrides and the
-    /// standard kanji furigana rule. A nil reading self-transcribes
+    /// surfaceReadings → lexicalKana → spokenKana repairs, the display
+    /// conversion (`ReadingRomaji`, lexical spellings over bare kana),
+    /// then the particleRomaji override and the standard kanji furigana
+    /// rule. A nil reading self-transcribes
     /// (romaji = surface, furigana nil). Shared by all three emitters — the
     /// plain token, the numeral fusion, and the fragmentation pass — so a fused
     /// or split-off segment annotates exactly like a whole token instead of
@@ -444,10 +445,8 @@ final class ReadingAnnotator: @unchecked Sendable {
             reading = Self.surfaceReading(surface) ?? reading
         }
         reading = Self.lexicalKana[reading] ?? Self.spokenKana(reading)
-        var romaji = KanaRomaji.romaji(fromKana: reading) ?? surface
-        if let lexical = Self.lexicalRomaji[reading] {
-            romaji = lexical
-        } else if let particle = Self.particleRomaji[surface] {
+        var romaji = ReadingRomaji.display(reading: reading) ?? surface
+        if let particle = Self.particleRomaji[surface] {
             romaji = particle
         }
         return (romaji, Self.furigana(surface: surface, reading: reading))
@@ -589,18 +588,6 @@ final class ReadingAnnotator: @unchecked Sendable {
     /// Topic/directional/object particles read by function, not by their
     /// dictionary reading (は → "wa", not "ha").
     private static let particleRomaji = ["は": "wa", "へ": "e", "を": "o"]
-
-    /// Established spellings the kana conversion can't produce: the
-    /// greetings' fused particle (は → "ha" mechanically, "wa" by
-    /// convention; keyed by reading so the fused kanji forms 今日は and
-    /// 今晩は inherit it) and 抹茶's maccha → matcha. The conjunctions
-    /// では/それでは/または are single dictionary entries carrying their
-    /// etymological は, which is still spoken as the particle "wa" —
-    /// segmented で+は contexts reach the bare-particle override instead.
-    private static let lexicalRomaji = [
-        "こんにちは": "konnichiwa", "こんばんは": "konbanwa", "まっちゃ": "matcha",
-        "それでは": "soredewa", "では": "dewa", "または": "matawa"
-    ]
 
     /// Dictionary readings repaired to the spoken form, keyed by the entry's
     /// kana: 入口/入り口 carries the etymological いりくち but is spoken with

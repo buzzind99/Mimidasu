@@ -26,7 +26,10 @@ final class FavoritesDatabase: Sendable {
     private let state: Mutex<State>
     /// The statements `init` executes, in order, when it opens the file.
     /// Internal so the exact declarations can be exercised against a
-    /// throwaway connection, without copying their text.
+    /// throwaway connection, without copying their text. The `romaji`
+    /// column is a maintained cache, not a stored snapshot: `init`
+    /// rewrites it from each row's reading at open, and `insert` binds
+    /// the derived value, so schema and column stay as they are.
     static let schema = [
         """
         CREATE TABLE IF NOT EXISTS favorites (
@@ -54,6 +57,7 @@ final class FavoritesDatabase: Sendable {
             for statement in Self.schema {
                 try db.execute(statement)
             }
+            try Self.healRomaji(db)
             state = Mutex(.open(db))
         } catch {
             print("favorites: database unavailable at \(location.path): \(error)")
@@ -182,11 +186,43 @@ final class FavoritesDatabase: Sendable {
             words.append(FavoriteWord(
                 headword: headword,
                 reading: emptyToNil(statement.optionalText(1)),
-                romaji: emptyToNil(statement.optionalText(2)),
                 addedAt: statement.requiredInt(3)
             ))
         }
         return words
+    }
+
+    /// Rewrites the romaji cache from each row's reading, in one
+    /// transaction, before the instance opens for search: a spelling
+    /// captured by an older converter is replaced by the derivation the
+    /// row displays today, so SQL search over the column and the row's
+    /// computed romaji never disagree. Rows whose reading derives
+    /// nothing (absent or unmappable) heal to "" — the writer's spelling
+    /// of nil. A fault rolls the whole heal back and propagates into
+    /// `init`'s catch, which degrades the instance: heal failure means
+    /// degraded, never a half-healed file left for search to read.
+    private static func healRomaji(_ db: SQLiteDatabase) throws {
+        try db.transaction {
+            let select = try db.statement("SELECT headword, reading, romaji FROM favorites")
+            var stale: [(headword: String, romaji: String)] = []
+            while try select.step() {
+                guard let headword = select.optionalText(0) else { continue }
+                let reading = emptyToNil(select.optionalText(1))
+                let stored = emptyToNil(select.optionalText(2))
+                let derived = reading.flatMap(ReadingRomaji.display(reading:))
+                if derived != stored {
+                    stale.append((headword: headword, romaji: derived ?? ""))
+                }
+            }
+            for row in stale {
+                let update = try db.statement(
+                    "UPDATE favorites SET romaji = :romaji WHERE headword = :headword"
+                )
+                update.bind(row.romaji, at: 1)
+                update.bind(row.headword, at: 2)
+                _ = try update.step()
+            }
+        }
     }
 
     /// `SQLITE_OPEN_CREATE` and the schema allow NULL, but the writer stores

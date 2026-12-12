@@ -9,19 +9,19 @@ import Testing
 struct FavoritesSnapshotTests {
 
     private static let miru = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000
+        headword: "見る", reading: "みる", addedAt: 1000
     )
     private static let taberu = FavoriteWord(
-        headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001
+        headword: "食べる", reading: "たべる", addedAt: 1001
     )
     private static let arigatou = FavoriteWord(
-        headword: "有難う", reading: "ありがとう", romaji: "arigatou", addedAt: 1002
+        headword: "有難う", reading: "ありがとう", addedAt: 1002
     )
     private static let arigatouKana = FavoriteWord(
-        headword: "ありがとう", reading: "ありがとう", romaji: "arigatou", addedAt: 1003
+        headword: "ありがとう", reading: "ありがとう", addedAt: 1003
     )
     private static let coffee = FavoriteWord(
-        headword: "コーヒー", reading: "こーひー", romaji: "koohii", addedAt: 1004
+        headword: "コーヒー", reading: "こーひー", addedAt: 1004
     )
 
     private func snapshot(

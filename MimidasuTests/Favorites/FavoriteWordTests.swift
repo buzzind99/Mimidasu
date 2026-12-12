@@ -215,20 +215,20 @@ struct FavoriteWordTests {
     @Test("identity is the headword, so the list is keyed by word")
     func identityIsHeadword() {
         let word = FavoriteWord(
-            headword: "見る", reading: "みる", romaji: "miru", addedAt: 0
+            headword: "見る", reading: "みる", addedAt: 0
         )
 
         #expect(word.id == "見る")
     }
 
-    @Test("starring a stranded sokuon snapshots the glottal apostrophe")
+    @Test("romaji is derived from the reading, stranded sokuon included")
     func starredStrandedSokuon() {
         let word = FavoriteWord.starred(headword: "あっ", reading: "あっ")
 
         #expect(word.romaji == "a'")
     }
 
-    @Test("starring an unmappable reading snapshots no romaji")
+    @Test("an unmappable reading derives no romaji")
     func starredUnmappableReading() {
         let word = FavoriteWord.starred(headword: "漢", reading: "漢")
 

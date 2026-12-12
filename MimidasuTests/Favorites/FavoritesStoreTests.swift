@@ -11,32 +11,32 @@ import Testing
 struct FavoritesStoreTests {
 
     private static let miru = FavoriteWord(
-        headword: "見る", reading: "みる", romaji: "miru", addedAt: 1000
+        headword: "見る", reading: "みる", addedAt: 1000
     )
     private static let taberu = FavoriteWord(
-        headword: "食べる", reading: "たべる", romaji: "taberu", addedAt: 1001
+        headword: "食べる", reading: "たべる", addedAt: 1001
     )
     private static let ko = FavoriteWord(
-        headword: "50%", reading: nil, romaji: nil, addedAt: 1002
+        headword: "50%", reading: nil, addedAt: 1002
     )
     /// A word whose kanji spelling is what the user starred while the
     /// transcript spells it in kana — the reported miss.
     private static let arigatou = FavoriteWord(
-        headword: "有難う", reading: "ありがとう", romaji: "arigatou", addedAt: 1003
+        headword: "有難う", reading: "ありがとう", addedAt: 1003
     )
     private static let arigatouKana = FavoriteWord(
-        headword: "ありがとう", reading: "ありがとう", romaji: "arigatou", addedAt: 1004
+        headword: "ありがとう", reading: "ありがとう", addedAt: 1004
     )
     /// The reported counter-case: 置く must stay dark for this favorite, while
     /// a kana おい surface lights up. The two words share a reading and nothing
     /// else.
     private static let oi = FavoriteWord(
-        headword: "おい", reading: "おい", romaji: "oi", addedAt: 1005
+        headword: "おい", reading: "おい", addedAt: 1005
     )
     /// Carries the one character a user can type that would otherwise match
     /// every row.
     private static let underscored = FavoriteWord(
-        headword: "A_B", reading: nil, romaji: nil, addedAt: 1006
+        headword: "A_B", reading: nil, addedAt: 1006
     )
 
     /// A fresh temp directory, the store file inside it, and the closure that
@@ -110,7 +110,7 @@ struct FavoritesStoreTests {
         defer { cleanup() }
         let store = FavoritesStore(location: location)
         store.add(
-            FavoriteWord(headword: "ｺｰﾋｰ", reading: nil, romaji: nil, addedAt: 1)
+            FavoriteWord(headword: "ｺｰﾋｰ", reading: nil, addedAt: 1)
         )
 
         let outcome = store.remove(headword: "コーヒー")
@@ -278,8 +278,8 @@ struct FavoritesStoreTests {
         defer { cleanup() }
         let store = FavoritesStore(location: location)
 
-        store.add(FavoriteWord(headword: "そら", reading: nil, romaji: nil, addedAt: 500))
-        store.add(FavoriteWord(headword: "あめ", reading: nil, romaji: nil, addedAt: 500))
+        store.add(FavoriteWord(headword: "そら", reading: nil, addedAt: 500))
+        store.add(FavoriteWord(headword: "あめ", reading: nil, addedAt: 500))
 
         #expect(store.snapshot.rows.map(\.headword) == ["あめ", "そら"])
         #expect(FavoritesStore(location: location).snapshot.rows.map(\.headword) == ["あめ", "そら"])
@@ -311,7 +311,7 @@ struct FavoritesStoreTests {
         // Seeded straight into the file: a ghost row carrying a real reading —
         // the shape an older writer leaves — next to one healthy row.
         let seeder = FavoritesDatabase(location: location)
-        try seeder.insert(FavoriteWord(headword: "", reading: "みる", romaji: "miru", addedAt: 999))
+        try seeder.insert(FavoriteWord(headword: "", reading: "みる", addedAt: 999))
         try seeder.insert(Self.miru)
 
         let store = FavoritesStore(location: location)
@@ -334,7 +334,7 @@ struct FavoritesStoreTests {
         // writer: the load-time sweep already ran, so only the search filter
         // stands between this row and the list.
         let seeder = FavoritesDatabase(location: location)
-        try seeder.insert(FavoriteWord(headword: "", reading: "みる", romaji: "miru", addedAt: 999))
+        try seeder.insert(FavoriteWord(headword: "", reading: "みる", addedAt: 999))
 
         #expect(store.search("みる") == [Self.miru])
     }
@@ -409,7 +409,7 @@ struct FavoritesStoreTests {
         let before = store.snapshot
 
         let outcome = store.add(
-            FavoriteWord(headword: "overflow", reading: nil, romaji: nil, addedAt: 99999)
+            FavoriteWord(headword: "overflow", reading: nil, addedAt: 99999)
         )
 
         #expect(outcome == .limitReached)
@@ -439,7 +439,7 @@ extension FavoritesStoreTests {
         let store = FavoritesStore(location: location)
 
         let outcome = store.add(
-            FavoriteWord(headword: "", reading: nil, romaji: nil, addedAt: 0)
+            FavoriteWord(headword: "", reading: nil, addedAt: 0)
         )
 
         #expect(outcome == .failed)
@@ -463,8 +463,8 @@ extension FavoritesStoreTests {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
         let store = FavoritesStore(location: location)
-        store.add(FavoriteWord(headword: decomposedRing, reading: nil, romaji: nil, addedAt: 500))
-        store.add(FavoriteWord(headword: umlaut, reading: nil, romaji: nil, addedAt: 500))
+        store.add(FavoriteWord(headword: decomposedRing, reading: nil, addedAt: 500))
+        store.add(FavoriteWord(headword: umlaut, reading: nil, addedAt: 500))
 
         #expect(umlaut < decomposedRing)
         #expect(store.snapshot.rows.map(\.headword) == [decomposedRing, umlaut])
@@ -599,7 +599,7 @@ extension FavoritesStoreTests {
         let before = store.snapshot
 
         let outcome = store.add(
-            FavoriteWord(headword: "overflow", reading: nil, romaji: nil, addedAt: 99999)
+            FavoriteWord(headword: "overflow", reading: nil, addedAt: 99999)
         )
 
         #expect(outcome == .limitReached)

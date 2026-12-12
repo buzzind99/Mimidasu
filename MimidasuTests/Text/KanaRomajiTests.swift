@@ -222,6 +222,28 @@ struct KanaRomajiTests {
         #expect(KanaRomaji.romaji(fromKana: "こんにちは") == "konnichiha")
     }
 
+    // MARK: - Display romaji
+
+    /// The display entry layers the reading-keyed lexical spellings
+    /// over the bare conversion above: greetings spell their fused
+    /// particle, 抹茶 spells its established form, and everything else
+    /// — a stranded sokuon included — converts as the converter does.
+    @Test("display romaji layers lexical spellings over the conversion", arguments: [
+        ("こんにちは", "konnichiwa"),
+        ("こんばんは", "konbanwa"),
+        ("まっちゃ", "matcha"),
+        ("あっ", "a'"),
+        ("まける", "makeru")
+    ])
+    func displayRomaji(reading: String, expected: String) {
+        #expect(ReadingRomaji.display(reading: reading) == expected)
+    }
+
+    @Test("display romaji is nil for an empty reading")
+    func displayRomajiEmptyReading() {
+        #expect(ReadingRomaji.display(reading: "") == nil)
+    }
+
     // MARK: - Historical voiced kana
 
     @Test("voices づ and ぢ in words", arguments: [

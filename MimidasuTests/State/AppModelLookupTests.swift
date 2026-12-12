@@ -345,7 +345,7 @@ final class AppModelLookupTests {
     func pillStarProbeReadsLead() {
         let model = makeModel()
         model.favorites.add(
-            FavoriteWord(headword: "雨", reading: "あめ", romaji: "ame", addedAt: 1)
+            FavoriteWord(headword: "雨", reading: "あめ", addedAt: 1)
         )
 
         // Both entries share the matched あめ reading; only the lead differs.
