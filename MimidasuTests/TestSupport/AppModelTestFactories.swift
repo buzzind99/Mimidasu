@@ -12,6 +12,7 @@ import Foundation
 func makeIdleModel(
     suite: String,
     translationSettings: TranslationSettings? = nil,
+    overlaySettings: OverlaySettings? = nil,
     asrModelSettings: ASRModelSettings? = nil,
     favorites: FavoritesStore? = nil,
     archive: ArchiveStore? = nil,
@@ -28,6 +29,7 @@ func makeIdleModel(
 ) -> AppModel {
     AppModel(
         translationSettings: translationSettings ?? isolatedTranslationSettings(suite: suite),
+        overlaySettings: overlaySettings ?? isolatedOverlaySettings(suite: suite),
         asrModelSettings: asrModelSettings ?? isolatedASRModelSettings(suite: suite),
         favorites: favorites ?? isolatedFavorites(),
         archive: archive ?? isolatedArchive(),

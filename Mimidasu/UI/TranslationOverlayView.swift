@@ -94,7 +94,7 @@ struct TranslationOverlayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .cardSurface(
                 radius: 12,
-                fill: .black.opacity(0.62),
+                fill: .black.opacity(model.overlaySettings.backgroundOpacity),
                 stroke: .white.opacity(panel.locked ? 0.08 : 0.35)
             )
             .frame(minWidth: 280, minHeight: 200)
@@ -102,6 +102,9 @@ struct TranslationOverlayView: View {
             .overlay(alignment: .trailing) {
                 jumpButtons(proxy: proxy)
                     .padding(.trailing, 10)
+            }
+            .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
+                panel.alphaValue = CGFloat(newPanelOpacity)
             }
         }
     }

@@ -243,19 +243,21 @@ struct AppModelTests {
 
     // MARK: - HUD & overlay visibility
 
-    @Test("HUD visibility never changes the translation overlay's visibility")
-    func hudVisibilityKeepsOverlayVisibility() async {
+    @Test("showing the HUD applies the translation-open default; hiding it leaves the overlay alone")
+    func hudVisibilityAppliesTranslationOpenDefault() async {
         let model = await makeSUT()
         model.translationOverlayVisible = true
 
         model.hudVisible = true
-        #expect(model.translationOverlayVisible, "showing the HUD leaves the overlay alone")
+        #expect(!model.translationOverlayVisible, "showing the HUD applies the closed-by-default setting")
+
+        model.translationOverlayVisible = true
 
         model.hudVisible = false
         #expect(model.translationOverlayVisible, "hiding the HUD leaves the overlay visible")
 
         model.hudVisible = true
-        #expect(model.translationOverlayVisible, "re-showing the HUD still leaves the overlay visible")
+        #expect(!model.translationOverlayVisible, "re-showing the HUD re-applies the default")
     }
 
     @Test("flipping hudVisible posts the HUD visibility notification")

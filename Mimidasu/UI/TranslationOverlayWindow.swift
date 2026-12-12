@@ -45,7 +45,48 @@ final class TranslationOverlayWindowController {
         if !(panel.contentView is TranslationOverlayHostingView) {
             installContent(in: panel)
         }
+        applySavedDefaults(to: panel)
         panel.orderFrontRegardless()
+    }
+
+    /// Applies the saved translation-overlay defaults (opacity, lock, size,
+    /// anchored origin) to the panel before it appears. Reads only — a
+    /// live panel's later moves and resizes never write back to the
+    /// settings. Falls back to the constant defaults while no model is
+    /// bound. The origin is computed from the final size set here.
+    private func applySavedDefaults(to panel: TranslationOverlayPanel) {
+        let overlay = model?.overlaySettings
+        panel.alphaValue = CGFloat(overlay?.panelOpacity ?? OverlaySettings.panelOpacityDefault)
+        panel.locked = overlay?.translationLockedByDefault ?? OverlaySettings.translationLockedDefault
+
+        var frame = panel.frame
+        frame.size = CGSize(
+            width: CGFloat(overlay?.translationWidth ?? OverlaySettings.translationWidthDefault),
+            height: CGFloat(overlay?.translationHeight ?? OverlaySettings.translationHeightDefault)
+        )
+        panel.setFrame(frame, display: true, animate: false)
+
+        let anchor = overlay?.translationAnchor ?? OverlaySettings.translationAnchorDefault
+        let offset = CGPoint(
+            x: CGFloat(overlay?.translationOffsetX ?? OverlaySettings.translationOffsetXDefault),
+            y: CGFloat(overlay?.translationOffsetY ?? OverlaySettings.translationOffsetYDefault)
+        )
+        let placed = OverlayPlacement.frame(
+            visibleFrame: Self.visibleFrame(for: panel),
+            size: panel.frame.size,
+            anchor: anchor,
+            offset: offset
+        )
+        panel.setFrameOrigin(placed.origin)
+    }
+
+    /// The placement surface: the main screen's visible frame, then the
+    /// panel's own screen, then the first screen, then a fixed fallback.
+    private static func visibleFrame(for panel: TranslationOverlayPanel) -> CGRect {
+        NSScreen.main?.visibleFrame
+            ?? panel.screen?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
     // MARK: - Panel
@@ -64,13 +105,8 @@ final class TranslationOverlayWindowController {
         panel.hasShadow = true
         panel.ignoresMouseEvents = false
         panel.isReleasedWhenClosed = false
-
-        // Bottom-trailing of the visible screen, clear of the
-        // bottom-centered subtitle HUD.
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        panel.setFrameOrigin(
-            NSPoint(x: screen.maxX - panel.frame.width - 24, y: screen.minY + 90)
-        )
+        // No placement here: the panel is positioned at show time from the
+        // saved overlay defaults (see `applySavedDefaults`).
         installContent(in: panel)
         self.panel = panel
         return panel

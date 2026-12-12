@@ -39,11 +39,14 @@ struct HUDView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .cardSurface(
             radius: 12,
-            fill: .black.opacity(0.62),
+            fill: .black.opacity(model.overlaySettings.backgroundOpacity),
             stroke: .white.opacity(panel.locked ? 0.08 : 0.35)
         )
         .frame(minWidth: 360, minHeight: 170)
         .overlay(alignment: .topTrailing) { headerButtons }
+        .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
+            panel.alphaValue = CGFloat(newPanelOpacity)
+        }
     }
 
     /// Top-trailing cluster: padlock beside a trailing column of the close

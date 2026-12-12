@@ -68,12 +68,20 @@ final class AppModel {
     var modelURL: URL?
     /// Floating subtitle overlay, shown/hidden from the sidebar's overlay
     /// button, the HUD's own close button, or the translation overlay's
-    /// subtitle button; not persisted (starts hidden each launch).
-    /// Independent of `translationOverlayVisible`, and each flip posts
-    /// `.mimidasuHUDVisibilityDidChange`.
+    /// subtitle button; not persisted (starts hidden each launch). Each
+    /// appearance sets `translationOverlayVisible` from
+    /// `overlaySettings.translationOpenByDefault` before posting
+    /// `.mimidasuHUDVisibilityDidChange` — every show path (sidebar toggle,
+    /// either overlay's HUD toggle) writes this var, so this one funnel
+    /// covers them all. In-session toggles never rewrite that default, and
+    /// hiding the HUD leaves the translation overlay's state untouched.
+    /// Each flip posts `.mimidasuHUDVisibilityDidChange`.
     var hudVisible = false {
         didSet {
             guard hudVisible != oldValue else { return }
+            if hudVisible {
+                translationOverlayVisible = overlaySettings.translationOpenByDefault
+            }
             NotificationCenter.default.post(name: .mimidasuHUDVisibilityDidChange, object: self)
         }
     }
@@ -82,7 +90,9 @@ final class AppModel {
     /// of every finalized translation. Shown/hidden from the HUD's translate
     /// button, the overlay's own close button, or the sidebar's overlay
     /// master switch (which closes it); not persisted (starts hidden each
-    /// launch). Each flip posts `.mimidasuTranslationOverlayVisibilityDidChange`.
+    /// launch, then follows `overlaySettings.translationOpenByDefault` at
+    /// each HUD appearance — see `hudVisible`). Each flip posts
+    /// `.mimidasuTranslationOverlayVisibilityDidChange`.
     var translationOverlayVisible = false {
         didSet {
             guard translationOverlayVisible != oldValue else { return }
@@ -175,6 +185,12 @@ final class AppModel {
     /// Keys stay in `SecureKeyStoring` and are read on demand (engine
     /// construction, connection tests).
     let translationSettings: TranslationSettings
+    /// Per-panel saved overlay defaults (each panel's size, anchor, offset,
+    /// and locked-by-default, plus the translation panel's
+    /// open-by-default) and the shared panel/background opacities. Read
+    /// when a panel appears; the opacities also apply live while it is
+    /// shown.
+    let overlaySettings: OverlaySettings
     /// Runtime-discovered translation-target catalog (`LanguageAvailability`
     /// probe), refreshed by Settings on open; the TARGET LANGUAGE picker
     /// reads it.
@@ -349,6 +365,7 @@ final class AppModel {
             (LivePartialState, LatencyState, AudioLevelState, TranslationQueue) -> SessionController
         )? = nil,
         translationSettings: TranslationSettings? = nil,
+        overlaySettings: OverlaySettings? = nil,
         asrModelSettings: ASRModelSettings? = nil,
         favorites: FavoritesStore? = nil,
         archive: ArchiveStore? = nil,
@@ -372,6 +389,7 @@ final class AppModel {
         willTerminateNotifications: NotificationCenter = .default
     ) {
         self.translationSettings = translationSettings ?? TranslationSettings()
+        self.overlaySettings = overlaySettings ?? OverlaySettings()
         self.asrModelSettings = asrModelSettings ?? ASRModelSettings()
         self.favorites = favorites ?? FavoritesStore()
         self.archive = archive ?? ArchiveStore()

@@ -40,7 +40,54 @@ final class HUDWindowController {
         if !(panel.contentView is HUDHostingView) {
             installContent(in: panel)
         }
+        applySavedDefaults(to: panel)
         panel.orderFrontRegardless()
+    }
+
+    /// Applies the saved HUD defaults (opacity, lock, width, anchored
+    /// origin) to the panel before it appears. Reads only — a live panel's
+    /// later moves and resizes never write back to the settings. Falls
+    /// back to the constant defaults while no model is bound. The origin
+    /// is computed from the final size, after the width-driven refit
+    /// settles the height.
+    private func applySavedDefaults(to panel: HUDPanel) {
+        let overlay = model?.overlaySettings
+        panel.alphaValue = CGFloat(overlay?.panelOpacity ?? OverlaySettings.panelOpacityDefault)
+        panel.locked = overlay?.hudLockedByDefault ?? OverlaySettings.hudLockedDefault
+
+        var frame = panel.frame
+        frame.size.width = CGFloat(overlay?.hudWidth ?? OverlaySettings.hudWidthDefault)
+        panel.setFrame(frame, display: true, animate: false)
+        // Cap the refit against the placement screen, not the panel's own
+        // screen: while ordered out the panel may have no screen yet, or
+        // a stale one from a since-disconnected display.
+        let visibleFrame = Self.visibleFrame(for: panel)
+        let hostingView = panel.contentView as? HUDHostingView
+        hostingView?.placementHeightCap = visibleFrame.height
+        hostingView?.refitHeight()
+        hostingView?.placementHeightCap = nil
+
+        let anchor = overlay?.hudAnchor ?? OverlaySettings.hudAnchorDefault
+        let offset = CGPoint(
+            x: CGFloat(overlay?.hudOffsetX ?? OverlaySettings.hudOffsetXDefault),
+            y: CGFloat(overlay?.hudOffsetY ?? OverlaySettings.hudOffsetYDefault)
+        )
+        let placed = OverlayPlacement.frame(
+            visibleFrame: visibleFrame,
+            size: panel.frame.size,
+            anchor: anchor,
+            offset: offset
+        )
+        panel.setFrameOrigin(placed.origin)
+    }
+
+    /// The placement surface: the main screen's visible frame, then the
+    /// panel's own screen, then the first screen, then a fixed fallback.
+    private static func visibleFrame(for panel: HUDPanel) -> CGRect {
+        NSScreen.main?.visibleFrame
+            ?? panel.screen?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
     // MARK: - Panel
@@ -59,12 +106,8 @@ final class HUDWindowController {
         panel.hasShadow = true
         panel.ignoresMouseEvents = false
         panel.isReleasedWhenClosed = false
-        panel.center()
-
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        panel.setFrameOrigin(
-            NSPoint(x: screen.midX - panel.frame.width / 2, y: screen.minY + 90)
-        )
+        // No placement here: the panel is positioned at show time from the
+        // saved overlay defaults (see `applySavedDefaults`).
         installContent(in: panel)
         self.panel = panel
         return panel
@@ -112,6 +155,12 @@ final class HUDHostingView: NSHostingView<HUDView> {
     /// Builds a fixed-width measurement copy of the HUD content so the
     /// fully-wrapped ideal height can be computed offscreen.
     var makeMeasureRoot: ((CGFloat) -> HUDView)?
+
+    /// One-shot height cap for the apply-at-show refit: the placement
+    /// screen's height, which the panel's own screen may not reflect
+    /// while ordered out. Nil (the steady state) caps against the
+    /// panel's live screen instead.
+    var placementHeightCap: CGFloat?
 
     private var measureHost: NSHostingView<HUDView>?
 
@@ -168,8 +217,8 @@ final class HUDHostingView: NSHostingView<HUDView> {
         }
         guard let measureHost else { return }
         var ideal = measureHost.fittingSize.height
-        if let screenHeight = panel.screen?.visibleFrame.height {
-            ideal = min(ideal, screenHeight)
+        if let capHeight = placementHeightCap ?? panel.screen?.visibleFrame.height {
+            ideal = min(ideal, capHeight)
         }
         guard abs(panel.frame.height - ideal) > 1 else { return }
         var frame = panel.frame
