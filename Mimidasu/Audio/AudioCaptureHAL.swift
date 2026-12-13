@@ -1,6 +1,17 @@
 import CoreAudio
 import Foundation
+import OSLog
 import Synchronization
+
+private let captureLog = Logger(subsystem: "mimidasu.app", category: "capture")
+
+/// DEBUG-only diagnostic line for the capture HAL.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        captureLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 /// Owns the Core Audio objects behind `SystemAudioCapture` — the process tap,
 /// the private aggregate device, the IO proc, and their property listeners —
@@ -43,16 +54,24 @@ final class AudioCaptureHAL: @unchecked Sendable {
 
     // MARK: - Ownership
 
-    func trackTap(_ id: AudioObjectID) {
-        live.withLock { current in current.tapID = id }
-    }
-
-    func trackAggregate(_ id: AudioDeviceID) {
-        live.withLock { current in current.aggregateID = id }
-    }
-
-    func trackIOProc(_ id: AudioDeviceIOProcID) {
-        live.withLock { current in current.ioProcID = id }
+    /// Records each HAL object as `start()` creates it, so a failed start
+    /// unwinds exactly what was built. Any subset may be recorded per call.
+    func track(
+        tap: AudioObjectID? = nil,
+        aggregate: AudioDeviceID? = nil,
+        ioProc: AudioDeviceIOProcID? = nil
+    ) {
+        live.withLock { current in
+            if let tap {
+                current.tapID = tap
+            }
+            if let aggregate {
+                current.aggregateID = aggregate
+            }
+            if let ioProc {
+                current.ioProcID = ioProc
+            }
+        }
     }
 
     func storeTapFormat(_ asbd: AudioStreamBasicDescription) {
@@ -115,26 +134,17 @@ final class AudioCaptureHAL: @unchecked Sendable {
         _ status: OSStatus, selector: AudioObjectPropertySelector
     ) {
         guard status != noErr else { return }
-        #if DEBUG
-            print("[capture] property listener '\(selector)' registration failed: \(status)")
-        #endif
+        debugLog("[capture] property listener '\(selector)' registration failed: \(status)")
     }
 
     private func registerFormatListener(tap: AudioObjectID, queue: DispatchQueue) {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyFormat,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let registered = makeListener(
+            for: tap, selector: kAudioTapPropertyFormat, queue: queue
+        ) { [weak self] in
             guard let self, let asbd = try? ProcessTapFactory.tapFormat(of: tap) else { return }
             tapFormat.withLock { value in value = asbd }
         }
-        let status = AudioObjectAddPropertyListenerBlock(tap, &address, queue, block)
-        checkListenerStatus(status, selector: kAudioTapPropertyFormat)
-        live.withLock { current in
-            current.formatListener = PropertyListener(address: address, block: block)
-        }
+        live.withLock { current in current.formatListener = registered }
     }
 
     static func deviceDiedError(_ description: String) -> NSError {
@@ -184,12 +194,21 @@ final class AudioCaptureHAL: @unchecked Sendable {
 
     // MARK: - Teardown
 
+    /// The teardown prefix both paths share: claim the live objects as a
+    /// unit, silence the tap format, and remove the listeners (immediate —
+    /// cheap, and must match the registration queue). Nil when no rig is
+    /// up. What differs after the claim is only where the destroy runs.
+    private func claimAndSilence(on queue: DispatchQueue) -> HALHandles? {
+        guard let claimed = claimLiveObjects() else { return nil }
+        tapFormat.withLock { value in value = nil }
+        removeListeners(claimed, queue: queue)
+        return claimed
+    }
+
     /// Synchronous teardown for callers already off their critical thread
     /// (the listener queue) and for `start()`'s failure arms.
     func teardownBlocking(on queue: DispatchQueue) {
-        guard let claimed = claimLiveObjects() else { return }
-        tapFormat.withLock { value in value = nil }
-        removeListeners(claimed, queue: queue)
+        guard let claimed = claimAndSilence(on: queue) else { return }
         Self.destroy(
             tap: claimed.tapID, aggregate: claimed.aggregateID, ioProc: claimed.ioProcID
         )
@@ -197,12 +216,9 @@ final class AudioCaptureHAL: @unchecked Sendable {
 
     /// `stop()`'s and `deinit`'s path: claim synchronously, then destroy off
     /// the caller thread because `AudioDeviceStop` can block an IO period.
-    /// Listener removal is immediate (cheap, and must match the registration
-    /// queue); only the Sendable HAL object IDs cross into the detached task.
+    /// Only the Sendable HAL object IDs cross into the detached task.
     func teardownDetached(on queue: DispatchQueue) {
-        guard let claimed = claimLiveObjects() else { return }
-        tapFormat.withLock { value in value = nil }
-        removeListeners(claimed, queue: queue)
+        guard let claimed = claimAndSilence(on: queue) else { return }
         let tap = claimed.tapID
         let aggregate = claimed.aggregateID
         let ioProc = claimed.ioProcID

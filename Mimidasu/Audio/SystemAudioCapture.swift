@@ -1,7 +1,18 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import OSLog
 import Synchronization
+
+private let captureLog = Logger(subsystem: "mimidasu.app", category: "capture")
+
+/// DEBUG-only diagnostic line for the capture pipeline.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        captureLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 /// Emitted mono 16 kHz chunk (160 ms = 2,560 samples). `samples` is a value
 /// type; safe to hand across queues.
@@ -126,7 +137,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     /// Target rate for the ASR mono chunks. The tap delivers the system mix at
     /// the output device's native rate (nominally 48 kHz); conversion to this
     /// rate happens locally (AVAudioConverter), where its quality is controlled.
-    static let outputSampleRate: Double = 16000
+    static let outputSampleRate: Double = AudioSpec.sampleRate
     static let chunkSamples = Int(outputSampleRate * 0.16)
     /// Bound on `drain`'s converter passes. A healthy converter needs one or
     /// two; a pathological one reporting `.haveData` with zero frames forever
@@ -192,13 +203,13 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
             // Whole-system mix minus Mimidasu itself.
             let exclusions = try [NSNumber(value: ProcessTapFactory.currentProcessObject())]
             let tap = try ProcessTapFactory.createTap(excluding: exclusions)
-            halRig.trackTap(tap.objectID)
+            halRig.track(tap: tap.objectID)
 
             let asbd = try ProcessTapFactory.tapFormat(of: tap.objectID)
             halRig.storeTapFormat(asbd)
 
             let aggregate = try ProcessTapFactory.createAggregateDevice(for: tap)
-            halRig.trackAggregate(aggregate)
+            halRig.track(aggregate: aggregate)
 
             // The block is Block_copy'd and outlives this call, so it reaches
             // the capture through a weak box — no retain cycle with the stored
@@ -221,7 +232,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
                 }
                 throw CaptureError.setupFailed("AudioDeviceCreateIOProcIDWithBlock: \(procStatus)")
             }
-            halRig.trackIOProc(procID)
+            halRig.track(ioProc: procID)
 
             halRig.registerListeners(
                 aggregate: aggregate, tap: tap.objectID, queue: listenerQueue
@@ -242,21 +253,33 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
             current.isRunning = true
             current.isPaused = false
         }
-        #if DEBUG
-            let rate = halRig.currentTapFormat?.mSampleRate ?? 0
-            print("[capture] process-tap system-audio IO started (tap format: \(rate) Hz, target: 16 kHz mono out)")
-        #endif
+        let rate = halRig.currentTapFormat?.mSampleRate ?? 0
+        debugLog("[capture] process-tap system-audio IO started (tap format: \(rate) Hz, target: 16 kHz mono out)")
     }
 
-    func stop() {
-        let wasRunning = state.withLock { current -> Bool in
-            guard current.isRunning else { return false }
-            current.isRunning = false
-            current.isPaused = false
+    /// The one fence every capture stop arm raises under the state lock:
+    /// a suspended fence (`paused: true`) only marks the capture paused, a
+    /// full fence also marks it not running. Both drop the partial-chunk
+    /// accumulator. Returns false when the capture was not in the state the
+    /// fence requires (not running, or already paused for a pause fence).
+    private func fenceCapture(paused: Bool) -> Bool {
+        state.withLock { current -> Bool in
+            if paused {
+                guard current.isRunning, !current.isPaused else { return false }
+                current.isPaused = true
+            } else {
+                guard current.isRunning else { return false }
+                current.isRunning = false
+                current.isPaused = false
+            }
             current.accumulated.removeAll(keepingCapacity: true)
             current.accumulatedStart = 0
             return true
         }
+    }
+
+    func stop() {
+        let wasRunning = fenceCapture(paused: false)
         guard wasRunning else { return }
 
         // `AudioDeviceStop` waits for in-flight IO blocks to drain, so the
@@ -273,13 +296,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     /// aggregate, IOProc, listeners, and resampler caches all stay alive for
     /// `resume()` — no HAL rebuild.
     func pause() async {
-        let wasLive = state.withLock { current -> Bool in
-            guard current.isRunning, !current.isPaused else { return false }
-            current.isPaused = true
-            current.accumulated.removeAll(keepingCapacity: true)
-            current.accumulatedStart = 0
-            return true
-        }
+        let wasLive = fenceCapture(paused: true)
         guard wasLive else { return }
         await halRig.stopIO()
     }
@@ -322,14 +339,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     /// Forwards to the internal seam — tests drive `handleDeviceDied`
     /// directly instead of constructing HAL objects.
     func handleDeviceDied(_ error: Error) {
-        let wasRunning = state.withLock { current -> Bool in
-            guard current.isRunning else { return false }
-            current.isRunning = false
-            current.isPaused = false
-            current.accumulated.removeAll(keepingCapacity: true)
-            current.accumulatedStart = 0
-            return true
-        }
+        let wasRunning = fenceCapture(paused: false)
         guard wasRunning else { return }
         // Already off the main actor (listener queue / test thread), so the
         // HAL drain can run inline.
@@ -411,18 +421,18 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
 
     // MARK: - Resample (primary path: taps deliver the native 48 kHz mix)
 
-    private lazy var outputFormat: AVAudioFormat = .init(
+    private lazy var outputFormat: AVAudioFormat? = .init(
         standardFormatWithSampleRate: Self.outputSampleRate, channels: 1
-    )!
+    )
 
     private func resample(_ mono: [Float], from rate: Double) -> [Float]? {
         if resampler.converterRate != rate {
-            guard let inFormat = AVAudioFormat(
-                standardFormatWithSampleRate: rate, channels: 1
-            ),
-                let newConverter = AVAudioConverter(from: inFormat, to: outputFormat)
+            guard let inFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+                  let outputFormat,
+                  let newConverter = AVAudioConverter(from: inFormat, to: outputFormat)
             else {
-                print("AVAudioConverter creation failed: \(rate) → \(outputFormat)")
+                let formatText = outputFormat.map { format in "\(format)" } ?? "nil"
+                debugLog("AVAudioConverter creation failed: \(rate) → \(formatText)")
                 return nil
             }
             resampler.converter = newConverter
@@ -436,7 +446,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         else { return nil }
 
         if resampler.inBuffer == nil
-            || resampler.inBuffer!.frameCapacity < AVAudioFrameCount(mono.count)
+            || (resampler.inBuffer?.frameCapacity ?? 0) < AVAudioFrameCount(mono.count)
         {
             resampler.inBuffer = AVAudioPCMBuffer(
                 pcmFormat: inFormat, frameCapacity: AVAudioFrameCount(mono.count)
@@ -447,7 +457,9 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         inBuffer.frameLength = AVAudioFrameCount(mono.count)
         if let dst = inBuffer.floatChannelData?[0] {
             mono.withUnsafeBufferPointer { src in
-                dst.update(from: src.baseAddress!, count: mono.count)
+                if let baseAddress = src.baseAddress {
+                    dst.update(from: baseAddress, count: mono.count)
+                }
             }
         }
 
@@ -457,8 +469,9 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         // or the tail of each callback's samples would be clipped.
         let ratio = Self.outputSampleRate / rate
         let outCapacity = AVAudioFrameCount(Double(mono.count) * ratio) + AVAudioFrameCount(mono.count) + 32
+        guard let outputFormat else { return nil }
         if resampler.outBuffer == nil
-            || resampler.outBuffer!.frameCapacity < outCapacity
+            || (resampler.outBuffer?.frameCapacity ?? 0) < outCapacity
         {
             resampler.outBuffer = AVAudioPCMBuffer(
                 pcmFormat: outputFormat, frameCapacity: outCapacity
@@ -514,11 +527,9 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
             let n = Int(output.frameLength)
             samples.append(contentsOf: UnsafeBufferPointer(start: src, count: n))
         } while status == .haveData && passes < Self.maxDrainPasses
-        #if DEBUG
-            if status == .haveData {
-                print("[capture] converter drain hit the \(Self.maxDrainPasses)-pass cap; truncating this callback")
-            }
-        #endif
+        if status == .haveData {
+            debugLog("[capture] converter drain hit the \(Self.maxDrainPasses)-pass cap; truncating this callback")
+        }
         return samples
     }
 

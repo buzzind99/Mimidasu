@@ -1,4 +1,15 @@
 import CoreAudio
+import OSLog
+
+private let captureLog = Logger(subsystem: "mimidasu.app", category: "capture")
+
+/// DEBUG-only diagnostic line for PCM extraction.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        captureLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 // MARK: - PCM extraction
 
@@ -17,7 +28,7 @@ extension SystemAudioCapture {
         guard MemoryLayout<Float>.size == 4, format.mBitsPerChannel == 32,
               format.mFormatFlags & kAudioFormatFlagIsFloat != 0
         else {
-            print("unsupported tap audio format: \(format)")
+            debugLog("unsupported tap audio format: \(format)")
             return nil
         }
 
@@ -56,7 +67,9 @@ extension SystemAudioCapture {
         channels: Int,
         interleaved: Bool
     ) -> [Float] {
-        let firstData = buffers[0].mData!
+        // `extractMono` already refused a null first buffer; this guard is
+        // the second line so the downmix never reads through a null pointer.
+        guard let firstData = buffers[0].mData else { return [] }
 
         var mono = [Float](repeating: 0, count: frames)
         let scale = 1.0 / Float(channels)

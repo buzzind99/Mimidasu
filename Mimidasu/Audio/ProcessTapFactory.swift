@@ -49,43 +49,73 @@ enum ProcessTapFactory {
         AudioHardwareDestroyProcessTap(id)
     }
 
-    /// Mimidasu's own HAL process object, for exclusion from the global tap.
-    static func currentProcessObject() throws(CaptureError) -> AudioObjectID {
+    /// Reads one global/main-scope HAL property into a fresh value and
+    /// reports the raw status beside it. The non-throwing core: the pid
+    /// qualifier case reads through it inside `withUnsafeMutableBytes`,
+    /// where a throwing closure would have to cross a rethrows boundary.
+    private static func fetchProperty<T>(
+        object: AudioObjectID,
+        selector: AudioObjectPropertySelector,
+        qualifier: UnsafeMutableRawPointer? = nil,
+        qualifierSize: UInt32 = 0,
+        initialValue: T
+    ) -> (status: OSStatus, value: T) {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
+        var value = initialValue
+        var size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutablePointer(to: &value) { valuePtr in
+            AudioObjectGetPropertyData(object, &address, qualifierSize, qualifier, &size, valuePtr)
+        }
+        return (status, value)
+    }
+
+    /// `fetchProperty` as a throwing read: fails when the HAL reports an
+    /// error or `validate` rejects the value read.
+    private static func getProperty<T>(
+        object: AudioObjectID,
+        selector: AudioObjectPropertySelector,
+        failure: String,
+        initialValue: T,
+        validate: (T) -> Bool = { _ in true }
+    ) throws(CaptureError) -> T {
+        let fetched = fetchProperty(object: object, selector: selector, initialValue: initialValue)
+        guard fetched.status == noErr, validate(fetched.value) else {
+            throw CaptureError.setupFailed("\(failure): \(fetched.status)")
+        }
+        return fetched.value
+    }
+
+    /// Mimidasu's own HAL process object, for exclusion from the global tap.
+    static func currentProcessObject() throws(CaptureError) -> AudioObjectID {
         var pid = getpid()
-        var processID = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        let status = withUnsafeMutableBytes(of: &pid) { qualifier in
-            AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject), &address,
-                UInt32(MemoryLayout<pid_t>.size), qualifier.baseAddress,
-                &size, &processID
+        let fetched: (status: OSStatus, value: AudioObjectID) = withUnsafeMutableBytes(of: &pid) { qualifier in
+            fetchProperty(
+                object: AudioObjectID(kAudioObjectSystemObject),
+                selector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+                qualifier: qualifier.baseAddress,
+                qualifierSize: UInt32(MemoryLayout<pid_t>.size),
+                initialValue: AudioObjectID(kAudioObjectUnknown)
             )
         }
-        guard status == noErr, processID != kAudioObjectUnknown else {
-            throw CaptureError.setupFailed("own process lookup: \(status)")
+        guard fetched.status == noErr, fetched.value != kAudioObjectUnknown else {
+            throw CaptureError.setupFailed("own process lookup: \(fetched.status)")
         }
-        return processID
+        return fetched.value
     }
 
     /// The tap's `CFString` UID, needed to attach it to an aggregate device.
     private static func tapUID(of tapID: AudioObjectID) throws(CaptureError) -> String {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+        let fetched = fetchProperty(
+            object: tapID,
+            selector: kAudioTapPropertyUID,
+            initialValue: Unmanaged<CFString>?.none
         )
-        var uidRef: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<CFString?>.size)
-        let status = withUnsafeMutablePointer(to: &uidRef) { uidPtr in
-            AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, uidPtr)
-        }
-        guard status == noErr, let ref = uidRef else {
-            throw CaptureError.setupFailed("tap UID: \(status)")
+        guard fetched.status == noErr, let ref = fetched.value else {
+            throw CaptureError.setupFailed("tap UID: \(fetched.status)")
         }
         // kAudioTapPropertyUID returns a CFString the caller owns (+1), so
         // `takeRetainedValue` is the balanced release.
@@ -94,20 +124,12 @@ enum ProcessTapFactory {
 
     /// The tap's stream format — the system mix's native ASBD.
     static func tapFormat(of tapID: AudioObjectID) throws(CaptureError) -> AudioStreamBasicDescription {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyFormat,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+        try getProperty(
+            object: tapID,
+            selector: kAudioTapPropertyFormat,
+            failure: "tap format",
+            initialValue: AudioStreamBasicDescription()
         )
-        var asbd = AudioStreamBasicDescription()
-        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        let status = AudioObjectGetPropertyData(
-            tapID, &address, 0, nil, &size, &asbd
-        )
-        guard status == noErr else {
-            throw CaptureError.setupFailed("tap format: \(status)")
-        }
-        return asbd
     }
 
     /// Private aggregate device with the tap as its only input; IO never

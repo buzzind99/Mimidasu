@@ -24,9 +24,7 @@ struct AudioCaptureHALTests {
         #expect(status == nil, "no tracked aggregate/IOProc reads as no rig, not a status")
 
         // Tracked handles are consumed by teardown; here they only must not trap.
-        hal.trackTap(1)
-        hal.trackAggregate(2)
-        hal.trackIOProc(fakeIOProc)
+        hal.track(tap: 1, aggregate: 2, ioProc: fakeIOProc)
     }
 
     @Test("device-died errors carry the bad-device HAL code and the listener reason")

@@ -12,17 +12,6 @@ import Testing
 @Suite("SystemAudioCapture pause")
 struct SystemAudioCapturePauseTests {
 
-    /// Appends chunks from the capture's callbacks. A fresh suite instance
-    /// per test keeps tests isolated; reads happen after the callback's
-    /// semaphore handoff, so no lock is needed.
-    private final class ChunkSink: @unchecked Sendable {
-        private(set) var chunks: [AudioChunk] = []
-
-        func record(_ chunk: AudioChunk) {
-            chunks.append(chunk)
-        }
-    }
-
     @Test("pause marks a running capture paused; stop clears the mark")
     func pauseThenStopClearsPaused() async {
         let capture = SystemAudioCapture()
@@ -79,7 +68,7 @@ struct SystemAudioCapturePauseTests {
     @Test("pause fences an in-flight extraction and drops later buffers")
     func pauseDropsInFlightAndLaterSamples() async {
         let capture = SystemAudioCapture()
-        let sink = ChunkSink()
+        let sink = AudioDeliveryRecorder()
         capture.onChunk = { chunk in sink.record(chunk) }
         capture.setRunningForTesting(true)
         let buffer = AudioBufferListSynthesis.make(frames: 2560)

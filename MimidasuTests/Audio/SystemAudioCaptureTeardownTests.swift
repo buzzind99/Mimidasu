@@ -14,35 +14,12 @@ struct SystemAudioCaptureTeardownTests {
 
     // MARK: - Fixtures
 
-    private let recorder = DeliveryRecorder()
-
-    /// Appends chunks/errors from the capture's callbacks. A reference box so
-    /// the escaping callbacks can append; a fresh suite instance per test
-    /// keeps tests isolated.
-    private final class DeliveryRecorder: @unchecked Sendable {
-        private(set) var chunks: [AudioChunk] = []
-        private(set) var errors: [CaptureError] = []
-
-        func record(_ chunk: AudioChunk) {
-            chunks.append(chunk)
-        }
-
-        func record(_ error: CaptureError) {
-            errors.append(error)
-        }
-    }
+    private let recorder = AudioDeliveryRecorder()
 
     // MARK: - Helpers
 
     private func makeCapture(running: Bool) -> SystemAudioCapture {
-        let capture = SystemAudioCapture()
-        let recorder = recorder
-        capture.onChunk = { chunk in recorder.record(chunk) }
-        capture.onIOError = { error in recorder.record(error) }
-        if running {
-            capture.setRunningForTesting(true)
-        }
-        return capture
+        makeSystemAudioCapture(running: running, recorder: recorder)
     }
 
     // MARK: - Stop fence
