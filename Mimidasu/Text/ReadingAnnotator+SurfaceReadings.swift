@@ -68,7 +68,7 @@ extension ReadingAnnotator {
     /// the table so the token path and the fusion path cannot drift.
     static func surfaceReading(_ surface: String) -> String? {
         let scalars = Array(surface.unicodeScalars.filter { scalar in !scalar.properties.isWhitespace })
-        let written = String(String.UnicodeScalarView(scalars))
+        let written = ReadingAlignment.scalarString(scalars)
         if let hit = surfaceReadings[written] {
             return hit
         }
@@ -84,7 +84,7 @@ extension ReadingAnnotator {
         guard scalars.count > 1, let first = scalars.first,
               let numeral = kanjiNumerals[first], !isDigit(scalars[1])
         else { return nil }
-        return String(numeral) + String(String.UnicodeScalarView(scalars.dropFirst()))
+        return String(numeral) + ReadingAlignment.scalarString(scalars.dropFirst())
     }
 
     private static func isDigit(_ scalar: Unicode.Scalar) -> Bool {

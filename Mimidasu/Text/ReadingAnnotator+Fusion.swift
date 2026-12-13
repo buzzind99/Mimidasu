@@ -35,9 +35,7 @@ extension ReadingAnnotator {
         var held = pending
         Self.resolveDigits(into: &held)
         guard !held.unresolved, !held.kana.isEmpty else {
-            segments.append(ReadingSegment(
-                surface: held.surface, romaji: held.surface, furigana: nil
-            ))
+            segments.append(Self.plainRun(held.surface))
             appendGap(held.gap, into: &segments)
             return
         }
@@ -51,7 +49,7 @@ extension ReadingAnnotator {
         _ gap: String, into segments: inout [ReadingSegment]
     ) {
         guard !gap.isEmpty else { return }
-        segments.append(ReadingSegment(surface: gap, romaji: gap, furigana: nil))
+        segments.append(Self.plainRun(gap))
     }
 
     func flush(
@@ -100,7 +98,7 @@ extension ReadingAnnotator {
     /// (三→さん, 万→まん). A kanji numeral the tokenizer left reading-less —
     /// a compatibility ideograph such as U+F9D1 六 — consults the reading
     /// fallback before the run is declared unannotatable, because the fusion
-    /// path does not pass the surface through `appendToken`. Any still
+    /// path does not pass the surface through `emit`. Any still
     /// unreadable part marks the run unannotatable.
     func accumulate(
         _ token: DictionaryToken, surface: String, into pending: inout PendingNumber?

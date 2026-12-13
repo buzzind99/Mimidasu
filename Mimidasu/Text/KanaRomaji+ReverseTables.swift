@@ -3,45 +3,45 @@
 // the same `KanaRomaji` enum.
 
 extension KanaRomaji {
-    /// Romaji syllable → hiragana. Greedy longest-match consumes from here,
-    /// which is what makes `toukyou` land on とうきょう (と + う) and
-    /// `tookyou` on とおきょう (と + お) with no special-casing.
-    ///
-    /// Only the five vowels have one-character keys — see `scanned(_:)`.
-    static let reverseSyllables: [String: String] = {
-        // One conjugation row: the consonant (empty for the vowels) plus the
-        // vowel sequence and the morae that pair with it.
-        struct Row {
-            let consonant: String
-            let vowels: String
-            let morae: String
-        }
+    /// One conjugation row: the consonant (empty for the vowels) plus the
+    /// vowel sequence and the morae that pair with it. The single row list
+    /// `reverseSyllables`, the onset morae's base rows, and the prolonged
+    /// mark's row vowels all derive from it.
+    struct ReverseRow {
+        let consonant: String
+        let vowels: String
+        let morae: String
+    }
+
+    /// Every conjugation row. Each row spells out its own vowel sequence,
+    /// because the y-row has three morae (や ゆ よ) — zipping `aiueo` against
+    /// it would pair them with the wrong vowels and drop `yo` entirely.
+    static let reverseRows: [ReverseRow] = [
+        ReverseRow(consonant: "", vowels: "aiueo", morae: "あいうえお"),
+        ReverseRow(consonant: "k", vowels: "aiueo", morae: "かきくけこ"),
+        ReverseRow(consonant: "g", vowels: "aiueo", morae: "がぎぐげご"),
+        ReverseRow(consonant: "s", vowels: "aiueo", morae: "さしすせそ"),
+        ReverseRow(consonant: "z", vowels: "aiueo", morae: "ざじずぜぞ"),
+        ReverseRow(consonant: "t", vowels: "aiueo", morae: "たちつてと"),
+        ReverseRow(consonant: "d", vowels: "aiueo", morae: "だぢづでど"),
+        ReverseRow(consonant: "n", vowels: "aiueo", morae: "なにぬねの"),
+        ReverseRow(consonant: "h", vowels: "aiueo", morae: "はひふへほ"),
+        ReverseRow(consonant: "b", vowels: "aiueo", morae: "ばびぶべぼ"),
+        ReverseRow(consonant: "p", vowels: "aiueo", morae: "ぱぴぷぺぽ"),
+        ReverseRow(consonant: "m", vowels: "aiueo", morae: "まみむめも"),
+        ReverseRow(consonant: "r", vowels: "aiueo", morae: "らりるれろ"),
+        ReverseRow(consonant: "y", vowels: "auo", morae: "やゆよ"),
+        // The w-row is は行 history: modern Japanese carries わ alone,
+        // and the forward table spells it "wa" — without this row the
+        // romaji the transcript prints (wakaru under 分かる) could never
+        // be read back.
+        ReverseRow(consonant: "w", vowels: "a", morae: "わ")
+    ]
+
+    /// Builds `reverseSyllables` below from `reverseRows`.
+    private static func buildReverseSyllables() -> [String: String] {
         var table: [String: String] = [:]
-        // Each row spells out its own vowel sequence, because the y-row has
-        // three morae (や ゆ よ) — zipping `aiueo` against it would pair them
-        // with the wrong vowels and drop `yo` entirely.
-        let rows = [
-            Row(consonant: "", vowels: "aiueo", morae: "あいうえお"),
-            Row(consonant: "k", vowels: "aiueo", morae: "かきくけこ"),
-            Row(consonant: "g", vowels: "aiueo", morae: "がぎぐげご"),
-            Row(consonant: "s", vowels: "aiueo", morae: "さしすせそ"),
-            Row(consonant: "z", vowels: "aiueo", morae: "ざじずぜぞ"),
-            Row(consonant: "t", vowels: "aiueo", morae: "たちつてと"),
-            Row(consonant: "d", vowels: "aiueo", morae: "だぢづでど"),
-            Row(consonant: "n", vowels: "aiueo", morae: "なにぬねの"),
-            Row(consonant: "h", vowels: "aiueo", morae: "はひふへほ"),
-            Row(consonant: "b", vowels: "aiueo", morae: "ばびぶべぼ"),
-            Row(consonant: "p", vowels: "aiueo", morae: "ぱぴぷぺぽ"),
-            Row(consonant: "m", vowels: "aiueo", morae: "まみむめも"),
-            Row(consonant: "r", vowels: "aiueo", morae: "らりるれろ"),
-            Row(consonant: "y", vowels: "auo", morae: "やゆよ"),
-            // The w-row is は行 history: modern Japanese carries わ alone,
-            // and the forward table spells it "wa" — without this row the
-            // romaji the transcript prints (wakaru under 分かる) could never
-            // be read back.
-            Row(consonant: "w", vowels: "a", morae: "わ")
-        ]
-        for row in rows {
+        for row in reverseRows {
             for (vowel, kana) in zip(row.vowels, row.morae) {
                 table[row.consonant + String(vowel)] = String(kana)
             }
@@ -94,7 +94,15 @@ extension KanaRomaji {
         ]
         table.merge(extras) { _, extras in extras }
         return table
-    }()
+    }
+
+    /// Romaji syllable → hiragana. Greedy longest-match consumes from here,
+    /// which is what makes `toukyou` land on とうきょう (と + う) and
+    /// `tookyou` on とおきょう (と + お) with no special-casing.
+    ///
+    /// Only the five vowels have one-character keys — see `scanned(_:)`.
+    /// Built from `reverseRows` plus the extras in `buildReverseSyllables`.
+    static let reverseSyllables: [String: String] = buildReverseSyllables()
 
     /// The loanword digraph readings the plain table cannot also spell: the
     /// forward path spells ティ/ディ/トゥ/ドゥ/テュ/デュ/ウォ as
@@ -141,44 +149,42 @@ extension KanaRomaji {
     /// list the morae their IME spellings take, which is not always a row:
     /// ci and ce read し and せ, and `l` and `x` promise the small vowel kana
     /// (`xy` the small ゃ/ゅ/ょ).
-    static let onsetMorae: [String: [String]] = [
-        "k": ["か", "き", "く", "け", "こ"],
-        "ky": ["きゃ", "きゅ", "きょ"],
-        "g": ["が", "ぎ", "ぐ", "げ", "ご"],
-        "gy": ["ぎゃ", "ぎゅ", "ぎょ"],
-        "s": ["さ", "し", "す", "せ", "そ"],
-        "sh": ["しゃ", "しゅ", "しぇ", "しょ"],
-        "z": ["ざ", "じ", "ず", "ぜ", "ぞ"],
-        "j": ["じゃ", "じゅ", "じぇ", "じょ"],
-        "t": ["た", "ち", "つ", "て", "と"],
-        "ch": ["ちゃ", "ちゅ", "ちぇ", "ちょ"],
-        "ts": ["つ", "つぁ", "つぃ", "つぇ", "つぉ"],
-        "d": ["だ", "ぢ", "づ", "で", "ど"],
-        "dy": ["ぢゃ", "ぢゅ", "ぢょ"],
-        "n": ["な", "に", "ぬ", "ね", "の"],
-        "ny": ["にゃ", "にゅ", "にょ"],
-        "h": ["は", "ひ", "ふ", "へ", "ほ"],
-        "hy": ["ひゃ", "ひゅ", "ひょ"],
-        "f": ["ふ", "ふぁ", "ふぃ", "ふぇ", "ふぉ"],
-        "fy": ["ふゃ", "ふゅ", "ふょ"],
-        "b": ["ば", "び", "ぶ", "べ", "ぼ"],
-        "by": ["びゃ", "びゅ", "びょ"],
-        "p": ["ぱ", "ぴ", "ぷ", "ぺ", "ぽ"],
-        "py": ["ぴゃ", "ぴゅ", "ぴょ"],
-        "m": ["ま", "み", "む", "め", "も"],
-        "my": ["みゃ", "みゅ", "みょ"],
-        "r": ["ら", "り", "る", "れ", "ろ"],
-        "ry": ["りゃ", "りゅ", "りょ"],
-        "y": ["や", "ゆ", "よ"],
-        // The w-row proper is わ alone; wi/we/wo are extras keys (うぃ, うぇ,
-        // を), with ゐ/ゑ as wi/we's historical alternates — so a typed `w`
-        // can land any of the four morae below.
-        "w": ["わ", "ゐ", "ゑ", "を"],
-        "v": ["ゔぁ", "ゔぃ", "ゔぇ", "ゔぉ"],
-        "vy": ["ゔゃ", "ゔゅ", "ゔょ"],
-        "c": ["か", "し", "く", "せ", "こ"],
-        "l": ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"],
-        "x": ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"],
-        "xy": ["ゃ", "ゅ", "ょ"]
-    ]
+    static let onsetMorae: [String: [String]] = {
+        // The plain consonants are their rows' morae, read off `reverseRows`
+        // (the vowel row lists no onset); every digraph and special cluster
+        // merges over them below.
+        var table: [String: [String]] = [:]
+        for row in reverseRows where !row.consonant.isEmpty {
+            table[row.consonant] = row.morae.map(String.init)
+        }
+        let specials: [String: [String]] = [
+            "ky": ["きゃ", "きゅ", "きょ"],
+            "gy": ["ぎゃ", "ぎゅ", "ぎょ"],
+            "sh": ["しゃ", "しゅ", "しぇ", "しょ"],
+            "j": ["じゃ", "じゅ", "じぇ", "じょ"],
+            "ch": ["ちゃ", "ちゅ", "ちぇ", "ちょ"],
+            "ts": ["つ", "つぁ", "つぃ", "つぇ", "つぉ"],
+            "dy": ["ぢゃ", "ぢゅ", "ぢょ"],
+            "ny": ["にゃ", "にゅ", "にょ"],
+            "hy": ["ひゃ", "ひゅ", "ひょ"],
+            "f": ["ふ", "ふぁ", "ふぃ", "ふぇ", "ふぉ"],
+            "fy": ["ふゃ", "ふゅ", "ふょ"],
+            "by": ["びゃ", "びゅ", "びょ"],
+            "py": ["ぴゃ", "ぴゅ", "ぴょ"],
+            "my": ["みゃ", "みゅ", "みょ"],
+            "ry": ["りゃ", "りゅ", "りょ"],
+            // The w-row proper is わ alone; wi/we/wo are extras keys (うぃ, うぇ,
+            // を), with ゐ/ゑ as wi/we's historical alternates — so a typed `w`
+            // can land any of the four morae below.
+            "w": ["わ", "ゐ", "ゑ", "を"],
+            "v": ["ゔぁ", "ゔぃ", "ゔぇ", "ゔぉ"],
+            "vy": ["ゔゃ", "ゔゅ", "ゔょ"],
+            "c": ["か", "し", "く", "せ", "こ"],
+            "l": ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"],
+            "x": ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"],
+            "xy": ["ゃ", "ゅ", "ょ"]
+        ]
+        table.merge(specials) { _, special in special }
+        return table
+    }()
 }

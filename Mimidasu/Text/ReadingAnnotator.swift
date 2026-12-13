@@ -199,24 +199,39 @@ final class ReadingAnnotator: @unchecked Sendable {
         }
     }
 
+    /// A per-surface memo over `NSCache` — internally thread-safe but not
+    /// marked `Sendable`, so it hides behind this box. The two probe caches
+    /// below differ only in their stored value type (and count cap), so the
+    /// box is generic and each cache is a thin spelling over it.
+    private final class Memo<Value: AnyObject>: @unchecked Sendable {
+        private let cache = NSCache<NSString, Value>()
+
+        init(countLimit: Int) {
+            cache.countLimit = countLimit
+        }
+
+        func value(for surface: String) -> Value? {
+            cache.object(forKey: surface as NSString)
+        }
+
+        func store(_ value: Value, for surface: String) {
+            cache.setObject(value, forKey: surface as NSString)
+        }
+    }
+
     /// Per-surface memo in front of the headword gate. Smaller than the
     /// reading fallback's cache (1024 entries vs 2048); it only dedupes
     /// repeated probes of the same garbled surface, so a session-sized memo
-    /// is enough. `NSCache` is internally thread-safe but not marked
-    /// `Sendable`, so it hides behind this box.
+    /// is enough.
     private final class HeadwordGateMemo: @unchecked Sendable {
-        private let cache = NSCache<NSString, NSNumber>()
-
-        init() {
-            cache.countLimit = 1024
-        }
+        private let memo = Memo<NSNumber>(countLimit: 1024)
 
         func answer(for surface: String) -> Bool? {
-            cache.object(forKey: surface as NSString)?.boolValue
+            memo.value(for: surface)?.boolValue
         }
 
         func store(_ answer: Bool, for surface: String) {
-            cache.setObject(NSNumber(value: answer), forKey: surface as NSString)
+            memo.store(NSNumber(value: answer), for: surface)
         }
     }
 
@@ -236,7 +251,7 @@ final class ReadingAnnotator: @unchecked Sendable {
     /// answers "has entry" and flags the pass degraded (the render must
     /// not be cached). Injectable so tests drive fragmentation without the
     /// JMDict database. Receivers must treat input as already NFKC-composed
-    /// (the pass probes via `gateText`) — that composition is what lets the
+    /// (the pass probes via `ReadingAlignment.compatibilityComposed`) — that composition is what lets the
     /// memo's keys dedupe the two kana widths.
     let headwordGate: @Sendable (String) -> Bool?
 
@@ -313,9 +328,7 @@ final class ReadingAnnotator: @unchecked Sendable {
         while i < tokens.count {
             let token = tokens[i]
             if token.start > cursor {
-                let low = max(0, min(cursor, scalars.count))
-                let high = max(low, min(token.start, scalars.count))
-                let span = String(String.UnicodeScalarView(scalars[low ..< high]))
+                let span = ReadingAlignment.scalarSlice(scalars, from: cursor, to: token.start)
                 // Whitespace between a held-back number and what follows
                 // rides along in the pending run ("2 人" still fuses —
                 // ASR output spaces out words); any other uncovered span
@@ -328,7 +341,7 @@ final class ReadingAnnotator: @unchecked Sendable {
                     appendSpan(from: cursor, to: token.start, of: scalars, into: &segments)
                 }
             }
-            let surface = Self.scalarSlice(token, of: scalars)
+            let surface = ReadingAlignment.scalarSlice(token, of: scalars)
             cursor = token.end
 
             if Self.isNumeralRun(surface) {
@@ -338,24 +351,18 @@ final class ReadingAnnotator: @unchecked Sendable {
                 if let merged = sokuonMergedSpan(
                     at: i, surface: surface, tokens: tokens, scalars: scalars
                 ) {
-                    appendToken(
-                        DictionaryToken(
-                            text: merged.surface,
-                            start: token.start,
-                            end: tokens[merged.end].end,
-                            reading: merged.kana,
-                            base: token.base,
-                            pos: token.pos,
-                            bound: token.bound
-                        ),
-                        surface: merged.surface,
-                        into: &segments
-                    )
+                    segments.append(emit(
+                        surface: merged.surface, reading: merged.kana,
+                        lemma: token.base, pos: token.pos, isBound: token.bound ?? false
+                    ))
                     segments[segments.count - 1].mergePieces = merged.pieces
                     cursor = tokens[merged.end].end
                     i = merged.end + 1
                 } else {
-                    appendToken(token, surface: surface, into: &segments)
+                    segments.append(emit(
+                        surface: surface, reading: token.reading,
+                        lemma: token.base, pos: token.pos, isBound: token.bound ?? false
+                    ))
                     i += 1
                 }
             } else {
@@ -384,10 +391,7 @@ final class ReadingAnnotator: @unchecked Sendable {
         guard tokens.contains(where: carriesStrayKanaBase) else { return tokens }
         return tokens.map { token in
             guard Self.carriesStrayKanaBase(token) else { return token }
-            return DictionaryToken(
-                text: token.text, start: token.start, end: token.end,
-                reading: token.reading, base: nil, pos: token.pos, bound: token.bound
-            )
+            return token.with(base: .some(nil))
         }
     }
 
@@ -400,25 +404,29 @@ final class ReadingAnnotator: @unchecked Sendable {
         return KanaClassification.isKana(only)
     }
 
-    /// Emits a non-numeral token: the dictionary's surface reading converted
-    /// to romaji (with particle and lexical overrides), furigana only for
-    /// kanji-bearing surfaces. Kana-only tokens without a dictionary reading
-    /// (unknown katakana, stray kana) read themselves by construction; kanji
-    /// surfaces without one (IPADIC's standalone-kanji gaps) consult the
-    /// JMDict fallback. Tokens that survive both — names, rare ideographs,
-    /// punctuation, bare Latin — stay self-transcribed and unannotated.
-    private func appendToken(
-        _ token: DictionaryToken, surface: String, into segments: inout [ReadingSegment]
-    ) {
-        var reading = token.reading ?? Self.selfReading(surface)
+    /// Emits one annotated segment from a surface and its supplied reading
+    /// (the token's dictionary reading, a merge's kana, or a fragment's
+    /// injected kana): the reading converted to romaji (with particle and
+    /// lexical overrides), furigana only for kanji-bearing surfaces.
+    /// Kana-only surfaces read themselves by construction; kanji surfaces
+    /// without a reading (IPADIC's standalone-kanji gaps) consult the
+    /// JMDict fallback. Surfaces that survive both — names, rare
+    /// ideographs, punctuation, bare Latin — stay self-transcribed and
+    /// unannotated. The one emitter behind the token path and the
+    /// fragmentation pass, which differ only in the lemma/pos they carry.
+    func emit(
+        surface: String, reading suppliedReading: String?,
+        lemma: String?, pos: String?, isBound: Bool
+    ) -> ReadingSegment {
+        var reading = suppliedReading ?? Self.selfReading(surface)
         if reading == nil, KanaClassification.containsKanji(surface) {
             reading = readingFallback(surface)
         }
         let fields = Self.annotatedFields(surface: surface, reading: reading)
-        segments.append(ReadingSegment(
+        return ReadingSegment(
             surface: surface, romaji: fields.romaji, furigana: fields.furigana,
-            lemma: token.base, pos: token.pos, isBound: token.bound ?? false
-        ))
+            lemma: lemma, pos: pos, isBound: isBound
+        )
     }
 
     /// Surface + raw kana reading → final romaji/furigana: the
@@ -491,12 +499,10 @@ final class ReadingAnnotator: @unchecked Sendable {
         var previousEnd = tokens[index].end
         while kana.unicodeScalars.last.map(Self.isSokuon) == true, end + 1 < tokens.count {
             let next = tokens[end + 1]
-            let nextSurface = Self.scalarSlice(next, of: scalars)
+            let nextSurface = ReadingAlignment.scalarSlice(next, of: scalars)
             var gap = ""
             if next.start > previousEnd {
-                let low = min(previousEnd, scalars.count)
-                let high = min(next.start, scalars.count)
-                gap = String(String.UnicodeScalarView(scalars[low ..< high]))
+                gap = ReadingAlignment.scalarSlice(scalars, from: previousEnd, to: next.start)
             }
             guard next.start >= previousEnd,
                   gap.unicodeScalars.allSatisfy(\.properties.isWhitespace),
@@ -542,6 +548,13 @@ final class ReadingAnnotator: @unchecked Sendable {
             .map(\.kana).joined() ?? reading
     }
 
+    /// A plain (unannotated) run: its surface is its own romaji and it
+    /// carries no furigana. The one construction every gap/uncovered-span
+    /// emitter shares.
+    static func plainRun(_ text: String) -> ReadingSegment {
+        ReadingSegment(surface: text, romaji: text, furigana: nil)
+    }
+
     /// Uncovered spans (the tokenizer should cover everything, but a gap may
     /// appear on engine hiccups) stay plain runs so surfaces concatenate back.
     private func appendSpan(
@@ -549,8 +562,8 @@ final class ReadingAnnotator: @unchecked Sendable {
         into segments: inout [ReadingSegment]
     ) {
         guard start < end else { return }
-        let gap = String(String.UnicodeScalarView(scalars[start ..< end]))
-        segments.append(ReadingSegment(surface: gap, romaji: gap, furigana: nil))
+        let gap = ReadingAlignment.scalarSlice(scalars, from: start, to: end)
+        segments.append(Self.plainRun(gap))
     }
 
     // MARK: - Overrides
@@ -567,27 +580,25 @@ final class ReadingAnnotator: @unchecked Sendable {
     /// Misses are cached as a distinct outcome — names and rare kanji miss
     /// most often and would otherwise re-query every sentence.
     final class ReadingFallbackCache: @unchecked Sendable {
-        private let cache = NSCache<NSString, NSString>()
-
-        init() {
-            cache.countLimit = 2048
-        }
+        private let memo = Memo<NSString>(countLimit: 2048)
 
         func cachedReading(for surface: String) -> CachedReading {
-            guard let hit = cache.object(forKey: surface as NSString) else { return .notCached }
+            guard let hit = memo.value(for: surface) else { return .notCached }
             // An empty string marks a miss; a real reading is never empty
             // (the DB's `reb` is a non-empty kana spelling).
             return hit.length == 0 ? .miss : .hit(hit as String)
         }
 
         func store(_ reading: String?, for surface: String) {
-            cache.setObject(reading as NSString? ?? "", forKey: surface as NSString)
+            memo.store(reading as NSString? ?? "", for: surface)
         }
     }
 
     /// Topic/directional/object particles read by function, not by their
-    /// dictionary reading (は → "wa", not "ha").
-    private static let particleRomaji = ["は": "wa", "へ": "e", "を": "o"]
+    /// dictionary reading (は → "wa", not "ha"). Internal: the tap
+    /// expansion's no-bridge set is these keys, read from here so the two
+    /// cannot drift.
+    static let particleRomaji = ["は": "wa", "へ": "e", "を": "o"]
 
     /// Dictionary readings repaired to the spoken form, keyed by the entry's
     /// kana: 入口/入り口 carries the etymological いりくち but is spoken with
@@ -601,18 +612,5 @@ final class ReadingAnnotator: @unchecked Sendable {
     /// covers both segmentation shapes.
     private static func spokenKana(_ reading: String) -> String {
         reading.contains("にっぽん") ? reading.replacing("にっぽん", with: "にほん") : reading
-    }
-
-    // MARK: - Text helpers
-
-    /// Slices the token's scalar span — `start`/`end` are Unicode-scalar
-    /// indices into the original input, never `String.Index` values. Internal
-    /// for the collapse repair, which re-slices rebased tokens the same way.
-    static func scalarSlice(
-        _ token: DictionaryToken, of scalars: [Unicode.Scalar]
-    ) -> String {
-        let low = max(0, min(token.start, scalars.count))
-        let high = max(low, min(token.end, scalars.count))
-        return String(String.UnicodeScalarView(scalars[low ..< high]))
     }
 }

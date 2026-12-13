@@ -27,7 +27,7 @@ extension ReadingAnnotator {
         /// (infrastructure failure) reads as "has entry" while flagging the
         /// pass degraded.
         func gate(_ surface: String) -> Bool {
-            guard let answer = headwordGate(Self.gateText(surface)) else {
+            guard let answer = headwordGate(ReadingAlignment.compatibilityComposed(surface)) else {
                 gateDegraded = true
                 return true
             }
@@ -81,17 +81,6 @@ extension ReadingAnnotator {
         return !gate(segment.surface)
     }
 
-    /// The text a headword probe runs against: true NFKC so halfwidth
-    /// katakana (ﾊﾟｲﾅｯﾌﾟﾙ) folds onto the fullwidth spellings the
-    /// dictionary stores. The compatibility mapping alone decomposes
-    /// (ﾊﾟ → ハ + ゛) and never recomposes, so canonical composition
-    /// finishes the fold — without it the byte-wise SQL probe would miss
-    /// the precomposed row. Fullwidth probes are unchanged by the fold,
-    /// so memo keys dedupe the two widths.
-    private static func gateText(_ text: String) -> String {
-        ReadingAlignment.compatibilityComposed(text)
-    }
-
     /// Splits a fragmenting surface into piece strings: script runs first,
     /// then dictionary-guided and structural cuts within kana/kanji runs.
     /// Pieces concatenate back to `surface` byte-identically.
@@ -111,11 +100,11 @@ extension ReadingAnnotator {
                 if scalars.count > Self.fragmentLengthThreshold {
                     (emitted, remainder) = dictionaryCutPieces(of: scalars, gate: gate)
                 }
-                pieces.append(contentsOf: emitted.map(Self.scalarString))
+                pieces.append(contentsOf: emitted.map { chunk in ReadingAlignment.scalarString(chunk) })
                 if let chunks = Self.structuralChunks(of: remainder) {
                     pieces.append(contentsOf: chunks)
                 } else if !remainder.isEmpty {
-                    pieces.append(Self.scalarString(remainder))
+                    pieces.append(ReadingAlignment.scalarString(remainder))
                 }
             }
         }
@@ -149,7 +138,7 @@ extension ReadingAnnotator {
         for length in stride(from: Self.fragmentLengthThreshold, through: 2, by: -1) {
             let end = frontier + length
             guard end <= scalars.count else { continue }
-            let prefix = Self.scalarString(Array(scalars[frontier ..< end]))
+            let prefix = ReadingAlignment.scalarString(Array(scalars[frontier ..< end]))
             if gate(prefix) {
                 return end
             }
@@ -204,7 +193,7 @@ extension ReadingAnnotator {
                 scalars[repeatIndex * period ..< (repeatIndex + 1) * period].elementsEqual(unit)
             }) else { continue }
             return (0 ..< repeats).map { repeatIndex in
-                scalarString(scalars[repeatIndex * period ..< (repeatIndex + 1) * period])
+                ReadingAlignment.scalarString(scalars[repeatIndex * period ..< (repeatIndex + 1) * period])
             }
         }
         return nil
@@ -217,7 +206,7 @@ extension ReadingAnnotator {
     ) -> [String] {
         let size = (scalars.count + count - 1) / count
         return stride(from: 0, to: scalars.count, by: size).map { start in
-            scalarString(scalars[start ..< min(start + size, scalars.count)])
+            ReadingAlignment.scalarString(scalars[start ..< min(start + size, scalars.count)])
         }
     }
 
@@ -259,7 +248,7 @@ extension ReadingAnnotator {
         var currentKind: ScriptKind?
         func flush() {
             if let kind = currentKind, !current.isEmpty {
-                runs.append((scalarString(current), kind))
+                runs.append((ReadingAlignment.scalarString(current), kind))
             }
             current = []
             currentKind = nil
@@ -288,18 +277,6 @@ extension ReadingAnnotator {
     private func emitFragment(
         _ fragment: String, kana: String? = nil, pos: String?
     ) -> ReadingSegment {
-        var reading = kana ?? Self.selfReading(fragment)
-        if reading == nil, KanaClassification.containsKanji(fragment) {
-            reading = readingFallback(fragment)
-        }
-        let fields = Self.annotatedFields(surface: fragment, reading: reading)
-        return ReadingSegment(
-            surface: fragment, romaji: fields.romaji, furigana: fields.furigana,
-            lemma: nil, pos: pos
-        )
-    }
-
-    static func scalarString(_ scalars: some Sequence<Unicode.Scalar>) -> String {
-        String(String.UnicodeScalarView(scalars))
+        emit(surface: fragment, reading: kana, lemma: nil, pos: pos, isBound: false)
     }
 }

@@ -58,6 +58,25 @@ enum KanaClassification {
         text.unicodeScalars.contains(where: isKana)
     }
 
+    /// The katakana counterpart of a paired hiragana scalar (the `+0x60`
+    /// mirror); scalars outside the paired range pass through unchanged, so
+    /// the voicing marks ゛/゜ (0x309B/0x309C) never land on ・ (0x30FB).
+    static func hiraToKata(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        guard (0x3041 ... 0x3096).contains(scalar.value),
+              let shifted = Unicode.Scalar(scalar.value + 0x60)
+        else { return scalar }
+        return shifted
+    }
+
+    /// The hiragana counterpart of a paired katakana scalar (the `-0x60`
+    /// mirror); scalars outside the paired range pass through unchanged.
+    static func kataToHira(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        guard (0x30A1 ... 0x30F6).contains(scalar.value),
+              let shifted = Unicode.Scalar(scalar.value - 0x60)
+        else { return scalar }
+        return shifted
+    }
+
     /// Whether `text` carries Japanese script — kana or kanji. Kana alone
     /// counts: an ASR final's re-decode often renders kanji words as kana
     /// even when the partial showed kanji. Script-neutral strays inside the

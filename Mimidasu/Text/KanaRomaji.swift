@@ -76,114 +76,94 @@ enum KanaRomaji {
     /// (ファ → "fa", ヴァ → "va", ティ → "ti", とぅ → "tu", ウォ → "wo")
     /// and the ち-row spellings (ちゃ → "cha"). Long vowels need no entries
     /// (とう = と + う).
-    private static let digraphs: [String: String] = [
-        "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",
-        "ぎゃ": "gya", "ぎゅ": "gyu", "ぎょ": "gyo",
-        "しゃ": "sha", "しゅ": "shu", "しぇ": "she", "しょ": "sho",
-        "じゃ": "ja", "じゅ": "ju", "じぇ": "je", "じょ": "jo",
-        "ぢゃ": "ja", "ぢゅ": "ju", "ぢょ": "jo",
-        "ちゃ": "cha", "ちゅ": "chu", "ちぇ": "che", "ちょ": "cho",
-        "にゃ": "nya", "にゅ": "nyu", "にょ": "nyo",
-        "ひゃ": "hya", "ひゅ": "hyu", "ひょ": "hyo",
-        "みゃ": "mya", "みゅ": "myu", "みょ": "myo",
-        "りゃ": "rya", "りゅ": "ryu", "りょ": "ryo",
-        "びゃ": "bya", "びゅ": "byu", "びょ": "byo",
-        "ぴゃ": "pya", "ぴゅ": "pyu", "ぴょ": "pyo",
-        "ふぁ": "fa", "ふぃ": "fi", "ふぇ": "fe", "ふぉ": "fo",
-        "ふゃ": "fya", "ふゅ": "fyu", "ふょ": "fyo",
-        "ゔぁ": "va", "ゔぃ": "vi", "ゔぇ": "ve", "ゔぉ": "vo",
-        // Compatibility normalization does not fold the small-kana scripts
-        // together, so without these rows ゔゅ falls through to singles as
-        // "vuyu" — a spelling the reverse table cannot read back (it spells
-        // the family "vya/vyu/vyo").
-        "ゔゃ": "vya", "ゔゅ": "vyu", "ゔょ": "vyo",
-        "てぃ": "ti", "てゅ": "tyu", "とぅ": "tu",
-        "でぃ": "di", "でゅ": "dyu", "どぅ": "du",
-        "うぃ": "wi", "うぇ": "we", "うぉ": "wo",
-        "いぇ": "ye",
-        "つぁ": "tsa", "つぃ": "tsi", "つぇ": "tse", "つぉ": "tso",
-        "ヴァ": "va", "ヴィ": "vi", "ヴェ": "ve", "ヴォ": "vo",
-        "ヴャ": "vya", "ヴュ": "vyu", "ヴョ": "vyo",
-        "ファ": "fa", "フィ": "fi", "フェ": "fe", "フォ": "fo",
-        "フャ": "fya", "フュ": "fyu", "フョ": "fyo",
-        "ティ": "ti", "テュ": "tyu", "トゥ": "tu",
-        "ディ": "di", "デュ": "dyu", "ドゥ": "du",
-        "ウィ": "wi", "ウェ": "we", "ウォ": "wo",
-        "イェ": "ye",
-        "シェ": "she", "チェ": "che", "ジェ": "je",
-        "ツァ": "tsa", "ツィ": "tsi", "ツェ": "tse", "ツォ": "tso",
-        "クァ": "kwa", "クィ": "kwi", "クェ": "kwe", "クォ": "kwo",
-        "クヮ": "kwa",
-        // The katakana y-digraph twins: the same rows the hiragana block
-        // spells, which compatibility normalization likewise does not fold —
-        // without them ジュ falls through to singles as "jiyu", a spelling
-        // the reverse table cannot read back (it spells the family "ju").
-        "キャ": "kya", "キュ": "kyu", "キョ": "kyo",
-        "ギャ": "gya", "ギュ": "gyu", "ギョ": "gyo",
-        "シャ": "sha", "シュ": "shu", "ショ": "sho",
-        "ジャ": "ja", "ジュ": "ju", "ジョ": "jo",
-        "ヂャ": "ja", "ヂュ": "ju", "ヂョ": "jo",
-        "チャ": "cha", "チュ": "chu", "チョ": "cho",
-        "ニャ": "nya", "ニュ": "nyu", "ニョ": "nyo",
-        "ヒャ": "hya", "ヒュ": "hyu", "ヒョ": "hyo",
-        "ミャ": "mya", "ミュ": "myu", "ミョ": "myo",
-        "リャ": "rya", "リュ": "ryu", "リョ": "ryo",
-        "ビャ": "bya", "ビュ": "byu", "ビョ": "byo",
-        "ピャ": "pya", "ピュ": "pyu", "ピョ": "pyo",
-        // Hiragana twins: compatibility normalization does not fold the
-        // small-kana scripts together, so without these rows くぁ falls
-        // through to singles as "kua" — a spelling the reverse table cannot
-        // read back (it spells the family "kwa/kwi/kwe/kwo").
-        "くぁ": "kwa", "くぃ": "kwi", "くぇ": "kwe", "くぉ": "kwo",
-        "くゎ": "kwa"
-    ]
+    private static let digraphs: [String: String] = {
+        var table: [String: String] = [
+            "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",
+            "ぎゃ": "gya", "ぎゅ": "gyu", "ぎょ": "gyo",
+            "しゃ": "sha", "しゅ": "shu", "しぇ": "she", "しょ": "sho",
+            "じゃ": "ja", "じゅ": "ju", "じぇ": "je", "じょ": "jo",
+            "ぢゃ": "ja", "ぢゅ": "ju", "ぢょ": "jo",
+            "ちゃ": "cha", "ちゅ": "chu", "ちぇ": "che", "ちょ": "cho",
+            "にゃ": "nya", "にゅ": "nyu", "にょ": "nyo",
+            "ひゃ": "hya", "ひゅ": "hyu", "ひょ": "hyo",
+            "みゃ": "mya", "みゅ": "myu", "みょ": "myo",
+            "りゃ": "rya", "りゅ": "ryu", "りょ": "ryo",
+            "びゃ": "bya", "びゅ": "byu", "びょ": "byo",
+            "ぴゃ": "pya", "ぴゅ": "pyu", "ぴょ": "pyo",
+            "ふぁ": "fa", "ふぃ": "fi", "ふぇ": "fe", "ふぉ": "fo",
+            "ふゃ": "fya", "ふゅ": "fyu", "ふょ": "fyo",
+            "ゔぁ": "va", "ゔぃ": "vi", "ゔぇ": "ve", "ゔぉ": "vo",
+            // Compatibility normalization does not fold the small-kana scripts
+            // together, so without these rows ゔゅ falls through to singles as
+            // "vuyu" — a spelling the reverse table cannot read back (it spells
+            // the family "vya/vyu/vyo").
+            "ゔゃ": "vya", "ゔゅ": "vyu", "ゔょ": "vyo",
+            "てぃ": "ti", "てゅ": "tyu", "とぅ": "tu",
+            "でぃ": "di", "でゅ": "dyu", "どぅ": "du",
+            "うぃ": "wi", "うぇ": "we", "うぉ": "wo",
+            "いぇ": "ye",
+            "つぁ": "tsa", "つぃ": "tsi", "つぇ": "tse", "つぉ": "tso",
+            // Hiragana twins: compatibility normalization does not fold the
+            // small-kana scripts together, so without these rows くぁ falls
+            // through to singles as "kua" — a spelling the reverse table cannot
+            // read back (it spells the family "kwa/kwi/kwe/kwo").
+            "くぁ": "kwa", "くぃ": "kwi", "くぇ": "kwe", "くぉ": "kwo",
+            "くゎ": "kwa"
+        ]
+        // The katakana twins are the same rows mirrored: compatibility
+        // normalization does not fold the scripts together, so without the
+        // mirror ジュ falls through to singles as "jiyu" — a spelling the
+        // reverse table cannot read back (it spells the family "ju"). Every
+        // hiragana key above is in the paired range, so the mirror covers
+        // each twin exactly once.
+        let hiragana = table
+        for (kana, romaji) in hiragana {
+            table[katakanaTwin(kana)] = romaji
+        }
+        return table
+    }()
 
     /// Single kana. し/ち/つ use their Hepburn spellings; ぢ/づ voice to
     /// "ji"/"zu"; を keeps its historical "wo" (the particle reading is the
     /// annotator's concern, not the converter's). ん/ン are absent — moraic-n
     /// handling is context-dependent; small kana map to their plain forms.
-    private static let singles: [String: String] = [
-        "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
-        "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
-        "さ": "sa", "し": "shi", "す": "su", "せ": "se", "そ": "so",
-        "た": "ta", "ち": "chi", "つ": "tsu", "て": "te", "と": "to",
-        "な": "na", "に": "ni", "ぬ": "nu", "ね": "ne", "の": "no",
-        "は": "ha", "ひ": "hi", "ふ": "fu", "へ": "he", "ほ": "ho",
-        "ま": "ma", "み": "mi", "む": "mu", "め": "me", "も": "mo",
-        "や": "ya", "ゆ": "yu", "よ": "yo",
-        "ら": "ra", "り": "ri", "る": "ru", "れ": "re", "ろ": "ro",
-        "わ": "wa", "を": "wo",
-        "が": "ga", "ぎ": "gi", "ぐ": "gu", "げ": "ge", "ご": "go",
-        "ざ": "za", "じ": "ji", "ず": "zu", "ぜ": "ze", "ぞ": "zo",
-        "だ": "da", "ぢ": "ji", "づ": "zu", "で": "de", "ど": "do",
-        "ば": "ba", "び": "bi", "ぶ": "bu", "べ": "be", "ぼ": "bo",
-        "ぱ": "pa", "ぴ": "pi", "ぷ": "pu", "ぺ": "pe", "ぽ": "po",
-        "ゔ": "vu",
-        "ゐ": "wi", "ゑ": "we",
-        "ア": "a", "イ": "i", "ウ": "u", "エ": "e", "オ": "o",
-        "カ": "ka", "キ": "ki", "ク": "ku", "ケ": "ke", "コ": "ko",
-        "サ": "sa", "シ": "shi", "ス": "su", "セ": "se", "ソ": "so",
-        "タ": "ta", "チ": "chi", "ツ": "tsu", "テ": "te", "ト": "to",
-        "ナ": "na", "ニ": "ni", "ヌ": "nu", "ネ": "ne", "ノ": "no",
-        "ハ": "ha", "ヒ": "hi", "フ": "fu", "ヘ": "he", "ホ": "ho",
-        "マ": "ma", "ミ": "mi", "ム": "mu", "メ": "me", "モ": "mo",
-        "ヤ": "ya", "ユ": "yu", "ヨ": "yo",
-        "ラ": "ra", "リ": "ri", "ル": "ru", "レ": "re", "ロ": "ro",
-        "ワ": "wa", "ヲ": "wo",
-        "ガ": "ga", "ギ": "gi", "グ": "gu", "ゲ": "ge", "ゴ": "go",
-        "ザ": "za", "ジ": "ji", "ズ": "zu", "ゼ": "ze", "ゾ": "zo",
-        "ダ": "da", "ヂ": "ji", "ヅ": "zu", "デ": "de", "ド": "do",
-        "バ": "ba", "ビ": "bi", "ブ": "bu", "ベ": "be", "ボ": "bo",
-        "パ": "pa", "ピ": "pi", "プ": "pu", "ペ": "pe", "ポ": "po",
-        "ヴ": "vu",
-        "ヰ": "wi", "ヱ": "we",
-        "ぁ": "a", "ぃ": "i", "ぅ": "u", "ぇ": "e", "ぉ": "o",
-        "ゃ": "ya", "ゅ": "yu", "ょ": "yo",
-        "ゎ": "wa",
-        "ァ": "a", "ィ": "i", "ゥ": "u", "ェ": "e", "ォ": "o",
-        "ャ": "ya", "ュ": "yu", "ョ": "yo",
-        "ヮ": "wa"
-    ]
+    private static let singles: [String: String] = {
+        var table: [String: String] = [
+            "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
+            "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
+            "さ": "sa", "し": "shi", "す": "su", "せ": "se", "そ": "so",
+            "た": "ta", "ち": "chi", "つ": "tsu", "て": "te", "と": "to",
+            "な": "na", "に": "ni", "ぬ": "nu", "ね": "ne", "の": "no",
+            "は": "ha", "ひ": "hi", "ふ": "fu", "へ": "he", "ほ": "ho",
+            "ま": "ma", "み": "mi", "む": "mu", "め": "me", "も": "mo",
+            "や": "ya", "ゆ": "yu", "よ": "yo",
+            "ら": "ra", "り": "ri", "る": "ru", "れ": "re", "ろ": "ro",
+            "わ": "wa", "を": "wo",
+            "が": "ga", "ぎ": "gi", "ぐ": "gu", "げ": "ge", "ご": "go",
+            "ざ": "za", "じ": "ji", "ず": "zu", "ぜ": "ze", "ぞ": "zo",
+            "だ": "da", "ぢ": "ji", "づ": "zu", "で": "de", "ど": "do",
+            "ば": "ba", "び": "bi", "ぶ": "bu", "べ": "be", "ぼ": "bo",
+            "ぱ": "pa", "ぴ": "pi", "ぷ": "pu", "ぺ": "pe", "ぽ": "po",
+            "ゔ": "vu",
+            "ゐ": "wi", "ゑ": "we",
+            "ぁ": "a", "ぃ": "i", "ぅ": "u", "ぇ": "e", "ぉ": "o",
+            "ゃ": "ya", "ゅ": "yu", "ょ": "yo",
+            "ゎ": "wa"
+        ]
+        // The katakana block is the same rows mirrored (every key above is
+        // in the paired range), spelled once here rather than twice.
+        let hiragana = table
+        for (kana, romaji) in hiragana {
+            table[katakanaTwin(kana)] = romaji
+        }
+        return table
+    }()
+
+    /// The katakana twin of a hiragana kana (or digraph): each scalar
+    /// mirrored onto its paired katakana counterpart.
+    private static func katakanaTwin(_ kana: String) -> String {
+        ReadingAlignment.scalarString(kana.unicodeScalars.map(KanaClassification.hiraToKata))
+    }
 
     /// Whether a reading's first mora can take a geminating sokuon — i.e.
     /// `romaji(fromKana:)` on "っ" + `kana` would double a consonant ("って"
@@ -191,17 +171,31 @@ enum KanaRomaji {
     /// whether a stem-final sokuon merges with the next token or strands as
     /// the glottal apostrophe. Mirrors `geminatedSokuon`'s accept/reject logic.
     static func geminates(fromKana kana: String) -> Bool {
-        let normalized = ReadingAlignment.compatibilityComposed(kana)
-        let chars = Array(normalized)
-        guard let first = chars.first else { return false }
-        let mora: String? = if chars.count > 1, let digraph = digraphs[String(chars[0 ... 1])] {
-            digraph
-        } else {
-            singles[String(first)]
-        }
-        guard let mapped = mora, let onset = mapped.first,
-              !"aiueo".contains(onset) else { return false }
+        let chars = Array(ReadingAlignment.compatibilityComposed(kana))
+        guard let (mora, _) = firstMora(at: 0, in: chars),
+              let onset = mora.first, !vowelOnsets.contains(onset)
+        else { return false }
         return true
+    }
+
+    /// The romaji onsets no mora geminates on — a sokuon before a vowel is a
+    /// glottal stop, never a doubled consonant. The one owner of the
+    /// vowel-onset set both gemination paths (and the reverse scanner's
+    /// vowel-initial tests) read.
+    static let vowelOnsets: Set<Character> = ["a", "i", "u", "e", "o"]
+
+    /// The first mora at `index` — a digraph when the next two characters
+    /// spell one, else the single kana — with its character count. Shared by
+    /// `geminates(fromKana:)` and `geminatedSokuon(at:in:)`, which differ
+    /// only in what they do with the mora.
+    private static func firstMora(
+        at index: Int, in chars: [Character]
+    ) -> (romaji: String, consumed: Int)? {
+        guard index < chars.count else { return nil }
+        if index + 1 < chars.count, let digraph = digraphs[String(chars[index ... index + 1])] {
+            return (digraph, 2)
+        }
+        return singles[String(chars[index])].map { single in (single, 1) }
     }
 
     /// The romaji a sokuon contributes before the mora at `index`, plus the
@@ -213,21 +207,10 @@ enum KanaRomaji {
     private static func geminatedSokuon(
         at index: Int, in chars: [Character]
     ) -> (romaji: String, consumed: Int)? {
-        guard index + 1 < chars.count else { return nil }
-        let next = String(chars[index + 1])
-        var mora: String
-        var consumed = 1
-        if index + 2 < chars.count,
-           let digraph = digraphs[next + String(chars[index + 2])]
-        {
-            mora = digraph
-            consumed = 2
-        } else if let single = singles[next] {
-            mora = single
-        } else {
-            return nil
-        }
-        guard let first = mora.first, !"aiueo".contains(first) else { return nil }
+        guard index + 1 < chars.count,
+              let (mora, consumed) = firstMora(at: index + 1, in: chars),
+              let first = mora.first, !vowelOnsets.contains(first)
+        else { return nil }
         return (String(first) + mora, consumed + 1)
     }
 

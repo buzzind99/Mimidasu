@@ -24,9 +24,34 @@ enum ReadingAlignment {
     /// compare against furigana text the same way alignment compares surface
     /// kana against reading kana.
     static func foldedKana(_ text: String) -> String {
-        String(String.UnicodeScalarView(
-            compatibilityComposed(text).unicodeScalars.map(fold)
-        ))
+        scalarString(compatibilityComposed(text).unicodeScalars.map(fold))
+    }
+
+    /// The string a run of scalars spells — the one spelling of the
+    /// `UnicodeScalarView` construction every scalar-slicing site shares.
+    static func scalarString(_ scalars: some Sequence<Unicode.Scalar>) -> String {
+        String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Slices the token's scalar span — `start`/`end` are Unicode-scalar
+    /// indices into the original input, never `String.Index` values. Both
+    /// bounds clamp into the scalar array (and the upper bound never falls
+    /// below the lower), so a span running past the end reads clamped rather
+    /// than trapping.
+    static func scalarSlice(
+        _ token: DictionaryToken, of scalars: [Unicode.Scalar]
+    ) -> String {
+        scalarSlice(scalars, from: token.start, to: token.end)
+    }
+
+    /// The clamped scalar span `from ..< to` as a string — see
+    /// `scalarSlice(_:of:)` for the clamp this shares.
+    static func scalarSlice(
+        _ scalars: [Unicode.Scalar], from start: Int, to end: Int
+    ) -> String {
+        let low = max(0, min(start, scalars.count))
+        let high = max(low, min(end, scalars.count))
+        return scalarString(scalars[low ..< high])
     }
 
     /// The aligned runs, or nil when `reading` doesn't walk `surface`: a
@@ -97,8 +122,8 @@ enum ReadingAlignment {
                   consumesKanaOnly(reading)
             else { return nil }
             return [Chunk(
-                surface: String(String.UnicodeScalarView(surface[index...])),
-                kana: String(String.UnicodeScalarView(reading)),
+                surface: scalarString(surface[index...]),
+                kana: scalarString(reading),
                 matched: false
             )]
         }
@@ -135,7 +160,7 @@ enum ReadingAlignment {
         surface: Unicode.Scalar, kana: some Sequence<Unicode.Scalar>,
         matched: Bool, onto rest: [Chunk]
     ) -> [Chunk] {
-        let kanaString = String(String.UnicodeScalarView(kana))
+        let kanaString = scalarString(kana)
         var chunks = rest
         if var first = chunks.first, first.matched == matched {
             first.surface = String(surface) + first.surface
@@ -164,7 +189,6 @@ enum ReadingAlignment {
     /// ヷ–ヺ and the marks ・ーヽヾ fall outside that block and pass through
     /// unchanged.
     private static func fold(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-        guard (0x30A1 ... 0x30F6).contains(scalar.value) else { return scalar }
-        return Unicode.Scalar(scalar.value - 0x60)!
+        KanaClassification.kataToHira(scalar)
     }
 }

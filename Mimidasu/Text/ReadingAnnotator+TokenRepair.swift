@@ -180,7 +180,7 @@ extension ReadingAnnotator {
         guard token.reading == nil,
               token.end - token.start >= fragmentLengthThreshold
         else { return false }
-        return scalarSlice(token, of: scalars).unicodeScalars.contains(where: isWordForming)
+        return ReadingAlignment.scalarSlice(token, of: scalars).unicodeScalars.contains(where: isWordForming)
     }
 
     /// A scalar that can be part of a Japanese word: kana or kanji, minus the
@@ -207,7 +207,7 @@ extension ReadingAnnotator {
         while first > 0 {
             let previous = ladder.tokens[first - 1]
             guard previous.end == ladder.tokens[first].start else { break }
-            let surface = scalarSlice(previous, of: ladder.scalars)
+            let surface = ReadingAlignment.scalarSlice(previous, of: ladder.scalars)
             let count = surface.unicodeScalars.count
             guard count > 0, budget + count <= repairLeftContext,
                   !isNumeralRun(surface),
@@ -246,16 +246,16 @@ extension ReadingAnnotator {
         // be one the text can actually answer for — the same guard `redecoded`
         // makes. Without it a span running past the end of the text, or
         // starting before it, rebases its replacement off an offset
-        // `scalarSlice` would have clamped, and the clamped tail is dropped
+        // `ReadingAlignment.scalarSlice` would have clamped, and the clamped tail is dropped
         // rather than re-covered.
         guard ladder.tokens[candidate].start >= 0,
               ladder.tokens[candidate].end <= ladder.scalars.count
         else { return nil }
-        let run = Array(scalarSlice(ladder.tokens[candidate], of: ladder.scalars).unicodeScalars)
+        let run = Array(ReadingAlignment.scalarSlice(ladder.tokens[candidate], of: ladder.scalars).unicodeScalars)
         let peeled = run.prefix(while: Self.isUnstartable).prefix(repairPeelLimit)
         guard !peeled.isEmpty, peeled.count < run.count else { return nil }
         let remainder = Array(run.dropFirst(peeled.count))
-        guard let decoded = tokenize(scalarString(remainder)), tiles(decoded, of: remainder) else {
+        guard let decoded = tokenize(ReadingAlignment.scalarString(remainder)), tiles(decoded, of: remainder) else {
             return nil
         }
         let placed = placedPeel(peeled, at: candidate, in: ladder, tokenize: tokenize)
@@ -280,12 +280,12 @@ extension ReadingAnnotator {
         _ peeled: ArraySlice<Unicode.Scalar>, at candidate: Int, in ladder: Ladder,
         tokenize: (String) -> [DictionaryToken]?
     ) -> (replacement: [DictionaryToken], first: Int) {
-        let head = scalarString(peeled)
+        let head = ReadingAlignment.scalarString(peeled)
         // The cheap refusals first: the folded string and its scalars are only
         // worth building for a neighbour that could actually take the kana.
         if candidate > 0, candidate - 1 > ladder.repairedThrough {
             let previous = ladder.tokens[candidate - 1]
-            let neighbour = scalarSlice(previous, of: ladder.scalars)
+            let neighbour = ReadingAlignment.scalarSlice(previous, of: ladder.scalars)
             if previous.end == ladder.tokens[candidate].start,
                !isNumeralRun(neighbour),
                neighbour.unicodeScalars.allSatisfy(Self.isKanaRunScalar)
@@ -299,7 +299,7 @@ extension ReadingAnnotator {
         // Self-read, no lemma: the kana is a fragment of a word the ASR split,
         // and the dictionary has no entry for it on its own. The reading is left
         // nil rather than the surface so this stays a genuinely unresolved row
-        // — which is what `appendToken`'s `selfReading` and the fallback tier's
+        // — which is what `emit`'s `selfReading` and the fallback tier's
         // `isFragmentable` both read it as — and so the field keeps meaning
         // hiragana, as `DictionaryToken` documents it, on a surface that may be
         // katakana.
@@ -327,7 +327,7 @@ extension ReadingAnnotator {
         while cursor < regionScalars.count {
             let high = min(cursor + repairWindow, regionScalars.count)
             let window = Array(regionScalars[cursor ..< high])
-            guard let tokens = tokenize(scalarString(window)), tiles(tokens, of: window) else {
+            guard let tokens = tokenize(ReadingAlignment.scalarString(window)), tiles(tokens, of: window) else {
                 return nil
             }
             decoded.append(contentsOf: tokens.map { token in rebased(token, by: first + cursor) })
@@ -360,7 +360,7 @@ extension ReadingAnnotator {
         var cursor = 0
         for token in tokens {
             guard token.start == cursor, token.end > cursor, token.end <= window.count,
-                  token.text == scalarString(window[token.start ..< token.end]),
+                  token.text == ReadingAlignment.scalarString(window[token.start ..< token.end]),
                   token.base != nil, !isLongUnknown(token)
             else { return false }
             cursor = token.end
@@ -378,14 +378,6 @@ extension ReadingAnnotator {
     /// Window-local offsets back onto the original text: `start`/`end` are
     /// Unicode-scalar indices into it, the `DictionaryToken` contract.
     private static func rebased(_ token: DictionaryToken, by offset: Int) -> DictionaryToken {
-        DictionaryToken(
-            text: token.text,
-            start: token.start + offset,
-            end: token.end + offset,
-            reading: token.reading,
-            base: token.base,
-            pos: token.pos,
-            bound: token.bound
-        )
+        token.with(start: token.start + offset, end: token.end + offset)
     }
 }

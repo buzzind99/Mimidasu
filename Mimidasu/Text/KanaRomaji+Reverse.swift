@@ -120,7 +120,7 @@ extension KanaRomaji {
     /// and ゜ (0x309C) onto ・ (0x30FB). Kanji, Latin, and the prolonged-sound
     /// mark ー pass through untouched.
     static func katakanaMirror(_ kana: String) -> String {
-        String(String.UnicodeScalarView(kana.unicodeScalars.map(mirroredScalar)))
+        ReadingAlignment.scalarString(kana.unicodeScalars.map(KanaClassification.hiraToKata))
     }
 
     /// The readings the prolonged-sound mark hides: the forward path spells ー
@@ -180,7 +180,7 @@ extension KanaRomaji {
         else { return [] }
         var out: [String] = []
         for j in 1 ..< scalars.count {
-            let head = String(String.UnicodeScalarView(scalars[0 ..< j]))
+            let head = ReadingAlignment.scalarString(scalars[0 ..< j])
             let here = String(scalars[j])
             out.append(head + katakanaMirror(here))
             out.append(katakanaMirror(head) + here)
@@ -277,18 +277,24 @@ private extension KanaRomaji {
     static func startsNRow(at index: Int, in characters: [Character]) -> Bool {
         guard index + 1 < characters.count else { return false }
         let next = characters[index + 1]
-        return "aiueo".contains(next) || (next == "y" && index + 2 < characters.count
-            && "aiueo".contains(characters[index + 2]))
+        return vowelOnsets.contains(next) || (next == "y" && index + 2 < characters.count
+            && vowelOnsets.contains(characters[index + 2]))
     }
 
     /// A geminating consonant at `index`: a doubled non-`n` consonant, or the
     /// digraph geminates `tch`/`ssh` (which no single letter doubles).
-    static func isSokuon(at index: Int, in characters: [Character]) -> Bool {
+    /// A doubled non-`n` consonant at `index` — the geminate that reads back
+    /// as っ. Shared by the scanner's three doubled-consonant tests.
+    static func isDoubledConsonant(at index: Int, in characters: [Character]) -> Bool {
         guard index + 1 < characters.count else { return false }
-        let doubled = characters[index] == characters[index + 1]
-            && isConsonant(characters[index])
-            && characters[index] != "n"
-        if doubled {
+        let character = characters[index]
+        return character == characters[index + 1]
+            && isConsonant(character)
+            && character != "n"
+    }
+
+    static func isSokuon(at index: Int, in characters: [Character]) -> Bool {
+        if isDoubledConsonant(at: index, in: characters) {
             return true
         }
         guard index + 2 < characters.count else { return false }
@@ -310,14 +316,13 @@ private extension KanaRomaji {
     ) -> Bool {
         guard index + 1 < characters.count else { return true }
         let next = characters[index + 1]
-        if "aiueo".contains(next) || next == "'" {
+        if vowelOnsets.contains(next) || next == "'" {
             return true
         }
         if next == "n" {
             return !startsNRow(at: index + 1, in: characters)
         }
-        guard index + 2 < characters.count else { return false }
-        return next == characters[index + 2] && isConsonant(next) && next != "n"
+        return isDoubledConsonant(at: index + 1, in: characters)
     }
 
     /// The remainder itself, when it is a valid but unfinished onset — nil for
@@ -346,9 +351,7 @@ private extension KanaRomaji {
         if digraph == "tch" || digraph == "ssh" {
             return (true, String(characters[1...]))
         }
-        let doubled = characters[0] == characters[1]
-            && isConsonant(characters[0])
-            && characters[0] != "n"
+        let doubled = isDoubledConsonant(at: 0, in: characters)
         return doubled ? (true, String(characters[1])) : (false, String(characters))
     }
 
@@ -411,13 +414,6 @@ private extension KanaRomaji {
 // MARK: - Prolonged-sound mark
 
 private extension KanaRomaji {
-    /// The scalar shift behind `katakanaMirror`, guarded the same way: only
-    /// the paired hiragana range moves, so ゛/゜ never land on ・.
-    static func mirroredScalar(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-        guard (0x3041 ... 0x3096).contains(scalar.value) else { return scalar }
-        return Unicode.Scalar(scalar.value + 0x60)!
-    }
-
     /// The small kana that ride their base mora (てぃ, きょ, くゎ), with the
     /// vowel each contributes.
     static let trailingSmallVowels: [Character: Character] = [
@@ -434,19 +430,16 @@ private extension KanaRomaji {
     /// prolongs).
     static let rowVowels: [Character: Character] = {
         var map: [Character: Character] = [:]
-        let rows: [(String, String)] = [
-            ("あいうえお", "aiueo"), ("かきくけこ", "aiueo"), ("がぎぐげご", "aiueo"),
-            ("さしすせそ", "aiueo"), ("ざじずぜぞ", "aiueo"), ("たちつてと", "aiueo"),
-            ("だぢづでど", "aiueo"), ("なにぬねの", "aiueo"), ("はひふへほ", "aiueo"),
-            ("ばびぶべぼ", "aiueo"), ("ぱぴぷぺぽ", "aiueo"), ("まみむめも", "aiueo"),
-            ("らりるれろ", "aiueo"), ("やゆよ", "auo"), ("わ", "a"), ("ゔ", "u"),
-            ("ゐゑ", "ie")
-        ]
-        for (morae, vowels) in rows {
-            for (mora, vowel) in zip(morae, vowels) {
+        // The base rows are `reverseRows` — the one row list — plus the two
+        // kana no row carries: ゔ (the forward "vu") and the historical pair.
+        for row in reverseRows {
+            for (mora, vowel) in zip(row.morae, row.vowels) {
                 map[mora] = vowel
             }
         }
+        map["ゔ"] = "u"
+        map["ゐ"] = "i"
+        map["ゑ"] = "e"
         return map
     }()
 
