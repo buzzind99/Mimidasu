@@ -19,7 +19,7 @@ struct ArchiveBannerView: View {
     @State private var isLanguagePopoverPresented = false
     @State private var isTranslatePopoverPresented = false
     /// The pane's text scale: the banner's type and glyphs multiply by it.
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     /// The rename button's help and its VoiceOver label — one string, so
     /// the two cannot drift.
@@ -381,28 +381,16 @@ struct ArchiveSaveGlyph: View {
     }
 }
 
-/// The toolbar segment's hover wash: painted behind the label at the
-/// segment's full height, so the text stays crisp and the three segments
-/// read as one uniform row. The toolbar stroke draws over it.
-private struct ToolbarHoverFill: ViewModifier {
-    var isEnabled = true
-
-    @State private var hovering = false
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                Rectangle()
-                    .fill(Theme.tileFill)
-                    .opacity(hovering && isEnabled ? 1 : 0)
-            }
-            .onHover { isHovering in hovering = isHovering }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-    }
-}
-
 private extension View {
+    /// The toolbar segment's hover wash: the shared hover tracking in
+    /// its background placement, painted behind the label at the
+    /// segment's full height, so the text stays crisp and the three
+    /// segments read as one uniform row. The toolbar stroke draws over
+    /// it.
     func toolbarHover(isEnabled: Bool = true) -> some View {
-        modifier(ToolbarHoverFill(isEnabled: isEnabled))
+        hoverHighlight(
+            Rectangle(), isEnabled: isEnabled,
+            tint: Theme.tileFill, opacity: 1, placement: .background
+        )
     }
 }

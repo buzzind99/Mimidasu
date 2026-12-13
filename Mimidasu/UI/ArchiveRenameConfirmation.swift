@@ -22,7 +22,10 @@ struct ArchiveRenameConfirmation: ViewModifier {
     let renamedName: () -> String?
 
     func body(content: Content) -> some View {
-        content.alert("Rename session", isPresented: isPresented) {
+        // The presented binding clears the slot on dismissal — Escape, or
+        // the window going away — or the next rename would flash an
+        // already-populated alert.
+        content.alert("Rename session", isPresented: .isPresented(clearing: $pendingRename)) {
             TextField("Name", text: $draft)
             Button("Cancel", role: .cancel) { cancel() }
             Button("Save") { save() }
@@ -43,19 +46,6 @@ struct ArchiveRenameConfirmation: ViewModifier {
     /// The Cancel action: clear the slot and store nothing.
     func cancel() {
         pendingRename = nil
-    }
-
-    /// Dismissal — Escape, or the window going away — must clear the slot
-    /// too, or the next rename would flash an already-populated alert.
-    private var isPresented: Binding<Bool> {
-        Binding(
-            get: { pendingRename != nil },
-            set: { isPresented in
-                if !isPresented {
-                    cancel()
-                }
-            }
-        )
     }
 }
 

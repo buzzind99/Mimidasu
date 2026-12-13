@@ -66,26 +66,12 @@ struct ArchiveRenameConfirmationTests {
 @Suite("Archive rename confirmation actions")
 struct ArchiveRenameConfirmationActionTests {
 
-    private func metadata() -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: 1_000_000),
-            sourceLang: "ja",
-            targetLang: "en",
-            model: "test-model",
-            chunkMS: 160
-        )
-    }
-
-    private func sentence(_ index: Int, text: String) -> Sentence {
-        Sentence(index: index, startS: Double(index), endS: Double(index) + 1.5, lang: "ja", text: text)
-    }
-
     /// A stored session, so a rename has something to land on.
     private func makeModel() async throws -> (AppModel, Int64) {
         let store = isolatedArchive()
         let id = try #require(
             store.append(
-                sentence: sentence(0, text: "こんにちは"), sessionID: nil, metadata: metadata()
+                sentence: testSentence(0), sessionID: nil, metadata: testMetadata()
             )
         )
         store.finalize(session: id, durationMS: 90000, saved: false)

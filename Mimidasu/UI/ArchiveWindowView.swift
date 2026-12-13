@@ -39,15 +39,7 @@ struct ArchiveWindowView: View {
         .preferredColorScheme($appearance.resolvedColorScheme)
         .onAppear { model.archiveProjection.reloadIfUnavailable() }
         .task { await model.appleTranslationAvailability.refreshIfNeeded() }
-        .alert("Delete this session?", isPresented: deletePresented, presenting: state.pendingDelete) { summary in
-            Button("Cancel", role: .cancel) { state.pendingDelete = nil }
-            Button("Delete", role: .destructive) {
-                state.pendingDelete = nil
-                model.deleteArchive(id: summary.id)
-            }
-        } message: { _ in
-            Text("The transcript and its translations will be deleted permanently.")
-        }
+        .archiveDeleteConfirmation(model, pendingDelete: $state.pendingDelete)
         .archiveRenameConfirmation(
             model,
             pendingRename: $state.pendingRename,
@@ -57,14 +49,7 @@ struct ArchiveWindowView: View {
         // The bulk run's cloud disclosure: this window presents only the
         // intents raised from its own rows, and the sheet's dismissal
         // declines the held slot.
-        .sheet(item: archiveDisclosure) { disclosure in
-            CloudDisclosureSheet(
-                intent: disclosure,
-                sentenceCount: disclosureSentenceCount(disclosure),
-                onConfirm: { model.confirmCloudDisclosure(disclosure) },
-                onDecline: { model.declineCloudDisclosure() }
-            )
-        }
+        .cloudDisclosureSheet(model, presenter: .archiveWindow)
         // A SwiftUI scene close does not reliably reach `onDisappear`, so the
         // AppKit close notification owns the decline. A sheet's close is not
         // the window's close; the sheet-parent guard rejects it.
@@ -75,19 +60,6 @@ struct ArchiveWindowView: View {
             else { return }
             model.declineArchiveWindowDisclosure()
         }
-    }
-
-    // MARK: - Confirmation gates
-
-    private var deletePresented: Binding<Bool> {
-        Binding(
-            get: { state.pendingDelete != nil },
-            set: { isPresented in
-                if !isPresented {
-                    state.pendingDelete = nil
-                }
-            }
-        )
     }
 
     // MARK: - Header
@@ -181,50 +153,34 @@ struct ArchiveWindowView: View {
     }
 
     private var unavailableState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 22))
-                .foregroundStyle(Theme.dotYellow)
-            if model.archiveProjection.availability == .readFailed {
-                Text("Couldn't read the archive")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Theme.primaryText)
-                Text("The session store couldn't be read just now. Sessions are safe; transcription continues.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
+        let readFailed = model.archiveProjection.availability == .readFailed
+        return StatePlaceholderView(
+            icon: "exclamationmark.triangle",
+            iconTint: Theme.dotYellow,
+            title: readFailed ? "Couldn't read the archive" : "Archive unavailable",
+            bodyText: readFailed
+                ? "The session store couldn't be read just now. Sessions are safe; transcription continues."
+                : "The session store couldn't be opened. Sessions can't be saved or listed; transcription continues.",
+            bodyMaxWidth: 360
+        ) {
+            if readFailed {
                 Button("Try Again") {
                     model.archiveProjection.reloadIfUnavailable()
                 }
                 .font(.system(size: 11))
-            } else {
-                Text("Archive unavailable")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Theme.primaryText)
-                Text("The session store couldn't be opened. Sessions can't be saved or listed; transcription continues.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 22))
-                .foregroundStyle(Theme.secondaryText)
-            Text("No sessions yet")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Theme.primaryText)
-            Text("Stopped sessions appear here as recents; save the ones you want to keep.")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.secondaryText)
+        StatePlaceholderView(
+            icon: "clock.arrow.circlepath",
+            iconTint: Theme.secondaryText,
+            title: "No sessions yet",
+            bodyText: "Stopped sessions appear here as recents; save the ones you want to keep."
+        ) {
+            EmptyView()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var sessionList: some View {
@@ -327,38 +283,6 @@ struct ArchiveWindowView: View {
                 }
             }
         )
-    }
-
-    /// The shared disclosure slot, filtered to this window's bulk-run
-    /// intents: the main window and Settings present their own. Writing nil —
-    /// the sheet's dismissal — declines the held slot; decline is idempotent,
-    /// so a dismissal after an explicit Decline changes nothing.
-    private var archiveDisclosure: Binding<PendingCloudDisclosure?> {
-        Binding(
-            get: {
-                guard let pending = model.providerAwaitingDisclosure,
-                      case .archiveTranslation(_, _, _, .archiveWindow) = pending
-                else { return nil }
-                return pending
-            },
-            set: { newValue in
-                if newValue == nil {
-                    model.declineCloudDisclosure()
-                }
-            }
-        )
-    }
-
-    /// The sentences the row-started run would send — the disclosure body's
-    /// count line, read from the pending session's summary. Nil when the
-    /// summary is no longer listed.
-    private func disclosureSentenceCount(_ disclosure: PendingCloudDisclosure) -> Int? {
-        guard case let .archiveTranslation(_, lang, session, .archiveWindow) = disclosure,
-              let summary = model.archiveProjection.summaries.first(where: { summary in
-                  summary.id == session
-              })
-        else { return nil }
-        return model.archiveLanguageSet(for: summary).sendCount(lang)
     }
 
     private func row(_ summary: ArchivedSessionSummary) -> some View {

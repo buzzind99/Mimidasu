@@ -213,18 +213,12 @@ struct ArchiveSwitchLanguagePopover: View {
                         .foregroundStyle(Theme.accentPink)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .languageRowChrome(cornerRadius: 8)
         }
         .buttonStyle(.plain)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isViewing ? Theme.accentPink.opacity(0.08) : .clear)
-        )
-        .hoverHighlight(
-            RoundedRectangle(cornerRadius: 8, style: .continuous),
-            tint: Theme.accentPink, opacity: 0.08
         )
         .accessibilityAddTraits(isViewing ? [.isSelected] : [])
     }
@@ -244,15 +238,9 @@ struct ArchiveSwitchLanguagePopover: View {
                     .foregroundStyle(Theme.accentPink)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .languageRowChrome(cornerRadius: 8)
         }
         .buttonStyle(.plain)
-        .hoverHighlight(
-            RoundedRectangle(cornerRadius: 8, style: .continuous),
-            tint: Theme.accentPink, opacity: 0.08
-        )
     }
 
     // MARK: - Add-language chooser
@@ -313,15 +301,9 @@ struct ArchiveSwitchLanguagePopover: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .languageRowChrome(cornerRadius: 8)
         }
         .buttonStyle(.plain)
-        .hoverHighlight(
-            RoundedRectangle(cornerRadius: 8, style: .continuous),
-            tint: Theme.accentPink, opacity: 0.08
-        )
         .accessibilityLabel(
             target.nativeName == target.englishName
                 ? target.nativeName
@@ -369,7 +351,7 @@ struct ArchiveTranslationEnginePicker: View {
 
     /// The picker's decision snapshot for this session language.
     private var plan: RetranslatePlan {
-        model.retranslatePlan(surface: .archive, target: language)
+        model.retranslate.plan(surface: .archive, target: language)
     }
 
     private var selectedEngine: RetranslateEngine {
@@ -395,7 +377,7 @@ struct ArchiveTranslationEnginePicker: View {
     /// live session blocks archive starts — a pick then would be refused, so
     /// the button must not look live.
     private var actionDisabled: Bool {
-        jobIsActive || model.providerAwaitingDisclosure != nil
+        jobIsActive || model.translationSession.providerAwaitingDisclosure != nil
             || !model.canOpenArchivedSession
     }
 
@@ -478,9 +460,11 @@ struct ArchiveTranslationEnginePicker: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.secondaryText)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
+            .languageRowChrome(
+                cornerRadius: 9,
+                verticalPadding: 7,
+                hoverIsEnabled: option.isSelectable && !isSelected
+            )
         }
         .buttonStyle(.plain)
         .disabled(!option.isSelectable)
@@ -492,11 +476,6 @@ struct ArchiveTranslationEnginePicker: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .stroke(isSelected ? Theme.accentPink.opacity(0.4) : .clear)
                 )
-        )
-        .hoverHighlight(
-            RoundedRectangle(cornerRadius: 9, style: .continuous),
-            isEnabled: option.isSelectable && !isSelected,
-            tint: Theme.accentPink, opacity: 0.08
         )
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
@@ -534,22 +513,47 @@ struct ArchiveTranslationEnginePicker: View {
                 .font(.system(size: 11.5, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+                .languageRowChrome(
+                    cornerRadius: 8,
+                    verticalPadding: 7,
+                    horizontalPadding: 0,
+                    hoverTint: .white,
+                    hoverOpacity: 0.15,
+                    hoverIsEnabled: !actionDisabled
+                )
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Theme.accentPink)
                 )
-                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(actionDisabled)
         .opacity(actionDisabled ? 0.45 : 1)
-        .hoverHighlight(
-            RoundedRectangle(cornerRadius: 8, style: .continuous),
-            isEnabled: !actionDisabled,
-            tint: .white, opacity: 0.15
-        )
         .pointerStyle(actionDisabled ? nil : .link)
         .accessibilityLabel(actionLabel)
+    }
+}
+
+private extension View {
+    /// The archive popover rows' shared chrome: 9pt horizontal padding
+    /// (the start action zeroes it — its fill already spans the row),
+    /// the caller's vertical padding, a rectangular hit shape, and the
+    /// accent hover wash in the row's own corner radius.
+    func languageRowChrome(
+        cornerRadius: CGFloat,
+        verticalPadding: CGFloat = 6,
+        horizontalPadding: CGFloat = 9,
+        hoverTint: Color = Theme.accentPink,
+        hoverOpacity: Double = 0.08,
+        hoverIsEnabled: Bool = true
+    ) -> some View {
+        padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .contentShape(Rectangle())
+            .hoverHighlight(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                isEnabled: hoverIsEnabled,
+                tint: hoverTint, opacity: hoverOpacity
+            )
     }
 }
