@@ -65,19 +65,6 @@ struct CrispASREngineTests {
 
     // MARK: - Helpers
 
-    /// Reads engine state under its mutex — jobs mutate it on their queues.
-    private func state<T>(_ engine: CrispASREngine, _ read: (CrispASREngine.State) -> T) -> T {
-        engine.state.withLock { current in read(current) }
-    }
-
-    private func discardUtterance(in engine: CrispASREngine) {
-        engine.state.withLock { current in engine.discardUtterance(&current) }
-    }
-
-    private func finalizeUtterance(in engine: CrispASREngine, through end: Int) {
-        engine.state.withLock { current in engine.finalizeUtterance(&current, end: end) }
-    }
-
     // MARK: - init / binding
 
     @Test("init throws .runtimeNotFound when the dylib is unavailable")
@@ -321,30 +308,30 @@ struct CrispASREngineTests {
         let halfChunk = loudChunk.count / 2
 
         engine.push(loudChunk)
-        #expect(state(engine) { current in current.lastLoudSample } == loudChunk.count)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == loudChunk.count)
 
         try engine.openStream()
-        #expect(state(engine) { current in current.lastLoudSample } == 0)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == 0)
 
         engine.push(loudChunk)
-        discardUtterance(in: engine)
-        #expect(state(engine) { current in current.lastLoudSample } == 0)
+        crispDiscardUtterance(in: engine)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == 0)
 
         engine.push(loudChunk)
-        finalizeUtterance(in: engine, through: engine.pushedSamples)
-        #expect(state(engine) { current in current.lastLoudSample } == 0)
+        crispFinalizeUtterance(in: engine, through: engine.pushedSamples)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == 0)
 
         // A finalize that leaves a remainder re-seeds it, so the loud
         // position never falls behind the new utterance's start.
         engine.push(Array(loudChunk.prefix(halfChunk)))
         engine.push([Float](repeating: 0, count: loudChunk.count))
         let reseedEnd = engine.pushedSamples - halfChunk
-        finalizeUtterance(in: engine, through: reseedEnd)
-        #expect(state(engine) { current in current.lastLoudSample } == reseedEnd)
+        crispFinalizeUtterance(in: engine, through: reseedEnd)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == reseedEnd)
 
         engine.push([Float](repeating: 0, count: halfChunk))
         engine.push(loudChunk)
-        finalizeUtterance(in: engine, through: engine.pushedSamples - halfChunk)
-        #expect(state(engine) { current in current.lastLoudSample } == engine.pushedSamples)
+        crispFinalizeUtterance(in: engine, through: engine.pushedSamples - halfChunk)
+        #expect(crispEngineState(engine) { current in current.lastLoudSample } == engine.pushedSamples)
     }
 }

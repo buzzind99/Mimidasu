@@ -27,17 +27,16 @@ struct MockASREngineTests {
         let text: String
         let startSample: Int
         let endSample: Int
-        let lang: String
     }
 
     /// Drains one `.final` out of the engine, asserting its shape.
     private func pollFinal() throws -> EmittedFinal {
         let event = try #require(engine.poll(), "expected a final event")
-        guard case let .final(text, start, end, lang) = event else {
+        guard case let .final(text, start, end) = event else {
             Issue.record("expected a .final event, got \(event)")
             throw MissingFinal()
         }
-        return EmittedFinal(text: text, startSample: start, endSample: end, lang: lang)
+        return EmittedFinal(text: text, startSample: start, endSample: end)
     }
 
     // MARK: - prepare / openStream
@@ -132,7 +131,6 @@ struct MockASREngineTests {
         let final = try pollFinal()
 
         #expect(final.text == "今日はいい天気ですね。")
-        #expect(final.lang == "ja")
         #expect(final.startSample == 0)
         #expect(final.endSample == engine.processedSamples)
         #expect(final.endSample == 6000, "6 chunks × 1000 samples")
@@ -159,17 +157,16 @@ struct MockASREngineTests {
         if usesFinish {
             let events = engine.finish()
             #expect(events.count == 1)
-            guard case let .final(text, start, end, lang)? = events.first else {
+            guard case let .final(text, start, end)? = events.first else {
                 Issue.record("expected a .final event, got \(String(describing: events.first))")
                 return
             }
-            second = EmittedFinal(text: text, startSample: start, endSample: end, lang: lang)
+            second = EmittedFinal(text: text, startSample: start, endSample: end)
         } else {
             second = try pollFinal()
         }
 
         #expect(second.text == "これから配信を始めます、よろしくお願いします。")
-        #expect(second.lang == "ja")
         #expect(second.startSample == first.endSample)
         #expect(second.endSample == endBeforeFinish)
         #expect(second.endSample == engine.processedSamples)
@@ -204,7 +201,7 @@ struct MockASREngineTests {
         while texts.count < 6, pushes < 200 {
             pushSpeech()
             pushes += 1
-            if case let .final(text, _, _, _)? = engine.poll() {
+            if case let .final(text, _, _)? = engine.poll() {
                 texts.append(text)
             }
         }
@@ -236,12 +233,11 @@ struct MockASREngineTests {
         let events = engine.flushUtterance()
 
         #expect(events.count == 1)
-        guard case let .final(text, _, _, lang)? = events.first else {
+        guard case let .final(text, _, _)? = events.first else {
             Issue.record("expected a .final event, got \(String(describing: events.first))")
             return
         }
         #expect(text == "今日はいい天気ですね。")
-        #expect(lang == "ja")
 
         // Parity with the real engine's pause flush: nothing is latched, so
         // pushes resume cleanly and poll delivers again.

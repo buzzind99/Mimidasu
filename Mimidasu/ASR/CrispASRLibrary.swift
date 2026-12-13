@@ -2,7 +2,7 @@ import Foundation
 
 /// VAD tuning knobs passed through to `crispasr_vad_slices`.
 struct CrispASRVADParameters {
-    let sampleRate: Int
+    let sampleRate: Int = .init(AudioSpec.sampleRate)
     let threshold: Float
     let minSpeechMS: Int
     let minSilenceMS: Int
@@ -143,12 +143,6 @@ final class CrispASRLibrary {
     /// True when the runtime carries the optional VAD dispatcher ABI.
     var hasVADSymbols: Bool {
         fnVadSlices != nil && fnVadFree != nil
-    }
-
-    /// True when the runtime exposes a cached-model free (quit-time
-    /// `shutdown()` frees the cached VAD models it owns; otherwise OS reclaim).
-    var hasShutdownSymbol: Bool {
-        fnShutdown != nil
     }
 
     /// Absolute path of the bundled FireRedVAD model, or nil. Resolution

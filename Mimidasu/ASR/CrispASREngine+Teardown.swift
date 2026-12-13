@@ -1,4 +1,15 @@
 import Foundation
+import OSLog
+
+private let asrLog = Logger(subsystem: "mimidasu.app", category: "asr")
+
+/// DEBUG-only diagnostic line for the ASR engine teardown.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        asrLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 // MARK: - Draining & teardown
 
@@ -77,7 +88,7 @@ extension CrispASREngine {
         let (pcm, start, end, utteranceStart, hadSpeech, sessionHandle) = state.withLock { current in
             (
                 current.utterance,
-                current.vadFirstSpeechStartSample ?? current.utteranceStartSample,
+                current.utteranceSpanStart,
                 current.vadLastSpeechEndSample ?? (current.utteranceStartSample + current.utterance.count),
                 current.utteranceStartSample,
                 Self.hasDecodableSpeech(current),
@@ -134,14 +145,12 @@ extension CrispASREngine {
                 current.processedCount = max(current.processedCount, utteranceStart + pcm.count)
             }
             if let raw = decode(pcm: pcm, session: sessionHandle) {
-                let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                #if DEBUG
-                    print("[asr] flush decode: \(pcm.count) samples -> \(text.isEmpty ? "no text" : "\(text.count) chars")")
-                #endif
+                let text = Self.sanitizeDecodeText(raw)
+                debugLog("[asr] flush decode: \(pcm.count) samples -> \(text.isEmpty ? "no text" : "\(text.count) chars")")
                 if !text.isEmpty {
                     state.withLock { current in
                         current.inbox.append(.final(
-                            text: text, startSample: start, endSample: end, lang: languageCode
+                            text: text, startSample: start, endSample: end
                         ))
                     }
                 }
@@ -189,9 +198,7 @@ extension CrispASREngine {
                 return handle
             }
             guard drained else {
-                #if DEBUG
-                    print("[asr] close: a job outlived the drain — leaking the session, skipping the runtime free")
-                #endif
+                debugLog("[asr] close: a job outlived the drain — leaking the session, skipping the runtime free")
                 return false
             }
             guard let sessionHandle else { return true }

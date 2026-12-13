@@ -1,5 +1,16 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let asrLog = Logger(subsystem: "mimidasu.app", category: "asr")
+
+/// DEBUG-only diagnostic line for engine construction.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        asrLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 /// Builds the right engine for a session: native when the runtime + model
 /// resolve, otherwise the build's mock policy decides between a stand-in and
@@ -102,7 +113,7 @@ enum ASREngineFactory {
                     // The captured reason (for runtimeNotFound, the dlerror
                     // text) is the only way to tell a runtime built for a
                     // newer macOS from a missing model or a corrupt dylib.
-                    print(
+                    debugLog(
                         "[asr] native engine unavailable at \(modelURL.path): "
                             + "\(failure.errorDescription ?? failure.localizedDescription)"
                     )

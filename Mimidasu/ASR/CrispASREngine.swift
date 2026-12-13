@@ -1,5 +1,16 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let asrLog = Logger(subsystem: "mimidasu.app", category: "asr")
+
+/// DEBUG-only diagnostic line for the ASR engine.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        asrLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 /// Swift wrapper over `libcrispasr.dylib` (stable C session ABI, bound at
 /// runtime with dlopen/dlsym so the app builds and launches before the native
@@ -60,22 +71,23 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     private let setEnvironment: EnvironmentSetter
 
     // Window/endpointing knobs (mirrors the CLI defaults where sensible).
-    static let sampleRate = 16000
+    static let sampleRate = Int(AudioSpec.sampleRate)
     static let stepSamples = 1 * sampleRate // decode cadence
     static let lengthSamples = 10 * sampleRate // rolling window cap
     /// How much confirmed silence after the last VAD speech span triggers a
     /// final. Must stay ≥ the VAD's `min_silence_ms` (below) — that is what
     /// makes a span end + this much analyzed audio a *confirmed* silence gap.
-    static let endpointSamples = 1000 * sampleRate / 1000
+    static let endpointSamples = 1 * sampleRate
     /// Forced-final cap: safety net under VAD, and the only endpoint when the
     /// VAD model is unavailable (degraded mode).
     static let utteranceCapSamples = 12 * sampleRate
-    /// Tail kept in the rolling window after a final, for decode context.
-    static let windowKeepTailSamples = 200 * sampleRate / 1000
+    /// Tail kept in the rolling window after a final, for decode context
+    /// (200 ms).
+    static let windowKeepTailSamples = sampleRate / 5
     static let minDecodeSamples = 2 * sampleRate // encoder conv-kernel floor
     /// Backstop only (never used for endpointing): marks a buffer as not
     /// truly silent so the cap path never decodes known-silent audio.
-    static let speechRMS: Float = 1e-3
+    static let speechRMS: Float = AudioLevels.silenceFloorRMS
     /// Total budget for `finish()` to wait out in-flight decode/VAD jobs.
     /// Bounds the whole drain, not each semaphore wait — a hung C call never
     /// clears its in-flight flag, so per-wait timeouts alone would re-arm
@@ -103,7 +115,7 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
 
     // FireRedVAD (via the dispatcher-backed crispasr_vad_slices ABI; the
     // model is process-cached in the C library after the first call).
-    static let vadCheckIntervalSamples = 500 * sampleRate / 1000
+    static let vadCheckIntervalSamples = sampleRate / 2 // 500 ms
     static let vadThreshold: Float = 0.7
     static let vadMinSpeechMS = 160
     /// Kept below `endpointSamples` — see the comment there.
@@ -226,7 +238,7 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     /// process environment for the FunASR cache workaround.
     init(
         modelPath: URL,
-        languageCode: String = "ja",
+        languageCode: String = TargetLanguage.japaneseCode,
         library: (any CrispASRLibraryAPI)? = nil,
         setEnvironment: @escaping EnvironmentSetter = { name, value in
             _ = setenv(name, value, 1)
@@ -310,6 +322,42 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         var vadActive: Bool {
             vadEnabled && vadModelPath != nil
         }
+
+        /// Start sample of the open utterance's speech span: the first VAD
+        /// speech start when known, else the utterance start.
+        var utteranceSpanStart: Int {
+            vadFirstSpeechStartSample ?? utteranceStartSample
+        }
+
+        /// Zeroes every per-stream field for a fresh stream, preserving the
+        /// open C session, the VAD model path, and the unavailable-VAD
+        /// report latch. The utterance generation advances (rather than
+        /// restarting) so a job snapshot from a previous stream can never
+        /// match this one.
+        mutating func resetForStream() {
+            totalSamples = 0
+            window = []
+            utterance = []
+            utteranceStartSample = 0
+            utteranceGeneration += 1
+            lastDecodeDispatchSample = 0
+            lastPartialSpeechEndSample = 0
+            processedCount = 0
+            decodeInFlight = false
+            vadInFlight = false
+            finishing = false
+            inbox = []
+            lastVADDispatchSample = 0
+            utteranceHasSpeech = false
+            utteranceHasLoudAudio = false
+            lastLoudSample = 0
+            vadLastSpeechEndSample = nil
+            vadAnalyzedThroughSample = 0
+            vadFirstSpeechStartSample = nil
+            consecutiveDecodeFailures = 0
+            consecutiveVADFailures = 0
+            vadEnabled = true
+        }
     }
 
     /// All shared mutable state; `withLock` scopes are the only access.
@@ -348,17 +396,13 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
             // reuse it and skip the multi-second GGUF load + Metal compile.
             let alreadyOpen = state.withLock { current in current.session != nil }
             if alreadyOpen {
-                #if DEBUG
-                    print("[asr] prepare: reusing warm session (model already loaded)")
-                #endif
+                debugLog("[asr] prepare: reusing warm session (model already loaded)")
                 return nil
             }
             // TLS-backed GPU preference: must be set on the same thread that
             // opens the session (prepare runs once, before any decode starts).
             let backend = lib.detectBackend(modelPath: modelPath) ?? Self.fallbackBackend(modelPath: modelPath)
-            #if DEBUG
-                print("[asr] prepare: opening C session (\(backend)/metal)")
-            #endif
+            debugLog("[asr] prepare: opening C session (\(backend)/metal)")
             applyFunASRCacheWorkaround(backend: backend, modelPath: modelPath)
             lib.setGpuBackend("metal")
             guard let handle = lib.openSession(modelPath: modelPath, backend: backend) else {
@@ -381,39 +425,14 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
                 return true
             }
             if shouldReport {
-                #if DEBUG
-                    print("[asr] \(reason)")
-                #endif
+                debugLog("[asr] \(reason)")
                 onEngineError?(reason)
             }
         }
     }
 
     func openStream() throws(ASREngineError) {
-        state.withLock { current in
-            current.totalSamples = 0
-            current.window = []
-            current.utterance = []
-            current.utteranceStartSample = 0
-            current.utteranceGeneration += 1
-            current.lastDecodeDispatchSample = 0
-            current.lastPartialSpeechEndSample = 0
-            current.processedCount = 0
-            current.decodeInFlight = false
-            current.vadInFlight = false
-            current.finishing = false
-            current.inbox = []
-            current.lastVADDispatchSample = 0
-            current.utteranceHasSpeech = false
-            current.utteranceHasLoudAudio = false
-            current.lastLoudSample = 0
-            current.vadLastSpeechEndSample = nil
-            current.vadAnalyzedThroughSample = 0
-            current.vadFirstSpeechStartSample = nil
-            current.consecutiveDecodeFailures = 0
-            current.consecutiveVADFailures = 0
-            current.vadEnabled = true
-        }
+        state.withLock { current in current.resetForStream() }
     }
 
     func push(_ samples: [Float]) {

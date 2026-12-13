@@ -68,7 +68,7 @@ final class MockASREngine: ASREngine, @unchecked Sendable {
             let end = current.totalSamples
             let start = current.lastFinalEnd
             current.lastFinalEnd = end
-            return .final(text: text, startSample: start, endSample: end, lang: "ja")
+            return .final(text: text, startSample: start, endSample: end)
         }
     }
 

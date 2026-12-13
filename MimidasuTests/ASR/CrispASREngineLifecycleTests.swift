@@ -37,28 +37,14 @@ struct CrispASREngineLifecycleTests {
 
     // MARK: - Helpers
 
-    private func makePreparedEngine(_ library: FakeCrispASRLibrary) throws -> CrispASREngine {
-        let modelURL = try tmp.write(Data("gguf".utf8), named: "model.gguf")
-        let engine = try CrispASREngine(modelPath: modelURL, library: library)
-        try engine.prepare()
-        try engine.openStream()
-        return engine
-    }
-
-    /// Reads engine state under its mutex — jobs mutate it on their queues.
-    private func state<T>(_ engine: CrispASREngine, _ read: (CrispASREngine.State) -> T) -> T {
-        engine.state.withLock { current in read(current) }
-    }
-
     private func requireFinal(_ event: ASREvent?, text: String, start: Int, end: Int) {
-        guard case let .final(actualText, actualStart, actualEnd, actualLang) = event else {
+        guard case let .final(actualText, actualStart, actualEnd) = event else {
             Issue.record("expected .final, got \(String(describing: event))")
             return
         }
         #expect(actualText == text)
         #expect(actualStart == start)
         #expect(actualEnd == end)
-        #expect(actualLang == "ja")
     }
 
     // MARK: - Sample accounting
@@ -66,7 +52,7 @@ struct CrispASREngineLifecycleTests {
     @Test("pushedSamples tracks pushed audio before any decode")
     func pushedSamplesTrackPushedAudio() throws {
         let library = FakeCrispASRLibrary()
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push(loudSecond)
         engine.push(silentSecond)
@@ -114,14 +100,14 @@ struct CrispASREngineLifecycleTests {
                     + "finalization falls back to the 12s cap"
             ]
         )
-        #expect(state(engine) { current in current.vadActive } == false)
+        #expect(crispEngineState(engine) { current in current.vadActive } == false)
         #expect(library.openSessionCount == 1, "the second prepare reuses the warm session")
     }
 
     @Test("prepare reuses an already-open C session")
     func prepareReusesOpenSession() throws {
         let library = FakeCrispASRLibrary()
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         try engine.prepare()
 
@@ -181,7 +167,7 @@ struct CrispASREngineLifecycleTests {
     @Test("close releases an open C session exactly once and silences the stream")
     func closeReleasesSessionOnceAndSilencesStream() throws {
         let library = FakeCrispASRLibrary()
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.close()
         engine.close()
@@ -198,7 +184,7 @@ struct CrispASREngineLifecycleTests {
         let library = FakeCrispASRLibrary()
         library.vadReplies = [.spans([(start: 0.0, end: 1.0)])]
         library.transcribeReplies = ["", "フラッシュ。"] // window partial, flush decode
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push(loudSecond)
         #expect(await pollUntilOffMain { library.transcribeCalls.count == 1 }, "speech confirmed")
@@ -218,7 +204,7 @@ struct CrispASREngineLifecycleTests {
     func finishSkipsSpeechlessFlush() async throws {
         let library = FakeCrispASRLibrary()
         library.vadReplies = [.failure(-3)]
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
         let errors = ErrorRecorder()
         engine.onEngineError = { message in errors.record(message) }
 
@@ -240,7 +226,7 @@ struct CrispASREngineLifecycleTests {
         library.vadReplies = [.failure(-3)] // degrade → deterministic cap finals
         library.transcribeReplies = ["キャップ。"]
         library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
         engine.drainTimeout = 5
 
         engine.push([Float](repeating: 0.1, count: 12 * CrispASREngine.sampleRate)) // loud cap decode
@@ -248,7 +234,7 @@ struct CrispASREngineLifecycleTests {
 
         let task = Task.detached { engine.finish() }
         #expect(
-            await pollUntilOffMain { state(engine) { current in current.finishing } },
+            await pollUntilOffMain { crispEngineState(engine) { current in current.finishing } },
             "finish entered the drain while the decode is in flight"
         )
 
@@ -268,23 +254,19 @@ struct CrispASREngineLifecycleTests {
         #expect(engine.poll() == nil, "finish drains the inbox")
     }
 
-    @Test("finish's flush decode is trimmed but not tag-sanitized")
-    func finishFlushDecodeIsTrimmedNotSanitized() async throws {
+    @Test("finish's flush decode is sanitized like a normal decode: a tag-only flush emits nothing")
+    func finishFlushDecodeIsSanitized() async throws {
         let library = FakeCrispASRLibrary()
         library.vadReplies = [.spans([(start: 0.0, end: 1.0)])]
         library.transcribeReplies = ["", "  <sil>  "] // window partial, flush decode = whitespace + tag only
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push(loudSecond)
         #expect(await pollUntilOffMain { library.transcribeCalls.count == 1 }, "speech confirmed")
 
         let drained = engine.finish()
 
-        #expect(
-            drained.count == 1,
-            "documents the current trim-only flush behavior — the endpoint path would emit nothing"
-        )
-        requireFinal(drained.first, text: "<sil>", start: 0, end: 16000)
+        #expect(drained.isEmpty, "the sanitized flush text is empty, so no final is emitted")
     }
 
     // MARK: - flushUtterance() (pause flush)
@@ -293,7 +275,7 @@ struct CrispASREngineLifecycleTests {
     func flushDecodesUnanalyzedLoudUtterance() throws {
         let library = FakeCrispASRLibrary()
         library.transcribeReplies = ["短い。"]
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         // 0.4 s is below the 0.5 s VAD dispatch interval: no analyze pass
         // ran, so only the RMS backstop knows this buffer is not silent.
@@ -310,12 +292,36 @@ struct CrispASREngineLifecycleTests {
         #expect(engine.processedSamples == engine.pushedSamples, "the backlog must not resurface as latency")
     }
 
+    @Test("flushUtterance sanitizes the flushed decode like a normal decode")
+    func flushDecodeIsSanitizedLikeNormalDecode() throws {
+        let library = FakeCrispASRLibrary()
+        // A non-speech tag between space-separated CJK tokens: the flush
+        // decode must strip the tag and rejoin the tokens exactly as the
+        // normal decode path does.
+        let raw = "参加 者 <sil> だと 思 って"
+        library.transcribeReplies = [raw]
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+
+        // Below the VAD dispatch interval, as in the loud-tail flush case:
+        // only the RMS backstop knows this buffer is not silent.
+        engine.push(Array(loudSecond.prefix(6400)))
+
+        let drained = engine.flushUtterance()
+
+        #expect(drained.count == 1)
+        requireFinal(drained.first, text: "参加者だと思って", start: 0, end: 6400)
+        #expect(
+            CrispASREngine.sanitizeDecodeText(raw) == "参加者だと思って",
+            "the flushed final is identical to normal-decode sanitization"
+        )
+    }
+
     @Test("flushUtterance closes the whole snapshot so the unanalyzed tail is not re-seeded")
     func flushClosesUnanalyzedTail() async throws {
         let library = FakeCrispASRLibrary()
         library.vadReplies = [.spans([(start: 0.0, end: 1.0)])]
         library.transcribeReplies = ["", "まいった。"] // window partial, flush decode
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push(loudSecond)
         #expect(await pollUntilOffMain { library.transcribeCalls.count == 1 }, "the VAD confirmed speech")
@@ -326,7 +332,7 @@ struct CrispASREngineLifecycleTests {
         #expect(drained.count == 1)
         requireFinal(drained.first, text: "まいった。", start: 0, end: 16000)
         #expect(
-            state(engine) { current in current.utterance.isEmpty },
+            crispEngineState(engine) { current in current.utterance.isEmpty },
             "the decoded tail must not come back as the next utterance"
         )
         #expect(engine.processedSamples == engine.pushedSamples)
@@ -337,7 +343,7 @@ struct CrispASREngineLifecycleTests {
         let library = FakeCrispASRLibrary()
         library.vadReplies = [.spans([(start: 0.0, end: 1.0)])]
         library.transcribeReplies = ["", "フラッシュ。"]
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push(loudSecond)
         #expect(await pollUntilOffMain { library.transcribeCalls.count == 1 }, "speech confirmed")
@@ -346,7 +352,7 @@ struct CrispASREngineLifecycleTests {
 
         #expect(drained.count == 1)
         requireFinal(drained.first, text: "フラッシュ。", start: 0, end: 16000)
-        #expect(!state(engine) { current in current.finishing }, "a pause flush must not end the stream")
+        #expect(!crispEngineState(engine) { current in current.finishing }, "a pause flush must not end the stream")
         #expect(engine.poll() == nil, "the flush drained the inbox")
 
         engine.push(loudSecond)
@@ -361,7 +367,7 @@ struct CrispASREngineLifecycleTests {
         library.vadReplies = [.failure(-3)] // degrade → deterministic cap finals
         library.transcribeReplies = ["キャップ。"]
         library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         engine.push([Float](repeating: 0.1, count: 12 * CrispASREngine.sampleRate)) // loud cap decode
         // `#require`, not `#expect`: a failed entry poll must abort the
@@ -395,7 +401,7 @@ struct CrispASREngineLifecycleTests {
         library.vadReplies = [.failure(-3)] // degrade → deterministic cap finals
         library.transcribeReplies = ["キャップ。"]
         library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
         engine.closeDrainTimeout = 0.05
 
         engine.push([Float](repeating: 0.1, count: 12 * CrispASREngine.sampleRate)) // loud cap decode
@@ -411,7 +417,7 @@ struct CrispASREngineLifecycleTests {
         #expect(!closed, "close reports the leak; the caller must skip further runtime teardown")
         #expect(library.closeSessionCount == 0, "the session must never be freed under the in-flight decode")
         #expect(!library.freedUnderTranscribe)
-        #expect(state(engine) { current in current.finishing }, "close latched finishing, not just the nilled session")
+        #expect(crispEngineState(engine) { current in current.finishing }, "close latched finishing, not just the nilled session")
         engine.push(loudSecond)
         #expect(
             engine.pushedSamples == samplesBeforeClose,
@@ -425,7 +431,7 @@ struct CrispASREngineLifecycleTests {
         library.vadReplies = [.spans([(start: 0.0, end: 1.0)])] // speechful utterance → the flush would decode
         library.transcribeReplies = [""]
         library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
         engine.drainTimeout = 0.05
 
         engine.push(loudSecond) // window partial decode (held)
@@ -478,7 +484,7 @@ extension CrispASREngineLifecycleTests {
         library.vadReplies = [.speechless]
         engine.push(Array(silentSecond.prefix(CrispASREngine.vadCheckIntervalSamples)))
         let analyzed = await pollUntilOffMain {
-            state(engine) { current in
+            crispEngineState(engine) { current in
                 current.vadAnalyzedThroughSample == CrispASREngine.vadCheckIntervalSamples
             }
         }
@@ -499,7 +505,7 @@ extension CrispASREngineLifecycleTests {
     func loudTailAfterSpeechlessVADPassDecodes(entryPoint: LoudTailEntryPoint) async throws {
         let library = FakeCrispASRLibrary()
         library.transcribeReplies = ["続き。"]
-        let engine = try makePreparedEngine(library)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
 
         try #require(
             await pushSpeechlessPrefixThenLoudTail(into: engine, library: library),

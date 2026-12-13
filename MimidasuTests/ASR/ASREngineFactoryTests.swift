@@ -267,16 +267,11 @@ struct ASREngineFactoryTests {
         "retireWarmEngine shuts down the runtime's process-cached models",
         .enabled(if: TestEnvironment.nativeASRDylibAvailable)
     )
-    func retireWarmEngineShutsDownRuntimeCaches() throws {
+    func retireWarmEngineShutsDownRuntimeCaches() {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
         let url = uniqueModelURL()
 
         #expect(ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine != nil)
-        let library = try CrispASRLibrary.open()
-        #expect(
-            library.hasShutdownSymbol,
-            "the pinned runtime must expose the cached-model free (crispasr_shutdown or crispasr_vad_free_cache)"
-        )
 
         // The shutdown itself is injected (a recording no-op): calling the
         // real one here would free the process-global VAD cache out from

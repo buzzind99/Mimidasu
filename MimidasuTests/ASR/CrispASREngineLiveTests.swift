@@ -66,7 +66,7 @@ struct CrispASREngineLiveTests {
             library.vadSlices(
                 modelPath: vadPath, pcm: Span(_unsafeElements: buf),
                 parameters: CrispASRVADParameters(
-                    sampleRate: CrispASREngine.sampleRate, threshold: CrispASREngine.vadThreshold,
+                    threshold: CrispASREngine.vadThreshold,
                     minSpeechMS: CrispASREngine.vadMinSpeechMS,
                     minSilenceMS: CrispASREngine.vadMinSilenceMS, padMS: CrispASREngine.vadPadMS
                 )

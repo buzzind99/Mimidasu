@@ -1,4 +1,15 @@
 import Foundation
+import OSLog
+
+private let asrLog = Logger(subsystem: "mimidasu.app", category: "asr")
+
+/// DEBUG-only diagnostic line for the ASR engine jobs.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        asrLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 // MARK: - Scheduling & jobs (decoding and VAD)
 
@@ -38,12 +49,10 @@ extension CrispASREngine {
         if let speechEnd = state.vadLastSpeechEndSample,
            state.vadAnalyzedThroughSample - speechEnd >= Self.endpointSamples
         {
-            #if DEBUG
-                print(String(
-                    format: "[asr] endpoint: %.2fs of confirmed silence after speech",
-                    Double(state.vadAnalyzedThroughSample - speechEnd) / Double(Self.sampleRate)
-                ))
-            #endif
+            debugLog(String(
+                format: "[asr] endpoint: %.2fs of confirmed silence after speech",
+                Double(state.vadAnalyzedThroughSample - speechEnd) / AudioSpec.sampleRate
+            ))
             dispatchFinal(&state, end: speechEnd)
             return true
         }
@@ -52,14 +61,10 @@ extension CrispASREngine {
         // degraded mode. Never decodes a buffer `hasDecodableSpeech` rejects.
         if state.utterance.count >= Self.utteranceCapSamples {
             if Self.hasDecodableSpeech(state) {
-                #if DEBUG
-                    print("[asr] endpoint: utterance cap reached")
-                #endif
+                debugLog("[asr] endpoint: utterance cap reached")
                 dispatchFinal(&state, end: state.utteranceStartSample + state.utterance.count)
             } else {
-                #if DEBUG
-                    print("[asr] discard: silent utterance reached cap")
-                #endif
+                debugLog("[asr] discard: silent utterance reached cap")
                 discardUtterance(&state)
             }
             return true
@@ -123,15 +128,13 @@ extension CrispASREngine {
     /// Caller holds `state`.
     private func dispatchFinal(_ state: inout State, end: Int) {
         let pcm = state.utterance
-        let start = state.vadFirstSpeechStartSample ?? state.utteranceStartSample
-        #if DEBUG
-            print(String(
-                format: "[asr] final dispatch: %.2fs utterance [%.2fs..%.2fs]",
-                Double(pcm.count) / Double(Self.sampleRate),
-                Double(start) / Double(Self.sampleRate),
-                Double(end) / Double(Self.sampleRate)
-            ))
-        #endif
+        let start = state.utteranceSpanStart
+        debugLog(String(
+            format: "[asr] final dispatch: %.2fs utterance [%.2fs..%.2fs]",
+            Double(pcm.count) / AudioSpec.sampleRate,
+            Double(start) / AudioSpec.sampleRate,
+            Double(end) / AudioSpec.sampleRate
+        ))
         state.decodeInFlight = true
         decodeQueue.async { [weak self] in
             self?.runDecode(pcm: pcm, start: start, end: end, isFinal: true)
@@ -148,7 +151,7 @@ extension CrispASREngine {
             lib.vadSlices(
                 modelPath: modelPath, pcm: Span(_unsafeElements: buf),
                 parameters: CrispASRVADParameters(
-                    sampleRate: Self.sampleRate, threshold: Self.vadThreshold,
+                    threshold: Self.vadThreshold,
                     minSpeechMS: Self.vadMinSpeechMS, minSilenceMS: Self.vadMinSilenceMS,
                     padMS: Self.vadPadMS
                 )
@@ -183,21 +186,22 @@ extension CrispASREngine {
         guard let slices = runVADPass(pcm: pcm, modelPath: vadModelPath) else { return }
         let count = slices.count
         #if DEBUG
-            print("[asr] vad: \(pcm.count) samples -> \(count) spans in \(ContinuousClock.now - vadStart)")
+            debugLog("[asr] vad: \(pcm.count) samples -> \(count) spans in \(ContinuousClock.now - vadStart)")
         #endif
         guard count >= 0 else {
             handleVADFailure(code: count)
             return
         }
+        // The malloc'd spans are freed on every exit past this point: the
+        // stale-result arm, the speechless arm, and the span-processing arm
+        // below all return through this one defer.
+        defer { lib.vadFree(slices.spans) }
 
         state.withLock { current in
             // A final/discard reset the utterance while this pass was running —
             // the result no longer matches live state.
             guard generation == current.utteranceGeneration, current.vadEnabled else {
-                #if DEBUG
-                    print("[asr] vad: dropped stale result (generation \(generation) vs \(current.utteranceGeneration), vadEnabled=\(current.vadEnabled))")
-                #endif
-                lib.vadFree(slices.spans)
+                debugLog("[asr] vad: dropped stale result (generation \(generation) vs \(current.utteranceGeneration), vadEnabled=\(current.vadEnabled))")
                 return
             }
             current.vadAnalyzedThroughSample = utteranceStart + pcm.count
@@ -205,20 +209,16 @@ extension CrispASREngine {
             if count == 0 || slices.spans == nil {
                 // Speechless buffer (VAD is authoritative over BGM): drop it so
                 // the forced-final cap can't decode speechless audio later.
-                lib.vadFree(slices.spans)
                 if pcm.count >= Self.vadMinDiscardSamples {
-                    #if DEBUG
-                        print(String(
-                            format: "[asr] vad: speechless buffer (%.2fs) — discarded",
-                            Double(pcm.count) / Double(Self.sampleRate)
-                        ))
-                    #endif
+                    debugLog(String(
+                        format: "[asr] vad: speechless buffer (%.2fs) — discarded",
+                        Double(pcm.count) / AudioSpec.sampleRate
+                    ))
                     discardUtterance(&current)
                 }
                 return
             }
             guard let spansPtr = slices.spans else { return }
-            defer { lib.vadFree(spansPtr) }
 
             // Spans are float pairs [start_s, end_s] relative to the snapshot.
             // Every pass re-analyzes the whole utterance, so the latest pass's
@@ -231,9 +231,9 @@ extension CrispASREngine {
             // any sentence gap shorter than that. The closed span from the
             // confirming pass must therefore replace the flushed value.
             let firstStart = utteranceStart
-                + Int(spansPtr.pointee * Float(Self.sampleRate))
+                + Int(spansPtr.pointee * Float(AudioSpec.sampleRate))
             let lastEnd = utteranceStart
-                + Int(spansPtr[2 * (Int(count) - 1) + 1] * Float(Self.sampleRate))
+                + Int(spansPtr[2 * (Int(count) - 1) + 1] * Float(AudioSpec.sampleRate))
             current.vadFirstSpeechStartSample = current.vadFirstSpeechStartSample ?? firstStart
             current.vadLastSpeechEndSample = lastEnd
             current.utteranceHasSpeech = true
@@ -316,9 +316,7 @@ extension CrispASREngine {
     /// Logs a decode/VAD failure message; `notify` forwards it to the
     /// `onEngineError` consumer.
     private func reportEngineError(_ message: String, notify: Bool) {
-        #if DEBUG
-            print("[asr] \(message)")
-        #endif
+        debugLog("[asr] \(message)")
         if notify {
             onEngineError?(message)
         }
@@ -366,12 +364,12 @@ extension CrispASREngine {
             return
         }
         #if DEBUG
-            print("[asr] \(isFinal ? "final" : "partial") decode: \(pcm.count) samples in \(ContinuousClock.now - decodeStart)")
+            debugLog("[asr] \(isFinal ? "final" : "partial") decode: \(pcm.count) samples in \(ContinuousClock.now - decodeStart)")
         #endif
         let text = Self.sanitizeDecodeText(raw)
         #if DEBUG
             if text.isEmpty {
-                print("[asr] \(isFinal ? "final" : "partial") decode returned no text (\(pcm.count) samples)")
+                debugLog("[asr] \(isFinal ? "final" : "partial") decode returned no text (\(pcm.count) samples)")
             }
         #endif
 
@@ -379,7 +377,7 @@ extension CrispASREngine {
             current.processedCount = max(current.processedCount, end)
             if isFinal {
                 if !text.isEmpty {
-                    current.inbox.append(.final(text: text, startSample: start, endSample: end, lang: languageCode))
+                    current.inbox.append(.final(text: text, startSample: start, endSample: end))
                 }
                 // Close out the utterance even when the decode produced nothing:
                 // leaving it open would keep the endpoint/cap conditions true and
