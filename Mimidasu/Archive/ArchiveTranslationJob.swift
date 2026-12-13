@@ -93,7 +93,7 @@ final class ArchiveTranslationJob {
     /// can never fly.
     @ObservationIgnored var resolveEngine:
         @MainActor (RetranslateEngine, TargetLanguage) async -> EngineResolution = { _, _ in
-            .unavailable(reason: "No translation engine attached — try again in a moment.")
+            .unavailable(reason: TranslationUnavailableCopy.noEngineAttached)
         }
 
     /// What the landing sink reports for one sentence: the store write
@@ -231,7 +231,7 @@ final class ArchiveTranslationJob {
             let results = try await engine.translate([sentence.text])
             guard let text = results.first, !text.isEmpty else {
                 throw TranslationEngineError.badResponse(
-                    "Expected 1 non-empty translation, got 0"
+                    TranslationUnavailableCopy.emptyTranslationResult
                 )
             }
             // A result that arrived after a cancel still lands: partial

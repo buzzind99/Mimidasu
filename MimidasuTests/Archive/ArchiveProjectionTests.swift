@@ -133,7 +133,7 @@ struct ArchiveProjectionTests {
     func observationTracksSummaries() async {
         let store = isolatedArchive()
         let model = ArchiveProjection(store: store)
-        guard let id = model.append(
+        guard let id = store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata(startedAt: 1000)
         ) else {
@@ -153,21 +153,21 @@ struct ArchiveProjectionTests {
 
 extension ArchiveProjectionTests {
 
-    @Test("append and syncPaused neither reload nor refresh")
-    func appendAndSyncPausedDoNotReloadOrRefresh() {
+    @Test("a passive store append and paused sync neither reload nor refresh")
+    func passiveWritesDoNotReloadOrRefresh() {
         let store = isolatedArchive()
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
         let summariesCalls = recorder.summariesCalls
 
-        guard let id = model.append(
+        guard let id = store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata()
         ) else {
             Issue.record("append should succeed")
             return
         }
-        #expect(model.syncPaused(session: id, pausedMS: 4200))
+        #expect(store.syncPaused(session: id, pausedMS: 4200))
 
         #expect(recorder.summariesCalls == summariesCalls)
         #expect(recorder.summaryCalls == 0)
@@ -278,7 +278,7 @@ extension ArchiveProjectionTests {
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
-        guard let id = model.append(
+        guard let id = store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata(startedAt: 1000)
         ) else {
@@ -358,12 +358,12 @@ extension ArchiveProjectionTests {
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
         #expect(
-            model.append(
+            store.append(
                 sentence: ArchiveProjectionFixtures.sentence(0), sessionID: 1,
                 metadata: ArchiveProjectionFixtures.metadata()
             ) == nil
         )
-        #expect(model.syncPaused(session: 1, pausedMS: 10) == false)
+        #expect(store.syncPaused(session: 1, pausedMS: 10) == false)
         #expect(model.upsert(translation: SentenceTranslation(lang: "fr", text: "x"), index: 0, session: 1) == false)
         #expect(model.finalize(session: 1, durationMS: 10, saved: false) == false)
         #expect(model.sweepInterrupted() == false)
@@ -428,16 +428,8 @@ extension ArchiveStoreTests {
 
     @Test("typed reads on a degraded store report an open failure")
     func loadSummariesOnADegradedStoreIsOpenFailed() {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-archive-typed-blocked-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        // A *file* where the database's parent directory should be: the open
-        // can never succeed.
-        let blocker = root.appendingPathComponent("blocker")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? Data().write(to: blocker)
-
-        let store = ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite"))
+        let (store, cleanup) = ArchiveProjectionFixtures.degradedStore()
+        defer { cleanup() }
 
         #expect(store.loadSummaries() == .failure(.openFailed))
         #expect(store.summaryResult(id: 1) == .failure(.openFailed))

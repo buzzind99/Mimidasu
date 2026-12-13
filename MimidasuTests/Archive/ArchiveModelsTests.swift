@@ -37,6 +37,15 @@ struct ArchiveModelsTests {
         #expect(ArchivedSessionSummary.durationText(seconds: 3600) == "1:00:00")
     }
 
+    @Test("DurationText spells both grammars over a seconds count")
+    func durationTextGrammars() {
+        #expect(DurationText.text(seconds: 125) == "2:05")
+        #expect(DurationText.text(seconds: 3723) == "1:02:03")
+        #expect(DurationText.padded(seconds: 0) == "00:00")
+        #expect(DurationText.padded(seconds: 125) == "02:05")
+        #expect(DurationText.padded(seconds: 3723) == "01:02:03")
+    }
+
     // MARK: - Sentence counts
 
     @Test("sentenceCountText is plural-aware")

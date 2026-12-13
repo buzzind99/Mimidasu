@@ -3,7 +3,7 @@ import Testing
 
 /// Pins the live recording module's contract against a real store: the
 /// session lifecycle around the write window and the first-loss latch —
-/// `begin`/`closeWindow`/`finish`, the silent latch, and the finalize
+/// the status window/`finish`, the silent latch, and the finalize
 /// outcomes — plus the ordered FIFO behind it: queued commands land in
 /// submission order, the first append resolves the recording row for
 /// everything behind it, and `drain()` does not resume until those writes and
@@ -28,7 +28,7 @@ struct LiveRecordingTests {
         recording.bind(writeFailed: {
             failures.failureCount += 1
         })
-        recording.begin()
+        recording.status.begin()
 
         let first = archiveSentence(0, text: "こんにちは")
         let second = archiveSentence(1, text: "さようなら")
@@ -48,7 +48,7 @@ struct LiveRecordingTests {
         await recording.drain()
 
         let id = try #require(
-            recording.recordingID,
+            recording.status.recordingID,
             "the first successful append resolves the recording row"
         )
         #expect(failures.failureCount == 0, "every queued write landed")
@@ -77,10 +77,10 @@ struct LiveRecordingTests {
         })
         let first = archiveSentence(0, text: "こんにちは")
         let second = archiveSentence(1, text: "さようなら")
-        recording.begin()
+        recording.status.begin()
         #expect(recording.append(sentence: first, metadata: archiveMetadata(target: "en")))
         await recording.drain()
-        let id = try #require(recording.recordingID, "the first append creates the row")
+        let id = try #require(recording.status.recordingID, "the first append creates the row")
 
         // The row vanishes underneath the session: the next write is lost.
         #expect(store.delete(id: id))
@@ -93,7 +93,7 @@ struct LiveRecordingTests {
 
         #expect(failures.failureCount == 1, "the lost write reports exactly once")
         #expect(recording.isFailed, "the lost write latches the session")
-        #expect(recording.recordingID == id, "the latch keeps the row it resolved")
+        #expect(recording.status.recordingID == id, "the latch keeps the row it resolved")
 
         // A latched recording queues nothing more.
         #expect(
@@ -101,15 +101,15 @@ struct LiveRecordingTests {
             "a latched session refuses appends"
         )
         await recording.drain()
-        #expect(recording.recordingID == id, "a refused append resolves no new row")
+        #expect(recording.status.recordingID == id, "a refused append resolves no new row")
         #expect(failures.failureCount == 1, "the refusal reports nothing new")
 
         // The next session starts from a clean slate.
-        recording.begin()
+        recording.status.begin()
         #expect(!recording.isFailed, "the begin clears the latch")
         #expect(recording.append(sentence: second, metadata: archiveMetadata(target: "en")))
         await recording.drain()
-        let newID = try #require(recording.recordingID, "the new session resolves its own row")
+        let newID = try #require(recording.status.recordingID, "the new session resolves its own row")
         #expect(newID != id)
         #expect(
             ((try? store.sessionResult(id: newID).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["さようなら"],
@@ -122,7 +122,7 @@ struct LiveRecordingTests {
     func beginForgetsTheRowForPauseSync() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -130,10 +130,10 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let id = try #require(recording.recordingID, "the append creates the row")
+        let id = try #require(recording.status.recordingID, "the append creates the row")
 
-        recording.begin()
-        #expect(recording.recordingID == nil, "the begin forgets the row")
+        recording.status.begin()
+        #expect(recording.status.recordingID == nil, "the begin forgets the row")
         #expect(recording.pause(pausedMS: 4000), "the fresh window accepts the pause")
         await recording.drain()
 
@@ -152,7 +152,7 @@ struct LiveRecordingTests {
         let sentence = archiveSentence(0, text: "こんにちは")
         let translation = SentenceTranslation(lang: "en", text: "Hello")
 
-        #expect(!recording.isWritable, "a fresh module has no open window")
+        #expect(!recording.status.acceptsWrites, "a fresh module has no open window")
         #expect(
             !recording.append(sentence: sentence, metadata: archiveMetadata(target: "en")),
             "append before begin is refused"
@@ -164,13 +164,13 @@ struct LiveRecordingTests {
         // would be id 1).
         #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "a refused producer writes nothing")
 
-        recording.begin()
-        #expect(recording.isWritable, "begin opens the window")
+        recording.status.begin()
+        #expect(recording.status.acceptsWrites, "begin opens the window")
         #expect(recording.append(sentence: sentence, metadata: archiveMetadata(target: "en")))
         #expect(recording.land(translation: translation, index: 0))
         await recording.drain()
 
-        let id = try #require(recording.recordingID, "the begun session resolves the row")
+        let id = try #require(recording.status.recordingID, "the begun session resolves the row")
         #expect(
             ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1,
             "the earlier refused producers queued nothing"
@@ -181,11 +181,11 @@ struct LiveRecordingTests {
         )
     }
 
-    @Test("closeWindow refuses producers while keeping the row and the latch")
-    func closeWindowRefusesProducersAndKeepsTheRow() async throws {
+    @Test("closing the window refuses producers while keeping the row and the latch")
+    func closingWindowRefusesProducersAndKeepsTheRow() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -193,11 +193,11 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let id = try #require(recording.recordingID, "the append creates the row")
+        let id = try #require(recording.status.recordingID, "the append creates the row")
 
-        recording.closeWindow()
-        #expect(!recording.isWritable, "the closed window refuses writes")
-        #expect(recording.recordingID == id, "the close keeps the row")
+        recording.status.closeWindow()
+        #expect(!recording.status.acceptsWrites, "the closed window refuses writes")
+        #expect(recording.status.recordingID == id, "the close keeps the row")
         #expect(!recording.isFailed, "the close is not a failure")
         #expect(
             !recording.append(
@@ -215,8 +215,8 @@ struct LiveRecordingTests {
         await recording.drain()
         #expect(((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1, "the refused producers queued nothing")
 
-        recording.begin()
-        #expect(recording.isWritable, "the next begin reopens the window")
+        recording.status.begin()
+        #expect(recording.status.acceptsWrites, "the next begin reopens the window")
         #expect(
             recording.append(
                 sentence: archiveSentence(1, text: "さようなら"),
@@ -224,7 +224,7 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let newID = try #require(recording.recordingID, "the reopened session resolves a row again")
+        let newID = try #require(recording.status.recordingID, "the reopened session resolves a row again")
         #expect(newID != id, "the reopened session writes its own row")
     }
 
@@ -234,7 +234,7 @@ struct LiveRecordingTests {
     func finishWithNoRowReportsNoRow() async {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         var finalizedRows: [Int64] = []
 
         let outcome = await recording.finish { row in
@@ -244,8 +244,8 @@ struct LiveRecordingTests {
 
         #expect(outcome == .noRow)
         #expect(finalizedRows.isEmpty, "an empty session has nothing to finalize")
-        #expect(!recording.isWritable, "the finish closes the window")
-        #expect(recording.recordingID == nil)
+        #expect(!recording.status.acceptsWrites, "the finish closes the window")
+        #expect(recording.status.recordingID == nil)
         #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "no recording row was created")
     }
 
@@ -253,7 +253,7 @@ struct LiveRecordingTests {
     func finishWithRowFinalizesAndForgets() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -269,8 +269,8 @@ struct LiveRecordingTests {
 
         #expect(outcome == .finalized)
         let row = try #require(finalizedRows.first, "the finalize closure receives the row id")
-        #expect(recording.recordingID == nil, "the finish forgets the row")
-        #expect(!recording.isWritable, "the finish closes the window")
+        #expect(recording.status.recordingID == nil, "the finish forgets the row")
+        #expect(!recording.status.acceptsWrites, "the finish closes the window")
         #expect(
             !recording.land(
                 translation: SentenceTranslation(lang: "en", text: "Hello"), index: 0
@@ -286,7 +286,7 @@ struct LiveRecordingTests {
     func finishAfterLostWriteAbandons() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -294,7 +294,7 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let id = try #require(recording.recordingID, "the append creates the row")
+        let id = try #require(recording.status.recordingID, "the append creates the row")
         #expect(store.delete(id: id), "the row vanishes underneath the session")
         #expect(
             recording.land(
@@ -313,14 +313,14 @@ struct LiveRecordingTests {
         #expect(outcome == .abandoned, "the lost write leaves the row for the launch sweep")
         #expect(finalizedRows.isEmpty, "an abandoned row is never finalized")
         #expect(recording.isFailed, "the finish keeps the latch")
-        #expect(recording.recordingID == nil)
+        #expect(recording.status.recordingID == nil)
     }
 
     @Test("a lost finalize reports finalizeLost and leaves the latch to the composition")
     func lostFinalizeReportsFinalizeLost() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -328,7 +328,7 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let id = try #require(recording.recordingID, "the append creates the row")
+        let id = try #require(recording.status.recordingID, "the append creates the row")
         var finalizedRows: [Int64] = []
 
         let outcome = await recording.finish { row in
@@ -339,7 +339,7 @@ struct LiveRecordingTests {
         #expect(outcome == .finalizeLost)
         #expect(finalizedRows == [id], "the closure receives the row it could not finalize")
         #expect(!recording.isFailed, "the module leaves the verdict to the composition")
-        #expect(recording.recordingID == nil)
+        #expect(recording.status.recordingID == nil)
         #expect(
             ((try? store.summaryResult(id: id).get()) ?? nil)?.status == .recording,
             "the unfinalized row stays for the launch sweep"
@@ -348,15 +348,15 @@ struct LiveRecordingTests {
 
     // MARK: - Silent latch
 
-    @Test("latchFailure is a silent latch that the next begin clears")
-    func latchFailureIsSilentAndBeginClearsIt() async throws {
+    @Test("the silent latch is cleared by the next begin")
+    func silentLatchIsClearedByNextBegin() async throws {
         let store = isolatedArchive()
         let recording = LiveRecording(store: store)
         let failures = FailureLog()
         recording.bind(writeFailed: {
             failures.failureCount += 1
         })
-        recording.begin()
+        recording.status.begin()
         #expect(
             recording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -364,11 +364,11 @@ struct LiveRecordingTests {
             )
         )
         await recording.drain()
-        let id = try #require(recording.recordingID, "the append creates the row")
+        let id = try #require(recording.status.recordingID, "the append creates the row")
 
-        recording.latchFailure()
+        recording.status.latch()
         #expect(recording.isFailed, "the latch places the failure without a write")
-        #expect(!recording.isWritable, "a latched session is not writable")
+        #expect(!recording.status.acceptsWrites, "a latched session is not writable")
         #expect(
             !recording.append(
                 sentence: archiveSentence(1, text: "さようなら"),
@@ -382,14 +382,14 @@ struct LiveRecordingTests {
             ),
             "a latched session refuses landings"
         )
-        recording.latchFailure()
+        recording.status.latch()
         #expect(recording.isFailed, "latching twice is still one verdict")
         #expect(failures.failureCount == 0, "the silent latch posts no failure report")
         await recording.drain()
         #expect(((try? store.sessionResult(id: id).get()) ?? nil)?.entries.count == 1, "the refused producers queued nothing")
 
-        recording.begin()
+        recording.status.begin()
         #expect(!recording.isFailed, "the begin clears the latch")
-        #expect(recording.isWritable, "and reopens the window")
+        #expect(recording.status.acceptsWrites, "and reopens the window")
     }
 }

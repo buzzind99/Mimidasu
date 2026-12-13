@@ -16,6 +16,17 @@ final class ArchiveProjection {
         case available
         case openFailed
         case readFailed
+
+        /// The one `ReadFailure` → `Availability` mapping: a terminal open
+        /// stays terminal; a faulted read on a healthy handle is transient.
+        init(_ failure: ArchiveStore.ReadFailure) {
+            switch failure {
+            case .openFailed:
+                self = .openFailed
+            case .readFailed:
+                self = .readFailed
+            }
+        }
     }
 
     private let store: ArchiveStore
@@ -60,10 +71,8 @@ final class ArchiveProjection {
                 self.openSummary = refreshed
             }
             availability = .available
-        case .failure(.openFailed):
-            availability = .openFailed
-        case .failure(.readFailed):
-            availability = .readFailed
+        case let .failure(failure):
+            availability = Availability(failure)
         }
     }
 
@@ -98,11 +107,8 @@ final class ArchiveProjection {
             return loaded
         case .success(nil):
             return nil
-        case .failure(.openFailed):
-            availability = .openFailed
-            return nil
-        case .failure(.readFailed):
-            availability = .readFailed
+        case let .failure(failure):
+            availability = Availability(failure)
             return nil
         }
     }
@@ -114,88 +120,79 @@ final class ArchiveProjection {
 
     // MARK: - Mutations
 
-    /// A recording row is never listed, so the append returns its session id
-    /// without touching the cache. The live session's writer calls the store
-    /// directly; this seam is what tests drive.
-    @discardableResult
-    func append(sentence: Sentence, sessionID: Int64?, metadata: SessionMetadata) -> Int64? {
-        store.append(sentence: sentence, sessionID: sessionID, metadata: metadata)
+    /// The guard+refresh template: a failed store write changes nothing
+    /// and reports false; a landed one runs its cache refresh and reports
+    /// true.
+    private func mutate(refresh: () -> Void, _ body: () -> Bool) -> Bool {
+        guard body() else { return false }
+        refresh()
+        return true
     }
 
     /// A landed translation refreshes its listed row and/or the open summary
     /// from one read.
     @discardableResult
     func upsert(translation: SentenceTranslation, index: Int, session: Int64) -> Bool {
-        guard store.upsert(translation: translation, index: index, session: session) else {
-            return false
-        }
-        refreshTouched(id: session)
-        return true
-    }
-
-    /// Live pause bookkeeping never changes what the list shows. The live
-    /// session's writer calls the store directly; this seam is what tests
-    /// drive.
-    @discardableResult
-    func syncPaused(session: Int64, pausedMS: Int) -> Bool {
-        store.syncPaused(session: session, pausedMS: pausedMS)
+        mutate(refresh: { refreshTouched(id: session) }, {
+            store.upsert(translation: translation, index: index, session: session)
+        })
     }
 
     /// A finalized session joins the list: full re-read.
     @discardableResult
     func finalize(session: Int64, durationMS: Int, saved: Bool) -> Bool {
-        guard store.finalize(session: session, durationMS: durationMS, saved: saved) else {
-            return false
-        }
-        reload()
-        return true
+        mutate(refresh: { reload() }, {
+            store.finalize(session: session, durationMS: durationMS, saved: saved)
+        })
     }
 
     /// The sweep flips leftover recording rows to interrupted: full re-read.
     @discardableResult
     func sweepInterrupted() -> Bool {
-        guard store.sweepInterrupted() else { return false }
-        reload()
-        return true
+        mutate(refresh: { reload() }, {
+            store.sweepInterrupted()
+        })
     }
 
     /// A membership add refreshes its listed row and/or the open summary from
     /// one read.
     @discardableResult
     func addLanguage(id: Int64, lang: String) -> Bool {
-        guard store.addLanguage(id: id, lang: lang) else { return false }
-        refreshTouched(id: id)
-        return true
+        mutate(refresh: { refreshTouched(id: id) }, {
+            store.addLanguage(id: id, lang: lang)
+        })
     }
 
     /// A stored name refreshes its listed row and/or the open summary from
     /// one read.
     @discardableResult
     func rename(id: Int64, name: String?) -> Bool {
-        guard store.rename(id: id, name: name) else { return false }
-        refreshTouched(id: id)
-        return true
+        mutate(refresh: { refreshTouched(id: id) }, {
+            store.rename(id: id, name: name)
+        })
     }
 
     /// A promotion refreshes its listed row and/or the open summary from one
     /// read.
     @discardableResult
     func promote(id: Int64) -> Bool {
-        guard store.promote(id: id) else { return false }
-        refreshTouched(id: id)
-        return true
+        mutate(refresh: { refreshTouched(id: id) }, {
+            store.promote(id: id)
+        })
     }
 
     /// A delete drops the row from the cache without re-reading; an opened
     /// copy of the same session clears with it.
     @discardableResult
     func delete(id: Int64) -> Bool {
-        guard store.delete(id: id) else { return false }
-        summaries.removeAll { row in row.id == id }
-        if openSummary?.id == id {
-            openSummary = nil
-        }
-        return true
+        mutate(refresh: {
+            summaries.removeAll { row in row.id == id }
+            if openSummary?.id == id {
+                openSummary = nil
+            }
+        }, {
+            store.delete(id: id)
+        })
     }
 
     // MARK: - Cache
@@ -223,11 +220,12 @@ final class ArchiveProjection {
             if wasListed, availability == .readFailed {
                 availability = .available
             }
-        case .failure(.openFailed):
-            availability = .openFailed
-        case .failure(.readFailed):
-            if wasListed {
-                availability = .readFailed
+        case let .failure(failure):
+            // The listed guard: a readFailed on an unlisted (open-only)
+            // refresh must not condemn the cached list, while an
+            // openFailed is terminal whatever was touched.
+            if failure == .openFailed || wasListed {
+                availability = Availability(failure)
             }
         }
     }

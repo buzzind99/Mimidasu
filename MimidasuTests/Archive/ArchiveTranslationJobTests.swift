@@ -16,7 +16,6 @@ struct ArchiveTranslationJobTests {
 
     // MARK: - Fixtures
 
-    private let resultTimeout: TimeInterval = 5
     private let language = "en"
 
     private func makeJob() -> ArchiveTranslationJob {

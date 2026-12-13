@@ -86,7 +86,7 @@ final class LiveRecording: Sendable {
     /// detached consumer, and `finish`. A reference box because a `Mutex` is
     /// noncopyable: every side reaches the same lock instead of passing one
     /// around.
-    private final class Status: Sendable {
+    final class Status: Sendable {
         private let state = Mutex(State())
 
         var recordingID: Int64? {
@@ -104,6 +104,11 @@ final class LiveRecording: Sendable {
             state.withLock { current in current.windowOpen && !current.failed }
         }
 
+        /// Opens a fresh session's write window and clears the row and
+        /// latch. Caller contract: only with the module idle — every path
+        /// that accepted a write for the previous session reaches the
+        /// drain before the next `begin`, so a command in flight across a
+        /// `begin` would resolve against the new session.
         func begin() {
             state.withLock { current in
                 current = State(windowOpen: true)
@@ -116,6 +121,8 @@ final class LiveRecording: Sendable {
             }
         }
 
+        /// Latches the session's failure without a write, so a finalize
+        /// that lost its write reports through the same one fact.
         func latch() {
             state.withLock { current in
                 current.failed = true
@@ -150,7 +157,10 @@ final class LiveRecording: Sendable {
 
     private let store: ArchiveStore
     private let commands: AsyncStream<Command>.Continuation
-    private let status: Status
+    /// The write-fact owner, internal: the composition drives
+    /// begin/closeWindow/latch on it directly at session edges, and tests
+    /// read the row and window facts from it.
+    let status: Status
     private let handlers: HandlerBox
     /// Held so the consumer lives exactly as long as the module: it ends when
     /// the continuation above is released.
@@ -181,29 +191,6 @@ final class LiveRecording: Sendable {
 
     // MARK: - Session lifecycle (main actor)
 
-    /// Opens the next session's write window and forgets the previous
-    /// session's row and latch.
-    ///
-    /// Must only be called with the module idle: every path that accepted a
-    /// write for the previous session reaches `finish`'s drain before the next
-    /// `begin` (a session's start awaits the previous teardown), and the
-    /// failed-bring-up paths only close the window without queueing. A
-    /// command still in flight across a `begin` would be resolved against the
-    /// new session, so this ordering is a caller contract, not an internal
-    /// check.
-    @MainActor
-    func begin() {
-        status.begin()
-    }
-
-    /// Closes the write window without finalizing: a failed bring-up or a
-    /// cancelled start keeps the row (a sentence may already have created it)
-    /// but refuses everything the session would enqueue after this point.
-    @MainActor
-    func closeWindow() {
-        status.closeWindow()
-    }
-
     /// The end-of-session sequence: close the window, drain everything it
     /// accepted, forget the row, then run the caller's finalize step. A
     /// straggler enqueued after the close is refused by the window gate, so a
@@ -211,20 +198,12 @@ final class LiveRecording: Sendable {
     /// drain are needed.
     @MainActor
     func finish(finalize: (Int64) -> Bool) async -> Finish {
-        closeWindow()
+        status.closeWindow()
         await drain()
         let outcome = status.takenRow
         guard let row = outcome.row else { return .noRow }
         guard !outcome.failed else { return .abandoned }
         return finalize(row) ? .finalized : .finalizeLost
-    }
-
-    /// Latches the session's failure without a write: the composition's
-    /// finalize step reports its own lost write here so the latch stays one
-    /// fact. Internal so tests can place a latched session without a failed
-    /// write; the writer latches itself inside its failure hop.
-    func latchFailure() {
-        status.latch()
     }
 
     // MARK: - Producer side (non-blocking, main actor)
@@ -271,19 +250,6 @@ final class LiveRecording: Sendable {
     }
 
     // MARK: - Status (read anywhere)
-
-    /// The row every write targets, or nil before the first append and after
-    /// the finalize forgot it. The tests' read surface; no UI observes it.
-    var recordingID: Int64? {
-        status.recordingID
-    }
-
-    /// Whether the session still accepts writes: the window is open and no
-    /// write was lost. The tests' read surface — `AppModel` reads only the
-    /// latch, and no view observes either.
-    var isWritable: Bool {
-        status.acceptsWrites
-    }
 
     /// Whether a write was lost this session. One verdict, reported once,
     /// cleared only by the next `begin`.

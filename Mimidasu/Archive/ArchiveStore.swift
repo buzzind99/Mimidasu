@@ -67,39 +67,30 @@ final class ArchiveStore: Sendable {
     func upsert(
         translation: SentenceTranslation, index: Int, session: Int64
     ) -> Bool {
-        do {
+        boolOrFalse {
             try database.upsertTranslation(
                 sessionID: session, index: index, translation: translation
             )
-            return true
-        } catch {
-            return false
         }
     }
 
     /// Pause/resume transition: the session's accumulated paused time.
     @discardableResult
     func syncPaused(session: Int64, pausedMS: Int) -> Bool {
-        do {
+        boolOrFalse {
             try database.updatePaused(sessionID: session, pausedMS: pausedMS)
-            return true
-        } catch {
-            return false
         }
     }
 
     /// Finalizes a stopped session, then enforces the recents cap.
     @discardableResult
     func finalize(session: Int64, durationMS: Int, saved: Bool) -> Bool {
-        do {
+        boolOrFalse {
             try database.finalize(
                 sessionID: session, endedAt: Date(), durationMS: durationMS, saved: saved
             )
             // A transient cap failure must not mark the landed write as failed.
             try? database.enforceRecentCap(keeping: Self.recentCap)
-            return true
-        } catch {
-            return false
         }
     }
 
@@ -107,13 +98,10 @@ final class ArchiveStore: Sendable {
     /// `interrupted`, then the recents cap is enforced.
     @discardableResult
     func sweepInterrupted() -> Bool {
-        do {
+        boolOrFalse {
             try database.sweepInterrupted(endedAt: Date())
             // A transient cap failure must not mark the landed sweep as failed.
             try? database.enforceRecentCap(keeping: Self.recentCap)
-            return true
-        } catch {
-            return false
         }
     }
 
@@ -124,41 +112,41 @@ final class ArchiveStore: Sendable {
     /// it is never removed in v1.
     @discardableResult
     func addLanguage(id: Int64, lang: String) -> Bool {
-        do {
+        boolOrFalse {
             try database.insertLanguage(sessionID: id, lang: lang)
-            return true
-        } catch {
-            return false
         }
     }
 
     /// Stores the trimmed name; empty clears back to the auto-title.
     @discardableResult
     func rename(id: Int64, name: String?) -> Bool {
-        do {
+        boolOrFalse {
             try database.rename(id: id, name: Self.normalizedName(name))
-            return true
-        } catch {
-            return false
         }
     }
 
     /// Promotes a recent to the permanent Saved tier.
     @discardableResult
     func promote(id: Int64) -> Bool {
-        do {
+        boolOrFalse {
             try database.promote(id: id)
-            return true
-        } catch {
-            return false
         }
     }
 
     /// Deletes a session and, by cascade, its sentences and translations.
     @discardableResult
     func delete(id: Int64) -> Bool {
-        do {
+        boolOrFalse {
             try database.delete(id: id)
+        }
+    }
+
+    /// The write-path result rule: a landed write reports true; any fault
+    /// reports false so the caller can latch its session-scoped
+    /// not-persisted state instead of retrying per operation.
+    private func boolOrFalse(_ body: () throws -> Void) -> Bool {
+        do {
+            try body()
             return true
         } catch {
             return false

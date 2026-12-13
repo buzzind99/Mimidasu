@@ -142,63 +142,49 @@ final class ArchiveDatabase: Sendable {
     func upsertTranslation(
         sessionID: Int64, index: Int, translation: SentenceTranslation
     ) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "INSERT OR REPLACE INTO translations (session_id, idx, lang, text, engine) "
-                    + "VALUES (:session_id, :idx, :lang, :text, :engine)"
-            )
-            statement.bind(Int(sessionID), at: 1)
-            statement.bind(index, at: 2)
-            statement.bind(translation.lang, at: 3)
-            statement.bind(translation.text, at: 4)
-            // The statement binder is string-only, so an absent engine
-            // stores "" — read back as nil (one representation in the model).
-            statement.bind(translation.engine?.rawValue ?? "", at: 5)
-            _ = try statement.step()
-        }
+        // The statement binder is string-only, so an absent engine
+        // stores "" — read back as nil (one representation in the model).
+        try lockedExecute(
+            "INSERT OR REPLACE INTO translations (session_id, idx, lang, text, engine) "
+                + "VALUES (:session_id, :idx, :lang, :text, :engine)",
+            binds: [
+                .int(Int(sessionID)), .int(index), .text(translation.lang),
+                .text(translation.text), .text(translation.engine?.rawValue ?? "")
+            ]
+        )
     }
 
     func updatePaused(sessionID: Int64, pausedMS: Int) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "UPDATE sessions SET paused_ms = :paused_ms WHERE id = :id"
-            )
-            statement.bind(pausedMS, at: 1)
-            statement.bind(Int(sessionID), at: 2)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "UPDATE sessions SET paused_ms = :paused_ms WHERE id = :id",
+            binds: [.int(pausedMS), .int(Int(sessionID))]
+        )
     }
 
     func finalize(
         sessionID: Int64, endedAt: Date, durationMS: Int, saved: Bool
     ) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "UPDATE sessions SET status = 'complete', ended_at = :ended_at, "
-                    + "duration_ms = :duration_ms, saved = :saved WHERE id = :id"
-            )
-            statement.bind(Int(endedAt.timeIntervalSince1970), at: 1)
-            statement.bind(durationMS, at: 2)
-            statement.bind(saved ? 1 : 0, at: 3)
-            statement.bind(Int(sessionID), at: 4)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "UPDATE sessions SET status = 'complete', ended_at = :ended_at, "
+                + "duration_ms = :duration_ms, saved = :saved WHERE id = :id",
+            binds: [
+                .int(Int(endedAt.timeIntervalSince1970)), .int(durationMS),
+                .int(saved ? 1 : 0), .int(Int(sessionID))
+            ]
+        )
     }
 
     /// Deletes the oldest finalized recents beyond `keeping`. Recents only:
     /// Saved rows and an in-flight `recording` row never count and are never
     /// evicted.
     func enforceRecentCap(keeping: Int) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "DELETE FROM sessions WHERE saved = 0 AND status != 'recording' "
-                    + "AND id NOT IN ("
-                    + "SELECT id FROM sessions WHERE saved = 0 AND status != 'recording' "
-                    + "ORDER BY started_at DESC, id DESC LIMIT :keeping)"
-            )
-            statement.bind(keeping, at: 1)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "DELETE FROM sessions WHERE saved = 0 AND status != 'recording' "
+                + "AND id NOT IN ("
+                + "SELECT id FROM sessions WHERE saved = 0 AND status != 'recording' "
+                + "ORDER BY started_at DESC, id DESC LIMIT :keeping)",
+            binds: [.int(keeping)]
+        )
     }
 
     /// Flips an abandoned `recording` row to `interrupted`, dating the end at
@@ -206,31 +192,24 @@ final class ArchiveDatabase: Sendable {
     /// finalized duration exists: an interrupted session has no stop
     /// timestamp, so the last sentence's span is the honest reading.
     func sweepInterrupted(endedAt: Date) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "UPDATE sessions SET status = 'interrupted', ended_at = :ended_at, "
-                    + "duration_ms = COALESCE(duration_ms, ("
-                    + "SELECT CAST(MAX(end_s) * 1000 AS INTEGER) FROM sentences "
-                    + "WHERE session_id = sessions.id)) "
-                    + "WHERE status = 'recording'"
-            )
-            statement.bind(Int(endedAt.timeIntervalSince1970), at: 1)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "UPDATE sessions SET status = 'interrupted', ended_at = :ended_at, "
+                + "duration_ms = COALESCE(duration_ms, ("
+                + "SELECT CAST(MAX(end_s) * 1000 AS INTEGER) FROM sentences "
+                + "WHERE session_id = sessions.id)) "
+                + "WHERE status = 'recording'",
+            binds: [.int(Int(endedAt.timeIntervalSince1970))]
+        )
     }
 
     /// Registers a language on the session. Idempotent: the language set is
     /// set-valued, and a re-add of an existing membership is a no-op.
     func insertLanguage(sessionID: Int64, lang: String) throws(Error) {
-        try locked { db in
-            let statement = try db.statement(
-                "INSERT OR IGNORE INTO session_languages (session_id, lang) "
-                    + "VALUES (:session_id, :lang)"
-            )
-            statement.bind(Int(sessionID), at: 1)
-            statement.bind(lang, at: 2)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "INSERT OR IGNORE INTO session_languages (session_id, lang) "
+                + "VALUES (:session_id, :lang)",
+            binds: [.int(Int(sessionID)), .text(lang)]
+        )
     }
 
     // MARK: - Reads
@@ -259,27 +238,66 @@ final class ArchiveDatabase: Sendable {
 
     /// Stores the trimmed name; empty clears to nil (the auto-title).
     func rename(id: Int64, name: String?) throws(Error) {
-        try locked { db in
-            let statement = try db.statement("UPDATE sessions SET name = :name WHERE id = :id")
-            statement.bind(name ?? "", at: 1)
-            statement.bind(Int(id), at: 2)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "UPDATE sessions SET name = :name WHERE id = :id",
+            binds: [.text(name ?? ""), .int(Int(id))]
+        )
     }
 
     func promote(id: Int64) throws(Error) {
-        try locked { db in
-            let statement = try db.statement("UPDATE sessions SET saved = 1 WHERE id = :id")
-            statement.bind(Int(id), at: 1)
-            _ = try statement.step()
-        }
+        try lockedExecute(
+            "UPDATE sessions SET saved = 1 WHERE id = :id",
+            binds: [.int(Int(id))]
+        )
     }
 
     func delete(id: Int64) throws(Error) {
+        try lockedExecute(
+            "DELETE FROM sessions WHERE id = :id",
+            binds: [.int(Int(id))]
+        )
+    }
+
+    // MARK: - Statement execution
+
+    /// One typed statement bind, applied at a 1-based position in array
+    /// order — the bind spellings the schema's writes use.
+    private enum Bind {
+        case int(Int)
+        case text(String)
+        case double(Double)
+
+        func apply(to statement: SQLiteDatabase.Statement, at index: Int32) {
+            switch self {
+            case let .int(value):
+                statement.bind(value, at: index)
+            case let .text(value):
+                statement.bind(value, at: index)
+            case let .double(value):
+                statement.bind(value, at: index)
+            }
+        }
+    }
+
+    /// Prepares `sql`, binds `binds` at positions 1…, and steps once — the
+    /// statement→bind→step sequence every write repeats. Lock-free: the
+    /// caller holds the mutex (through `lockedExecute`) or the enclosing
+    /// transaction (the static inserts).
+    private static func execute(
+        _ db: SQLiteDatabase, _ sql: String, binds: [Bind]
+    ) throws {
+        let statement = try db.statement(sql)
+        for (offset, bind) in binds.enumerated() {
+            bind.apply(to: statement, at: Int32(offset + 1))
+        }
+        _ = try statement.step()
+    }
+
+    /// `execute` under the mutex, failures mapped onto the degradation case
+    /// like every other locked operation.
+    private func lockedExecute(_ sql: String, binds: [Bind]) throws(Error) {
         try locked { db in
-            let statement = try db.statement("DELETE FROM sessions WHERE id = :id")
-            statement.bind(Int(id), at: 1)
-            _ = try statement.step()
+            try Self.execute(db, sql, binds: binds)
         }
     }
 
@@ -291,15 +309,16 @@ final class ArchiveDatabase: Sendable {
     private static func insertRecordingSession(
         _ db: SQLiteDatabase, metadata: SessionMetadata
     ) throws -> Int64 {
-        let statement = try db.statement(
+        try execute(
+            db,
             "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved) "
-                + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0)"
+                + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0)",
+            binds: [
+                .int(Int(metadata.startedAt.timeIntervalSince1970)),
+                .text(metadata.targetLang ?? ""), .text(metadata.model ?? ""),
+                .int(metadata.chunkMS)
+            ]
         )
-        statement.bind(Int(metadata.startedAt.timeIntervalSince1970), at: 1)
-        statement.bind(metadata.targetLang ?? "", at: 2)
-        statement.bind(metadata.model ?? "", at: 3)
-        statement.bind(metadata.chunkMS, at: 4)
-        _ = try statement.step()
         return db.lastInsertRowID()
     }
 
@@ -307,17 +326,15 @@ final class ArchiveDatabase: Sendable {
     private static func insertSentence(
         _ db: SQLiteDatabase, sessionID: Int64, sentence: Sentence
     ) throws {
-        let statement = try db.statement(
+        try execute(
+            db,
             "INSERT OR REPLACE INTO sentences (session_id, idx, start_s, end_s, lang, transcript) "
-                + "VALUES (:session_id, :idx, :start_s, :end_s, :lang, :transcript)"
+                + "VALUES (:session_id, :idx, :start_s, :end_s, :lang, :transcript)",
+            binds: [
+                .int(Int(sessionID)), .int(sentence.index), .double(sentence.startS),
+                .double(sentence.endS), .text(sentence.lang), .text(sentence.text)
+            ]
         )
-        statement.bind(Int(sessionID), at: 1)
-        statement.bind(sentence.index, at: 2)
-        statement.bind(sentence.startS, at: 3)
-        statement.bind(sentence.endS, at: 4)
-        statement.bind(sentence.lang, at: 5)
-        statement.bind(sentence.text, at: 6)
-        _ = try statement.step()
     }
 
     /// The shared summary projection: the session row's scalar columns plus
@@ -338,21 +355,26 @@ final class ArchiveDatabase: Sendable {
     ) throws -> [ArchivedSessionSummary] {
         var summaries: [ArchivedSessionSummary] = []
         while try statement.step() {
-            let status = statement.optionalText(1)
+            let status = statement.optionalText(SummaryColumn.status)
                 .flatMap(ArchiveStatus.init(rawValue:)) ?? .complete
             summaries.append(ArchivedSessionSummary(
-                id: Int64(statement.requiredInt(0)),
+                id: Int64(statement.requiredInt(SummaryColumn.id)),
                 status: status,
-                saved: statement.bool(2),
-                startedAt: Date(timeIntervalSince1970: TimeInterval(statement.requiredInt(3))),
-                durationS: statement.optionalInt(5).map { durationMS in durationMS / 1000 },
-                pausedMS: statement.requiredInt(10),
-                sentenceCount: statement.requiredInt(11),
-                targetLang: emptyToNil(statement.optionalText(6)),
-                model: emptyToNil(statement.optionalText(7)),
-                chunkMS: statement.optionalInt(8),
-                name: emptyToNil(statement.optionalText(9)),
-                firstSentence: emptyToNil(statement.optionalText(12))
+                saved: statement.bool(SummaryColumn.saved),
+                startedAt: Date(
+                    timeIntervalSince1970: TimeInterval(
+                        statement.requiredInt(SummaryColumn.startedAt)
+                    )
+                ),
+                durationS: statement.optionalInt(SummaryColumn.durationMS)
+                    .map { durationMS in durationMS / 1000 },
+                pausedMS: statement.requiredInt(SummaryColumn.pausedMS),
+                sentenceCount: statement.requiredInt(SummaryColumn.sentenceCount),
+                targetLang: emptyToNil(statement.optionalText(SummaryColumn.targetLang)),
+                model: emptyToNil(statement.optionalText(SummaryColumn.model)),
+                chunkMS: statement.optionalInt(SummaryColumn.chunkMS),
+                name: emptyToNil(statement.optionalText(SummaryColumn.name)),
+                firstSentence: emptyToNil(statement.optionalText(SummaryColumn.firstSentence))
             ))
         }
         return summaries
@@ -375,7 +397,7 @@ final class ArchiveDatabase: Sendable {
                     index: sentenceStatement.requiredInt(0),
                     startS: sentenceStatement.requiredDouble(1),
                     endS: sentenceStatement.requiredDouble(2),
-                    lang: sentenceStatement.optionalText(3) ?? "ja",
+                    lang: sentenceStatement.optionalText(3) ?? TargetLanguage.japaneseCode,
                     text: sentenceStatement.optionalText(4) ?? ""
                 )
                 positionByIndex[sentence.index] = entries.count
@@ -464,6 +486,21 @@ extension ArchiveDatabase {
     /// translation — stays proportional to the one session it reports. A
     /// per-id variant for lists would instead grow the prepared-statement
     /// cache with every distinct id set.
+    /// Drains an `(id, lang)` cursor — the two batched language passes'
+    /// shared loop: rows with a missing id or an empty lang are skipped.
+    /// The statement stays positioned on the current row inside `onRow`, so
+    /// a further column (the counts pass's `COUNT(*)`) reads there.
+    private static func drainIDLang(
+        _ statement: SQLiteDatabase.Statement, onRow: (Int64, String) -> Void
+    ) throws {
+        while try statement.step() {
+            guard let id = statement.optionalInt(0),
+                  let lang = statement.optionalText(1), !lang.isEmpty
+            else { continue }
+            onRow(Int64(id), lang)
+        }
+    }
+
     private static func languageCounts(
         db: SQLiteDatabase, targets: [Int64: String?], sessionID: Int64?
     ) throws -> [Int64: [ArchiveLanguageCount]] {
@@ -476,11 +513,8 @@ extension ArchiveDatabase {
         if let sessionID {
             membershipStatement.bind(Int(sessionID), at: 1)
         }
-        while try membershipStatement.step() {
-            guard let id = membershipStatement.optionalInt(0),
-                  let lang = membershipStatement.optionalText(1), !lang.isEmpty
-            else { continue }
-            membership[Int64(id), default: []].append(lang)
+        try drainIDLang(membershipStatement) { id, lang in
+            membership[id, default: []].append(lang)
         }
         var translated: [Int64: [ArchiveLanguageCount]] = [:]
         let countStatement = try db.statement(
@@ -490,11 +524,8 @@ extension ArchiveDatabase {
         if let sessionID {
             countStatement.bind(Int(sessionID), at: 1)
         }
-        while try countStatement.step() {
-            guard let id = countStatement.optionalInt(0),
-                  let lang = countStatement.optionalText(1), !lang.isEmpty
-            else { continue }
-            translated[Int64(id), default: []].append(
+        try drainIDLang(countStatement) { id, lang in
+            translated[id, default: []].append(
                 ArchiveLanguageCount(lang: lang, translated: countStatement.requiredInt(2))
             )
         }
@@ -520,4 +551,23 @@ extension ArchiveDatabase {
         }
         return result
     }
+}
+
+/// Column positions of `ArchiveDatabase`'s summary projection, in SELECT
+/// order — the one place the row mapping is spelled, so a reordered
+/// SELECT cannot silently corrupt it.
+private enum SummaryColumn {
+    static let id: Int32 = 0
+    static let status: Int32 = 1
+    static let saved: Int32 = 2
+    static let startedAt: Int32 = 3
+    static let endedAt: Int32 = 4
+    static let durationMS: Int32 = 5
+    static let targetLang: Int32 = 6
+    static let model: Int32 = 7
+    static let chunkMS: Int32 = 8
+    static let name: Int32 = 9
+    static let pausedMS: Int32 = 10
+    static let sentenceCount: Int32 = 11
+    static let firstSentence: Int32 = 12
 }

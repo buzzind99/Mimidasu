@@ -109,6 +109,23 @@ struct ArchivedSession: Identifiable, Equatable, Sendable {
 
 // MARK: - Display formatting
 
+/// The app's duration spellings over a seconds count, in the two grammars
+/// surfaces use: `text` leaves the leading unit unpadded (`1:02:03`,
+/// `2:03`), `padded` zero-pads it (`01:02:03`, `02:03`) for clock faces.
+/// One owner for the h/m/s decomposition both share.
+enum DurationText {
+    static func text(seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    static func padded(seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
+        return h > 0
+            ? String(format: "%02d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+}
+
 extension ArchivedSessionSummary {
     /// The user's name without surrounding whitespace; empty when the
     /// session has no usable name.
@@ -246,8 +263,7 @@ extension ArchivedSessionSummary {
     }
 
     static func durationText(seconds: Int) -> String {
-        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        DurationText.text(seconds: seconds)
     }
 
     /// First sentence collapsed and clipped for the auto-title.

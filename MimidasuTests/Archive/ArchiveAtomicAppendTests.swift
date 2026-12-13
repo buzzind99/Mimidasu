@@ -25,27 +25,10 @@ struct ArchiveAtomicAppendTests {
     }
 
     private func makeFixture() -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-atomic-append-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return Fixture(
-            location: root.appendingPathComponent("probe.sqlite"),
-            cleanup: { try? FileManager.default.removeItem(at: root) }
+        let (location, cleanup) = makeStoreLocation(
+            prefix: "mimidasu-atomic-append", filename: "probe.sqlite"
         )
-    }
-
-    private func sentence(_ index: Int, text: String = "こんにちは") -> Sentence {
-        Sentence(index: index, startS: 0, endS: 1.5, lang: "ja", text: text)
-    }
-
-    private func metadata() -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: 1_000_000),
-            sourceLang: "ja",
-            targetLang: "en",
-            model: "test-model",
-            chunkMS: 160
-        )
+        return Fixture(location: location, cleanup: cleanup)
     }
 
     /// Reads one integer column through a fresh connection, so the assertion
@@ -148,7 +131,7 @@ struct ArchiveAtomicAppendTests {
         let store = isolatedArchive()
 
         let id = try #require(
-            store.append(sentence: sentence(0, text: "こんにちは"), sessionID: nil, metadata: metadata())
+            store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
         )
 
         let summary = try #require((try? store.summaryResult(id: id).get()) ?? nil)
@@ -167,7 +150,7 @@ struct ArchiveAtomicAppendTests {
         try injectSentenceFault(at: fixture.location)
 
         let thrown = #expect(throws: ArchiveDatabase.Error.degraded) {
-            _ = try database.append(sentence: sentence(0), sessionID: nil, metadata: metadata())
+            _ = try database.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
         }
 
         #expect(thrown == .degraded)
@@ -181,7 +164,7 @@ struct ArchiveAtomicAppendTests {
         defer { fixture.cleanup() }
         let database = ArchiveDatabase(location: fixture.location)
 
-        let id = try database.append(sentence: sentence(0), sessionID: nil, metadata: metadata())
+        let id = try database.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
 
         #expect(id > 0)
         #expect(try countRows(at: fixture.location, table: "sessions") == 1)
@@ -195,11 +178,11 @@ struct ArchiveAtomicAppendTests {
         let database = ArchiveDatabase(location: fixture.location)
         try injectSentenceFault(at: fixture.location)
         #expect(throws: ArchiveDatabase.Error.degraded) {
-            _ = try database.append(sentence: sentence(0), sessionID: nil, metadata: metadata())
+            _ = try database.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
         }
         try removeSentenceFault(at: fixture.location)
 
-        let id = try database.append(sentence: sentence(0), sessionID: nil, metadata: metadata())
+        let id = try database.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
 
         #expect(id > 0)
         #expect(try countRows(at: fixture.location, table: "sessions") == 1, "only the later append's row exists")

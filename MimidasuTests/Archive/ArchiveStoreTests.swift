@@ -13,36 +13,12 @@ struct ArchiveStoreTests {
     // MARK: - Fixtures
 
     private func makeLocation(prefix: String = "mimidasu-archive-store") -> (URL, () -> Void) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
-        return (
-            root.appendingPathComponent("archives.sqlite"),
-            { try? FileManager.default.removeItem(at: root) }
-        )
+        makeStoreLocation(prefix: prefix, filename: "archives.sqlite")
     }
 
     private func makeStore() -> (ArchiveStore, () -> Void) {
         let (location, cleanup) = makeLocation()
         return (ArchiveStore(location: location), cleanup)
-    }
-
-    private func metadata(
-        startedAt: TimeInterval = 1_000_000, targetLang: String? = "en"
-    ) -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: startedAt),
-            sourceLang: "ja",
-            targetLang: targetLang,
-            model: "test-model",
-            chunkMS: 160
-        )
-    }
-
-    private func sentence(
-        _ index: Int, start: Double = 0, end: Double = 1.5,
-        text: String = "こんにちは", lang: String = "ja"
-    ) -> Sentence {
-        Sentence(index: index, startS: start, endS: end, lang: lang, text: text)
     }
 
     /// Appends one sentence and returns the created session id.
@@ -52,8 +28,8 @@ struct ArchiveStoreTests {
         text: String = "こんにちは", end: Double = 1.5
     ) -> Int64? {
         store.append(
-            sentence: sentence(0, end: end, text: text),
-            sessionID: nil, metadata: metadata(startedAt: startedAt)
+            sentence: testSentence(0, text: text, span: end),
+            sessionID: nil, metadata: testMetadata(startedAt: startedAt)
         )
     }
 
@@ -64,7 +40,7 @@ struct ArchiveStoreTests {
         text: String = "こんにちは"
     ) -> Int64? {
         guard let id = store.append(
-            sentence: sentence(0, text: text), sessionID: nil, metadata: metadata(startedAt: startedAt)
+            sentence: testSentence(0, text: text), sessionID: nil, metadata: testMetadata(startedAt: startedAt)
         ) else { return nil }
         store.finalize(session: id, durationMS: durationS * 1000, saved: false)
         return id
@@ -87,9 +63,9 @@ struct ArchiveStoreTests {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        let first = store.append(sentence: sentence(0), sessionID: nil, metadata: metadata())
+        let first = store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata())
         #expect(first != nil)
-        let second = store.append(sentence: sentence(1, start: 2, end: 3), sessionID: first, metadata: metadata())
+        let second = store.append(sentence: testSentence(1, startS: 2, span: 1), sessionID: first, metadata: testMetadata())
         #expect(second == first)
 
         guard let loaded = ((try? store.sessionResult(id: first ?? -1).get()) ?? nil) else {
@@ -116,8 +92,8 @@ struct ArchiveStoreTests {
         defer { cleanup() }
 
         guard let id = store.append(
-            sentence: sentence(0, start: 1.25, end: 3.75, text: "今日はいい天気ですね。"),
-            sessionID: nil, metadata: metadata()
+            sentence: testSentence(0, text: "今日はいい天気ですね。", startS: 1.25, span: 2.5),
+            sessionID: nil, metadata: testMetadata()
         ) else {
             Issue.record("append should succeed")
             return
@@ -336,7 +312,7 @@ struct ArchiveStoreTests {
 
         let first = ArchiveStore(location: location)
         guard let id = first.append(
-            sentence: sentence(0, end: 42.5), sessionID: nil, metadata: metadata()
+            sentence: testSentence(0, span: 42.5), sessionID: nil, metadata: testMetadata()
         ) else {
             Issue.record("append should succeed")
             return
@@ -364,7 +340,7 @@ struct ArchiveStoreTests {
         defer { cleanup() }
 
         let first = ArchiveStore(location: location)
-        guard let id = first.append(sentence: sentence(0), sessionID: nil, metadata: metadata()) else {
+        guard let id = first.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()) else {
             Issue.record("append should succeed")
             return
         }
@@ -404,19 +380,11 @@ struct ArchiveStoreTests {
 
     @Test("an unopenable location degrades the store: no writes, no list, isDegraded")
     func unopenableLocationDegrades() {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-archive-blocked-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        // A *file* where the database's parent directory should be: creating
-        // the directory fails, and the file itself can never open as a DB.
-        let blocker = root.appendingPathComponent("blocker")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? Data().write(to: blocker)
-
-        let store = ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite"))
+        let (store, cleanup) = ArchiveProjectionFixtures.degradedStore()
+        defer { cleanup() }
 
         #expect(store.isDegraded)
-        #expect(store.append(sentence: sentence(0), sessionID: nil, metadata: metadata()) == nil)
+        #expect(store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()) == nil)
         #expect(store.loadSummaries() == .failure(.openFailed))
         #expect(store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: 1) == false)
         #expect(store.promote(id: 1) == false && store.delete(id: 1) == false)
@@ -490,12 +458,12 @@ extension ArchiveStoreTests {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = store.append(sentence: sentence(0), sessionID: nil, metadata: metadata()) else {
+        guard let id = store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()) else {
             Issue.record("append should succeed")
             return
         }
-        store.append(sentence: sentence(1, start: 2, end: 3), sessionID: id, metadata: metadata())
-        store.append(sentence: sentence(2, start: 4, end: 5), sessionID: id, metadata: metadata())
+        store.append(sentence: testSentence(1, startS: 2, span: 1), sessionID: id, metadata: testMetadata())
+        store.append(sentence: testSentence(2, startS: 4, span: 1), sessionID: id, metadata: testMetadata())
         #expect(store.addLanguage(id: id, lang: "fr"))
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "un"), index: 0, session: id)
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "trois"), index: 2, session: id)

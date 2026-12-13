@@ -13,8 +13,6 @@ struct ArchiveRunProgressTests {
 
     // MARK: - Fixtures
 
-    private let resultTimeout: TimeInterval = 5
-
     private func makeJob() -> ArchiveTranslationJob {
         ArchiveTranslationJob()
     }
