@@ -37,78 +37,42 @@ struct HUDView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .cardSurface(
-            radius: 12,
-            fill: .black.opacity(model.overlaySettings.backgroundOpacity),
-            stroke: .white.opacity(panel.locked ? 0.08 : 0.35)
-        )
-        .frame(minWidth: 360, minHeight: 170)
-        .overlay(alignment: .topTrailing) { headerButtons }
-        .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
+        .overlayCardSurface(
+            locked: panel.locked,
+            backgroundOpacity: model.overlaySettings.backgroundOpacity,
+            panelOpacity: model.overlaySettings.panelOpacity
+        ) { newPanelOpacity in
             panel.alphaValue = OverlayPresentation.alpha(newPanelOpacity)
         }
+        .frame(minWidth: 360, minHeight: 170)
+        .overlay(alignment: .topTrailing) { headerButtons }
     }
 
     /// Top-trailing cluster: padlock beside a trailing column of the close
-    /// button over the translation-overlay toggle. HUDHostingView
-    /// .unlockRegion mirrors this cluster so all three stay clickable
-    /// while locked.
+    /// button (hides the subtitle overlay; the translation overlay stays
+    /// up) over the translation-overlay toggle (tinted with the
+    /// translation color while the overlay is on screen). The hosting
+    /// view's unlock region mirrors this cluster so all three stay
+    /// clickable while locked.
     private var headerButtons: some View {
-        HStack(alignment: .top, spacing: 6) {
-            padlockButton
-            VStack(spacing: 6) {
-                closeButton
-                translationOverlayButton
-            }
-        }
-        .padding(6)
-    }
-
-    /// Hides the subtitle overlay (the translation overlay stays up).
-    private var closeButton: some View {
-        Button {
-            model.hideHUD()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Hide subtitle overlay")
-    }
-
-    /// Shows/hides the translation-only companion overlay; tinted with the
-    /// translation color while the overlay is on screen.
-    private var translationOverlayButton: some View {
-        Button {
-            model.toggleTranslationOverlay()
-        } label: {
-            Image(systemName: "translate")
-                .font(.system(size: 10))
-                .foregroundStyle(
-                    model.translationOverlayVisible ? Theme.translationTeal : .secondary
+        OverlayHeaderButtons(
+            locked: panel.locked,
+            onToggleLock: { panel.locked.toggle() },
+            lockedHelp: "Unlock to move/resize (HUD is click-through when locked)",
+            trailing: [
+                OverlayHeaderButton(
+                    icon: "xmark", weight: .semibold, tint: .secondary,
+                    help: "Hide subtitle overlay",
+                    action: { model.hideHUD() }
+                ),
+                OverlayHeaderButton(
+                    icon: "translate", weight: nil,
+                    tint: model.translationOverlayVisible ? Theme.translationTeal : .secondary,
+                    help: "Show or hide the translation-only overlay",
+                    action: { model.toggleTranslationOverlay() }
                 )
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show or hide the translation-only overlay")
-    }
-
-    private var padlockButton: some View {
-        Button {
-            panel.locked.toggle()
-        } label: {
-            Image(systemName: panel.locked ? "lock.fill" : "lock.open.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(panel.locked ? "Unlock to move/resize (HUD is click-through when locked)" : "Lock (click-through)")
+            ]
+        )
     }
 }
 
@@ -117,8 +81,8 @@ struct HUDView: View {
 private struct HUDLiveSection: View {
     let model: AppModel
     let live: LivePartialState
-    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = ReadingAnnotation.romaji
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = AppStorageDefaults.readingAnnotation
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     var body: some View {
         // The matcher handed to `RubyTextView` resolves membership when a
@@ -163,9 +127,9 @@ private struct HUDLiveSection: View {
 /// refresh both sections).
 private struct HUDCompletedSection: View {
     let model: AppModel
-    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = ReadingAnnotation.romaji
-    @AppStorage(CursorMode.storageKey) private var cursorMode = CursorMode.none
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = AppStorageDefaults.readingAnnotation
+    @AppStorage(CursorMode.storageKey) private var cursorMode = AppStorageDefaults.cursorMode
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     var body: some View {
         // This section hands the favorite matcher to the JP text surface
@@ -174,7 +138,7 @@ private struct HUDCompletedSection: View {
         // not cover this section.
         _ = model.favorites.snapshot
         return Group {
-            let entries = translatedEntries
+            let entries = model.translatedEntries
             if entries.isEmpty {
                 Text("Waiting for the first sentence…")
                     .font(.system(size: 13 * uiScale.factor))
@@ -187,14 +151,6 @@ private struct HUDCompletedSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    /// Translated entries only; finalized-but-untranslated sentences never
-    /// enter the cycle (the view doesn't move until their translation lands).
-    /// Reads the landing-inclusive rows: a landing changes this section's
-    /// output without changing the transcript's structure.
-    private var translatedEntries: [SessionEntry] {
-        model.pane.entriesIncludingLandings.filter { entry in entry.joinedTranslations != nil }
     }
 
     /// The pinned entry while browsing history; otherwise (nil pin, or a pin

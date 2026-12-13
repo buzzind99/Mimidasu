@@ -16,7 +16,7 @@ struct TranslationSessionHost: View {
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
-            .translationTask(model.translationConfig) { session in
+            .translationTask(model.translationSession.translationConfig) { session in
                 await model.translationSession.sessionHandOver(AppleSessionEngine(session))
             }
     }
@@ -37,8 +37,8 @@ struct RetranslateSessionHost: View {
         Color.clear
             .frame(width: 0, height: 0)
             .translationTask(model.retranslate.fastSessionConfig) { session in
-                model.retranslate.retranslateSessionArrived(
-                    .appleFast, engine: AppleSessionEngine(session),
+                model.retranslate.appleSessions.retranslateSessionArrived(
+                    kind: .appleFast, engine: AppleSessionEngine(session),
                     targetLanguage: session.targetLanguage
                 )
             }
@@ -56,8 +56,8 @@ struct RetranslateHiFiSessionHost: View {
         Color.clear
             .frame(width: 0, height: 0)
             .translationTask(model.retranslate.hifiSessionConfig) { session in
-                model.retranslate.retranslateSessionArrived(
-                    .appleHighFidelity, engine: AppleSessionEngine(session),
+                model.retranslate.appleSessions.retranslateSessionArrived(
+                    kind: .appleHighFidelity, engine: AppleSessionEngine(session),
                     targetLanguage: session.targetLanguage
                 )
             }

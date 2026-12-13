@@ -3,15 +3,17 @@ import SwiftUI
 
 /// Floating HUD window: always-on-top semi-transparent subtitle overlay.
 /// Click-through when locked; unlock (padlock button) to move/resize.
+/// Visibility, panel configuration, and lock handling live in
+/// `OverlayPanelController` / `LockableHostingView`; this controller
+/// keeps only the HUD's own divergences — the height auto-fit refit at
+/// show time and in the panel's lock flip.
 @MainActor
-final class HUDWindowController {
+final class HUDWindowController: OverlayPanelController {
     static let shared = HUDWindowController()
 
-    private var panel: HUDPanel?
-    private var model: AppModel?
     private var live: LivePartialState?
 
-    private init() {}
+    override private init() {}
 
     func bind(model: AppModel, live: LivePartialState) {
         self.model = model
@@ -21,36 +23,14 @@ final class HUDWindowController {
         }
     }
 
-    func setVisible(_ visible: Bool) {
-        guard visible else {
-            guard let panel else { return }
-            panel.orderOut(nil)
-            // A hidden hosting view keeps evaluating its SwiftUI bodies (live
-            // partial, entries filter) even while ordered out. Detach it so
-            // the hidden HUD does no observation or layout work; the next
-            // show rebuilds it from current state.
-            if panel.contentView is HUDHostingView {
-                panel.contentView = NSView()
-            }
-            return
-        }
-        let panel: HUDPanel = panel ?? makePanel()
-        // `bind` normally reinstalls fresh content before every show; this
-        // guard covers a show that follows a hide without a re-bind.
-        if !(panel.contentView is HUDHostingView) {
-            installContent(in: panel)
-        }
-        applySavedDefaults(to: panel)
-        panel.orderFrontRegardless()
-    }
-
     /// Applies the saved HUD defaults (opacity, lock, width, anchored
     /// origin) to the panel before it appears. Reads only — a live panel's
     /// later moves and resizes never write back to the settings. Falls
     /// back to the constant defaults while no model is bound. The origin
     /// is computed from the final size, after the width-driven refit
     /// settles the height.
-    private func applySavedDefaults(to panel: HUDPanel) {
+    override func applySavedDefaults(to panel: LockablePanel) {
+        guard let panel = panel as? HUDPanel else { return }
         let snapshot = OverlaySettingsSnapshot(settings: model?.overlaySettings)
         let plan = OverlayPresentation.hudPlan(
             snapshot: snapshot,
@@ -77,31 +57,20 @@ final class HUDWindowController {
         panel.setFrameOrigin(plan.origin(forFittedSize: panel.frame.size))
     }
 
-    // MARK: - Panel
-
-    private func makePanel() -> HUDPanel {
+    override func makePanel() -> LockablePanel {
         let panel = HUDPanel(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 240),
             styleMask: [.borderless, .resizable, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.ignoresMouseEvents = false
-        panel.isReleasedWhenClosed = false
-        // No placement here: the panel is positioned at show time from the
-        // saved overlay defaults (see `applySavedDefaults`).
+        configurePanel(panel)
         installContent(in: panel)
         self.panel = panel
         return panel
     }
 
-    private func installContent(in panel: HUDPanel) {
-        guard let model, let live else { return }
+    override func installContent(in panel: LockablePanel) {
+        guard let panel = panel as? HUDPanel, let model, let live else { return }
         let hosting = HUDHostingView(rootView: HUDView(model: model, live: live, panel: panel))
         hosting.makeMeasureRoot = { width in
             HUDView(model: model, live: live, panel: panel, fixedWidth: width)
@@ -110,35 +79,11 @@ final class HUDWindowController {
     }
 }
 
-/// Non-activating panel that owns the HUD lock state (click-through vs
-/// interactive). Click-through is enforced by `HUDHostingView.hitTest`,
-/// not by `ignoresMouseEvents`, so the padlock stays clickable.
-final class HUDPanel: NSPanel, ObservableObject {
-    @Published var locked = false {
-        didSet {
-            guard oldValue != locked else { return }
-            // `isMovable` gates AppKit's own move paths while locked; the
-            // unlocked drag is performed explicitly by
-            // `HUDHostingView.mouseDown`.
-            isMovable = !locked
-            if locked {
-                styleMask.remove(.resizable)
-            } else {
-                styleMask.insert(.resizable)
-            }
-            guard let content = contentView as? HUDHostingView else { return }
-            content.needsLayout = true
-            content.refitHeight()
-        }
-    }
-}
-
-/// Hosts the HUD content and implements click-through via hit-testing:
-/// while locked, only the top-trailing button cluster accepts mouse
-/// events; every other point returns nil so clicks land on the window
-/// underneath. Also grows the window vertically to fit its content (top
-/// edge anchored).
-final class HUDHostingView: NSHostingView<HUDView> {
+/// Hosts the HUD content. Click-through hit-testing, the unlock region,
+/// and the background drag are inherited from `LockableHostingView`;
+/// this subclass adds only the height auto-fit: the window grows
+/// vertically to fit its content, top edge anchored.
+final class HUDHostingView: LockableHostingView<HUDView> {
     /// Builds a fixed-width measurement copy of the HUD content so the
     /// fully-wrapped ideal height can be computed offscreen.
     var makeMeasureRoot: ((CGFloat) -> HUDView)?
@@ -153,31 +98,6 @@ final class HUDHostingView: NSHostingView<HUDView> {
 
     private var panel: HUDPanel? {
         window as? HUDPanel
-    }
-
-    /// Must mirror `HUDView.headerButtons`' cluster: a 24×24 padlock beside
-    /// a trailing column (24×24 buttons, 6pt spacing) of the close button
-    /// over the translation-overlay toggle, 6pt row padding, expanded by a
-    /// 4pt margin for a comfortable hit target.
-    private var unlockRegion: CGRect {
-        let size: CGFloat = 24
-        let pad: CGFloat = 6
-        let margin: CGFloat = 4
-        let gap: CGFloat = 6
-        let row: CGFloat = 2 * size + gap
-        let topRow = CGRect(
-            x: bounds.width - pad - row - margin,
-            y: pad - margin,
-            width: row + 2 * margin,
-            height: size + 2 * margin
-        )
-        let toggle = CGRect(
-            x: bounds.width - pad - size - margin,
-            y: pad + size + gap - margin,
-            width: size + 2 * margin,
-            height: size + 2 * margin
-        )
-        return topRow.union(toggle)
     }
 
     override func layout() {
@@ -213,28 +133,5 @@ final class HUDHostingView: NSHostingView<HUDView> {
         frame.size.height = ideal
         frame.origin.y = top - ideal
         panel.setFrame(frame, display: true, animate: false)
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let panel, panel.locked else { return super.hitTest(point) }
-        let local = convert(point, from: superview)
-        return unlockRegion.contains(local) ? super.hitTest(point) : nil
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let panel, !panel.locked, let window else { return super.mouseDown(with: event) }
-        // Resize borders stay with AppKit: only background clicks start a
-        // drag, so the unlocked panel's edges keep resizing.
-        let point = convert(event.locationInWindow, from: nil)
-        let border: CGFloat = 5
-        if point.x < border || point.x > bounds.width - border
-            || point.y < border || point.y > bounds.height - border
-        {
-            return super.mouseDown(with: event)
-        }
-        // AppKit's background drag (isMovableByWindowBackground) doesn't
-        // fire for SwiftUI-hosted borderless panels, so unlocked drags
-        // start explicitly here.
-        window.performDrag(with: event)
     }
 }

@@ -8,7 +8,7 @@ import SwiftUI
 struct TranslationOverlayView: View {
     var model: AppModel
     @ObservedObject var panel: TranslationOverlayPanel
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     static let topAnchorID = "translation-overlay-top-anchor"
     static let bottomAnchorID = "translation-overlay-bottom-anchor"
@@ -24,35 +24,20 @@ struct TranslationOverlayView: View {
     var body: some View {
         // One filter per body pass: the empty state and the list read the
         // same snapshot, and every landing re-runs this body while visible.
-        let entries = translatedEntries
+        let entries = model.translatedEntries
         return ScrollViewReader { proxy in
             List {
-                Color.clear
-                    .frame(height: 1)
-                    .id(Self.topAnchorID)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                PinnedListAnchorRow(id: Self.topAnchorID)
                 if entries.isEmpty {
                     emptyState
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                        .pinnedListRow()
                 }
                 ForEach(entries) { entry in
                     row(for: entry)
                         .id(entry.id)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                        .pinnedListRow()
                 }
-                Color.clear
-                    .frame(height: 1)
-                    .padding(.bottom, 2)
-                    .id(Self.bottomAnchorID)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                PinnedListAnchorRow(id: Self.bottomAnchorID, bottomPadding: 2)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -92,29 +77,20 @@ struct TranslationOverlayView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .cardSurface(
-                radius: 12,
-                fill: .black.opacity(model.overlaySettings.backgroundOpacity),
-                stroke: .white.opacity(panel.locked ? 0.08 : 0.35)
-            )
+            .overlayCardSurface(
+                locked: panel.locked,
+                backgroundOpacity: model.overlaySettings.backgroundOpacity,
+                panelOpacity: model.overlaySettings.panelOpacity
+            ) { newPanelOpacity in
+                panel.alphaValue = OverlayPresentation.alpha(newPanelOpacity)
+            }
             .frame(minWidth: 280, minHeight: 200)
             .overlay(alignment: .topTrailing) { headerButtons }
             .overlay(alignment: .trailing) {
                 jumpButtons(proxy: proxy)
                     .padding(.trailing, 10)
             }
-            .onChange(of: model.overlaySettings.panelOpacity) { _, newPanelOpacity in
-                panel.alphaValue = OverlayPresentation.alpha(newPanelOpacity)
-            }
         }
-    }
-
-    /// Translated entries only; finalized-but-untranslated sentences never
-    /// enter the list (each row's text lands with its translation). Reads the
-    /// landing-inclusive rows: a landing adds a row here without changing the
-    /// transcript's structure.
-    private var translatedEntries: [SessionEntry] {
-        model.pane.entriesIncludingLandings.filter { entry in entry.joinedTranslations != nil }
     }
 
     private var emptyState: some View {
@@ -182,65 +158,28 @@ struct TranslationOverlayView: View {
     }
 
     /// Top-trailing cluster: padlock beside a trailing column of the close
-    /// button over the subtitle-overlay toggle.
-    /// `TranslationOverlayHostingView.buttonRegion` mirrors this cluster so
-    /// all three stay clickable while locked.
+    /// button over the subtitle-overlay toggle (tinted with the accent
+    /// color while the HUD is on screen). The hosting view's unlock
+    /// region mirrors this cluster so all three stay clickable while
+    /// locked.
     private var headerButtons: some View {
-        HStack(alignment: .top, spacing: 6) {
-            padlockButton
-            VStack(spacing: 6) {
-                closeButton
-                subtitleOverlayButton
-            }
-        }
-        .padding(6)
-    }
-
-    /// Shows/hides the floating subtitle overlay; tinted with the accent
-    /// color while the HUD is on screen.
-    private var subtitleOverlayButton: some View {
-        Button {
-            model.toggleHUD()
-        } label: {
-            Image(systemName: "rectangle.on.rectangle")
-                .font(.system(size: 10))
-                .foregroundStyle(model.hudVisible ? Theme.accentPink : .secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show or hide the subtitle overlay")
-    }
-
-    private var padlockButton: some View {
-        Button {
-            panel.locked.toggle()
-        } label: {
-            Image(systemName: panel.locked ? "lock.fill" : "lock.open.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(
-            panel.locked
-                ? "Unlock to move/resize (overlay is click-through when locked)"
-                : "Lock (click-through)"
+        OverlayHeaderButtons(
+            locked: panel.locked,
+            onToggleLock: { panel.locked.toggle() },
+            lockedHelp: "Unlock to move/resize (overlay is click-through when locked)",
+            trailing: [
+                OverlayHeaderButton(
+                    icon: "xmark", weight: .semibold, tint: .secondary,
+                    help: "Hide translation overlay",
+                    action: { model.hideTranslationOverlay() }
+                ),
+                OverlayHeaderButton(
+                    icon: "rectangle.on.rectangle", weight: nil,
+                    tint: model.hudVisible ? Theme.accentPink : .secondary,
+                    help: "Show or hide the subtitle overlay",
+                    action: { model.toggleHUD() }
+                )
+            ]
         )
-    }
-
-    private var closeButton: some View {
-        Button {
-            model.hideTranslationOverlay()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Hide translation overlay")
     }
 }

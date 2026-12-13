@@ -59,111 +59,125 @@ final class OverlaySettings {
     var hudWidth: Double {
         didSet {
             guard hudWidth != oldValue else { return }
-            let sanitized = Self.sanitizedValue(
-                hudWidth, range: Self.hudWidthRange, fallback: Self.hudWidthDefault
+            let sanitized = persistClamped(
+                hudWidth,
+                key: Self.hudPlacement.widthKey,
+                range: Self.hudPlacement.widthRange,
+                fallback: Self.hudPlacement.widthDefault
             )
             if sanitized != hudWidth {
                 hudWidth = sanitized
             }
-            defaults.set(hudWidth, forKey: Self.hudWidthKey)
         }
     }
 
     var hudAnchor: OverlayAnchor {
         didSet {
             guard hudAnchor != oldValue else { return }
-            defaults.set(hudAnchor.rawValue, forKey: Self.hudAnchorKey)
+            defaults.set(hudAnchor.rawValue, forKey: Self.hudPlacement.anchorKey)
         }
     }
 
     var hudOffsetX: Double {
         didSet {
             guard hudOffsetX != oldValue else { return }
-            if !hudOffsetX.isFinite {
-                hudOffsetX = Self.hudOffsetXDefault
+            let resolved = persistOffset(
+                hudOffsetX, key: Self.hudPlacement.offsetXKey,
+                fallback: Self.hudPlacement.offsetXDefault
+            )
+            if resolved != hudOffsetX {
+                hudOffsetX = resolved
             }
-            defaults.set(hudOffsetX, forKey: Self.hudOffsetXKey)
         }
     }
 
     var hudOffsetY: Double {
         didSet {
             guard hudOffsetY != oldValue else { return }
-            if !hudOffsetY.isFinite {
-                hudOffsetY = Self.hudOffsetYDefault
+            let resolved = persistOffset(
+                hudOffsetY, key: Self.hudPlacement.offsetYKey,
+                fallback: Self.hudPlacement.offsetYDefault
+            )
+            if resolved != hudOffsetY {
+                hudOffsetY = resolved
             }
-            defaults.set(hudOffsetY, forKey: Self.hudOffsetYKey)
         }
     }
 
     var hudLockedByDefault: Bool {
         didSet {
             guard hudLockedByDefault != oldValue else { return }
-            defaults.set(hudLockedByDefault, forKey: Self.hudLockedByDefaultKey)
+            defaults.set(hudLockedByDefault, forKey: Self.hudPlacement.lockedKey)
         }
     }
 
     var translationWidth: Double {
         didSet {
             guard translationWidth != oldValue else { return }
-            let sanitized = Self.sanitizedValue(
+            let sanitized = persistClamped(
                 translationWidth,
-                range: Self.translationWidthRange,
-                fallback: Self.translationWidthDefault
+                key: Self.translationPlacement.widthKey,
+                range: Self.translationPlacement.widthRange,
+                fallback: Self.translationPlacement.widthDefault
             )
             if sanitized != translationWidth {
                 translationWidth = sanitized
             }
-            defaults.set(translationWidth, forKey: Self.translationWidthKey)
         }
     }
 
     var translationHeight: Double {
         didSet {
             guard translationHeight != oldValue else { return }
-            let sanitized = Self.sanitizedValue(
+            let sanitized = persistClamped(
                 translationHeight,
+                key: Self.translationHeightKey,
                 range: Self.translationHeightRange,
                 fallback: Self.translationHeightDefault
             )
             if sanitized != translationHeight {
                 translationHeight = sanitized
             }
-            defaults.set(translationHeight, forKey: Self.translationHeightKey)
         }
     }
 
     var translationAnchor: OverlayAnchor {
         didSet {
             guard translationAnchor != oldValue else { return }
-            defaults.set(translationAnchor.rawValue, forKey: Self.translationAnchorKey)
+            defaults.set(translationAnchor.rawValue, forKey: Self.translationPlacement.anchorKey)
         }
     }
 
     var translationOffsetX: Double {
         didSet {
             guard translationOffsetX != oldValue else { return }
-            if !translationOffsetX.isFinite {
-                translationOffsetX = Self.translationOffsetXDefault
+            let resolved = persistOffset(
+                translationOffsetX, key: Self.translationPlacement.offsetXKey,
+                fallback: Self.translationPlacement.offsetXDefault
+            )
+            if resolved != translationOffsetX {
+                translationOffsetX = resolved
             }
-            defaults.set(translationOffsetX, forKey: Self.translationOffsetXKey)
         }
     }
 
     var translationOffsetY: Double {
         didSet {
             guard translationOffsetY != oldValue else { return }
-            if !translationOffsetY.isFinite {
-                translationOffsetY = Self.translationOffsetYDefault
+            let resolved = persistOffset(
+                translationOffsetY, key: Self.translationPlacement.offsetYKey,
+                fallback: Self.translationPlacement.offsetYDefault
+            )
+            if resolved != translationOffsetY {
+                translationOffsetY = resolved
             }
-            defaults.set(translationOffsetY, forKey: Self.translationOffsetYKey)
         }
     }
 
     var translationLockedByDefault: Bool {
         didSet {
             guard translationLockedByDefault != oldValue else { return }
-            defaults.set(translationLockedByDefault, forKey: Self.translationLockedByDefaultKey)
+            defaults.set(translationLockedByDefault, forKey: Self.translationPlacement.lockedKey)
         }
     }
 
@@ -239,6 +253,53 @@ final class OverlaySettings {
     static let translationLockedDefault = false
     static let translationOpenDefault = false
 
+    /// One panel's persisted-placement configuration: the UserDefaults
+    /// keys, width range, and defaults its five placement properties
+    /// load, sanitize, and persist through. The two panels are twins
+    /// differing only in these constants (plus the translation panel's
+    /// height, which keeps its own key/range pair below).
+    private struct PanelPlacement {
+        let widthKey: String
+        let widthRange: ClosedRange<Double>
+        let widthDefault: Double
+        let anchorKey: String
+        let anchorDefault: OverlayAnchor
+        let offsetXKey: String
+        let offsetXDefault: Double
+        let offsetYKey: String
+        let offsetYDefault: Double
+        let lockedKey: String
+        let lockedDefault: Bool
+    }
+
+    private static let hudPlacement = PanelPlacement(
+        widthKey: hudWidthKey,
+        widthRange: hudWidthRange,
+        widthDefault: hudWidthDefault,
+        anchorKey: hudAnchorKey,
+        anchorDefault: hudAnchorDefault,
+        offsetXKey: hudOffsetXKey,
+        offsetXDefault: hudOffsetXDefault,
+        offsetYKey: hudOffsetYKey,
+        offsetYDefault: hudOffsetYDefault,
+        lockedKey: hudLockedByDefaultKey,
+        lockedDefault: hudLockedDefault
+    )
+
+    private static let translationPlacement = PanelPlacement(
+        widthKey: translationWidthKey,
+        widthRange: translationWidthRange,
+        widthDefault: translationWidthDefault,
+        anchorKey: translationAnchorKey,
+        anchorDefault: translationAnchorDefault,
+        offsetXKey: translationOffsetXKey,
+        offsetXDefault: translationOffsetXDefault,
+        offsetYKey: translationOffsetYKey,
+        offsetYDefault: translationOffsetYDefault,
+        lockedKey: translationLockedByDefaultKey,
+        lockedDefault: translationLockedDefault
+    )
+
     /// Margin subtracted from a display's visible dimension when capping
     /// slider ranges and dummy-panel sizes, so a capped panel stays a
     /// little inside the display edges.
@@ -261,48 +322,25 @@ final class OverlaySettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        hudWidth = Self.loadedClampedValue(
-            forKey: Self.hudWidthKey,
-            defaults: defaults,
-            range: Self.hudWidthRange,
-            fallback: Self.hudWidthDefault
-        )
-        hudAnchor = defaults.string(forKey: Self.hudAnchorKey)
-            .flatMap(OverlayAnchor.init(rawValue:)) ?? Self.hudAnchorDefault
-        hudOffsetX = Self.loadedOffsetValue(
-            forKey: Self.hudOffsetXKey, defaults: defaults, fallback: Self.hudOffsetXDefault
-        )
-        hudOffsetY = Self.loadedOffsetValue(
-            forKey: Self.hudOffsetYKey, defaults: defaults, fallback: Self.hudOffsetYDefault
-        )
-        hudLockedByDefault = (defaults.object(forKey: Self.hudLockedByDefaultKey) as? Bool) ?? false
+        let hud = Self.loadedPlacement(Self.hudPlacement, defaults: defaults)
+        hudWidth = hud.width
+        hudAnchor = hud.anchor
+        hudOffsetX = hud.offsetX
+        hudOffsetY = hud.offsetY
+        hudLockedByDefault = hud.locked
 
-        translationWidth = Self.loadedClampedValue(
-            forKey: Self.translationWidthKey,
-            defaults: defaults,
-            range: Self.translationWidthRange,
-            fallback: Self.translationWidthDefault
-        )
+        let translation = Self.loadedPlacement(Self.translationPlacement, defaults: defaults)
+        translationWidth = translation.width
         translationHeight = Self.loadedClampedValue(
             forKey: Self.translationHeightKey,
             defaults: defaults,
             range: Self.translationHeightRange,
             fallback: Self.translationHeightDefault
         )
-        translationAnchor = defaults.string(forKey: Self.translationAnchorKey)
-            .flatMap(OverlayAnchor.init(rawValue:)) ?? Self.translationAnchorDefault
-        translationOffsetX = Self.loadedOffsetValue(
-            forKey: Self.translationOffsetXKey,
-            defaults: defaults,
-            fallback: Self.translationOffsetXDefault
-        )
-        translationOffsetY = Self.loadedOffsetValue(
-            forKey: Self.translationOffsetYKey,
-            defaults: defaults,
-            fallback: Self.translationOffsetYDefault
-        )
-        translationLockedByDefault =
-            (defaults.object(forKey: Self.translationLockedByDefaultKey) as? Bool) ?? false
+        translationAnchor = translation.anchor
+        translationOffsetX = translation.offsetX
+        translationOffsetY = translation.offsetY
+        translationLockedByDefault = translation.locked
         translationOpenByDefault =
             (defaults.object(forKey: Self.translationOpenByDefaultKey) as? Bool) ?? false
 
@@ -323,20 +361,42 @@ final class OverlaySettings {
     /// Restores every property to its default; each assignment persists
     /// through its `didSet` like any other set.
     func reset() {
-        hudWidth = Self.hudWidthDefault
-        hudAnchor = Self.hudAnchorDefault
-        hudOffsetX = Self.hudOffsetXDefault
-        hudOffsetY = Self.hudOffsetYDefault
-        hudLockedByDefault = Self.hudLockedDefault
-        translationWidth = Self.translationWidthDefault
+        hudWidth = Self.hudPlacement.widthDefault
+        hudAnchor = Self.hudPlacement.anchorDefault
+        hudOffsetX = Self.hudPlacement.offsetXDefault
+        hudOffsetY = Self.hudPlacement.offsetYDefault
+        hudLockedByDefault = Self.hudPlacement.lockedDefault
+        translationWidth = Self.translationPlacement.widthDefault
         translationHeight = Self.translationHeightDefault
-        translationAnchor = Self.translationAnchorDefault
-        translationOffsetX = Self.translationOffsetXDefault
-        translationOffsetY = Self.translationOffsetYDefault
-        translationLockedByDefault = Self.translationLockedDefault
+        translationAnchor = Self.translationPlacement.anchorDefault
+        translationOffsetX = Self.translationPlacement.offsetXDefault
+        translationOffsetY = Self.translationPlacement.offsetYDefault
+        translationLockedByDefault = Self.translationPlacement.lockedDefault
         translationOpenByDefault = Self.translationOpenDefault
         panelOpacity = Self.panelOpacityDefault
         backgroundOpacity = Self.backgroundOpacityDefault
+    }
+
+    /// Sanitizes a ranged value and persists the result, returning it so
+    /// the caller's didSet can assign it back when it differs (the
+    /// recursive assignment persists again, as the inline form did).
+    private func persistClamped(
+        _ value: Double, key: String, range: ClosedRange<Double>, fallback: Double
+    ) -> Double {
+        let sanitized = Self.sanitizedValue(value, range: range, fallback: fallback)
+        defaults.set(sanitized, forKey: key)
+        return sanitized
+    }
+
+    /// Resolves a non-finite offset to its fallback and persists the
+    /// result, returning it for the same assign-back the clamped path
+    /// uses.
+    private func persistOffset(
+        _ value: Double, key: String, fallback: Double
+    ) -> Double {
+        let resolved = value.isFinite ? value : fallback
+        defaults.set(resolved, forKey: key)
+        return resolved
     }
 
     /// Non-finite values fall back to `fallback`; finite values clamp into
@@ -360,6 +420,40 @@ final class OverlaySettings {
             return fallback
         }
         return sanitizedValue(stored, range: range, fallback: fallback)
+    }
+
+    /// One panel's loaded persisted facts.
+    private struct LoadedPlacement {
+        let width: Double
+        let anchor: OverlayAnchor
+        let offsetX: Double
+        let offsetY: Double
+        let locked: Bool
+    }
+
+    /// Loads one panel's five persisted facts through `placement`'s
+    /// keys, ranges, and defaults.
+    private static func loadedPlacement(
+        _ placement: PanelPlacement, defaults: UserDefaults
+    ) -> LoadedPlacement {
+        LoadedPlacement(
+            width: loadedClampedValue(
+                forKey: placement.widthKey, defaults: defaults,
+                range: placement.widthRange, fallback: placement.widthDefault
+            ),
+            anchor: defaults.string(forKey: placement.anchorKey)
+                .flatMap(OverlayAnchor.init(rawValue:)) ?? placement.anchorDefault,
+            offsetX: loadedOffsetValue(
+                forKey: placement.offsetXKey, defaults: defaults,
+                fallback: placement.offsetXDefault
+            ),
+            offsetY: loadedOffsetValue(
+                forKey: placement.offsetYKey, defaults: defaults,
+                fallback: placement.offsetYDefault
+            ),
+            locked: (defaults.object(forKey: placement.lockedKey) as? Bool)
+                ?? placement.lockedDefault
+        )
     }
 
     /// Reads an unclamped offset; an absent key or a non-finite stored

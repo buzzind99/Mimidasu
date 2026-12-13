@@ -18,9 +18,9 @@ struct LiveStripView: View {
     /// accessor builds a closure and observes nothing, so it alone cannot
     /// re-render an already-painted partial.
     var isFavorite: ((ReadingSegment) -> Bool)?
-    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = ReadingAnnotation.romaji
-    @AppStorage(CursorMode.storageKey) private var cursorMode = CursorMode.none
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = AppStorageDefaults.readingAnnotation
+    @AppStorage(CursorMode.storageKey) private var cursorMode = AppStorageDefaults.cursorMode
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
     @State private var pulsing = false
 
     var body: some View {
