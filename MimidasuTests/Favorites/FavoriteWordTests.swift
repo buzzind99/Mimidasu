@@ -29,19 +29,19 @@ struct FavoriteMatchCase: Sendable {
 
 private let readingBridgeCases: [FavoriteMatchCase] = [
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("貰う")], storedReadings: ["もらう"],
+        keys: [ReadingAlignment.compatibilityComposed("貰う")], storedReadings: ["もらう"],
         surface: "もらって", lemma: "もらう", expected: true
     ),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("貰う")], storedReadings: ["もらう"],
+        keys: [ReadingAlignment.compatibilityComposed("貰う")], storedReadings: ["もらう"],
         surface: "モラッテ", lemma: "モラウ", expected: true
     ),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("貰う")], storedReadings: ["もらう"],
+        keys: [ReadingAlignment.compatibilityComposed("貰う")], storedReadings: ["もらう"],
         surface: "もらえる", lemma: "もらえる", expected: true
     ),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("貰う")], storedReadings: ["もらう"],
+        keys: [ReadingAlignment.compatibilityComposed("貰う")], storedReadings: ["もらう"],
         surface: "貰って", lemma: "もらう", expected: true
     ),
     FavoriteMatchCase(storedReadings: ["ありがとう"], surface: "ありがとう", expected: true),
@@ -49,13 +49,13 @@ private let readingBridgeCases: [FavoriteMatchCase] = [
     FavoriteMatchCase(storedReadings: ["こーひー"], surface: "ｺｰﾋｰ", expected: true),
     FavoriteMatchCase(storedReadings: ["は"], surface: "は", expected: true),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("コーヒー")], surface: "ｺｰﾋｰ", expected: true
+        keys: [ReadingAlignment.compatibilityComposed("コーヒー")], surface: "ｺｰﾋｰ", expected: true
     )
 ]
 
 private let noReadingBridgeCases: [FavoriteMatchCase] = [
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("貰う")], storedReadings: ["もらう"],
+        keys: [ReadingAlignment.compatibilityComposed("貰う")], storedReadings: ["もらう"],
         surface: "もらって", lemma: "もらう", isBound: true, expected: false
     ),
     FavoriteMatchCase(
@@ -74,15 +74,15 @@ private let noReadingBridgeCases: [FavoriteMatchCase] = [
 
 private let potentialCases: [FavoriteMatchCase] = [
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("勝つ")], surface: "勝て", lemma: "勝てる",
+        keys: [ReadingAlignment.compatibilityComposed("勝つ")], surface: "勝て", lemma: "勝てる",
         expected: true
     ),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("勝つ")], surface: "勝て", lemma: "勝てる",
+        keys: [ReadingAlignment.compatibilityComposed("勝つ")], surface: "勝て", lemma: "勝てる",
         isBound: true, expected: false
     ),
     FavoriteMatchCase(
-        keys: [FavoriteIdentity.normalize("負ける")], surface: "勝て", lemma: "勝てる",
+        keys: [ReadingAlignment.compatibilityComposed("負ける")], surface: "勝て", lemma: "勝てる",
         expected: false
     )
 ]
@@ -110,11 +110,11 @@ struct FavoriteWordTests {
     }
 
     private var keys: Set<String> {
-        [FavoriteIdentity.normalize("見る")]
+        [ReadingAlignment.compatibilityComposed("見る")]
     }
 
     private var naiKeys: Set<String> {
-        [FavoriteIdentity.normalize("ない")]
+        [ReadingAlignment.compatibilityComposed("ない")]
     }
 
     /// The identity a store would build for the row, probed with the rendered
@@ -133,11 +133,11 @@ struct FavoriteWordTests {
     }
 
     @Test(
-        "normalize folds halfwidth katakana and leaves composed text untouched",
+        "compatibility composition folds halfwidth katakana and leaves composed text untouched",
         arguments: [("ｶﾞ", "ガ"), ("見る", "見る")]
     )
-    func normalizeFoldsHalfwidthKana(text: String, expected: String) {
-        #expect(FavoriteIdentity.normalize(text) == expected)
+    func compatibilityComposedFoldsHalfwidthKana(text: String, expected: String) {
+        #expect(ReadingAlignment.compatibilityComposed(text) == expected)
     }
 
     @Test("a segment matches on an exact surface hit")

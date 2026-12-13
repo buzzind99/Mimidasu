@@ -44,12 +44,7 @@ struct FavoritesStoreTests {
     /// a file — and the location is handed back so the persistence tests can
     /// open a second store over the same path.
     private func makeLocation() -> (URL, () -> Void) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-favorites-store-\(UUID().uuidString)", isDirectory: true)
-        return (
-            root.appendingPathComponent("favorites.sqlite"),
-            { try? FileManager.default.removeItem(at: root) }
-        )
+        makeStoreLocation(prefix: "mimidasu-favorites-store", filename: "favorites.sqlite")
     }
 
     private func makeStore() -> (FavoritesStore, () -> Void) {

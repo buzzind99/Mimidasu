@@ -34,15 +34,11 @@ struct FavoriteIdentity: Equatable, Sendable {
     /// paths. The add path uses `insert` instead — rebuilding all 8,192 keys
     /// per star turns the cap-filling loop quadratic.
     init(words: [FavoriteWord]) {
-        var k: Set<String> = []
-        var r: Set<String> = []
-        for word in words where !word.headword.isEmpty {
-            k.insert(Self.normalize(word.headword))
-            if let rk = Self.readingKey(word.reading) {
-                r.insert(rk)
-            }
+        keys = []
+        readings = []
+        for word in words {
+            insert(word)
         }
-        keys = k; readings = r
     }
 
     /// Folds one starred row in: its normalized headword key plus its reading
@@ -50,19 +46,13 @@ struct FavoriteIdentity: Equatable, Sendable {
     /// same inserts the store used to do inline before the rules moved here.
     mutating func insert(_ word: FavoriteWord) {
         guard !word.headword.isEmpty else { return }
-        keys.insert(Self.normalize(word.headword))
+        keys.insert(ReadingAlignment.compatibilityComposed(word.headword))
         if let reading = Self.readingKey(word.reading) {
             readings.insert(reading)
         }
     }
 
     // MARK: - Headword
-
-    /// The written form a star keys on — the dictionary entry's headword
-    /// rule, read here so the identity keeps one spelling of it.
-    static func headword(keb: String?, reb: String?) -> String? {
-        JMDictEntry.headword(keb: keb, reb: reb)
-    }
 
     /// An entry's written form — the identity starred, matched, and
     /// removed on.
@@ -71,18 +61,6 @@ struct FavoriteIdentity: Equatable, Sendable {
     }
 
     // MARK: - Folds
-
-    /// The NFKC-decompose-then-compose fold the dictionary probe uses at its
-    /// SQL boundary. Stored headwords arrive from JMDict already folded, but
-    /// the probe side comes from ASR output, which can emit halfwidth
-    /// katakana (`ｶﾞ` vs `ガ`).
-    ///
-    /// No memo: a transcript re-diff folds a couple of thousand short
-    /// strings — microseconds of work, an order of magnitude below the `Set`
-    /// probe it feeds.
-    static func normalize(_ text: String) -> String {
-        ReadingAlignment.compatibilityComposed(text)
-    }
 
     /// The comparable form of a stored reading, or nil when it carries no kana
     /// and so can never equal a kana surface. Kana-folded, so カタカナ,
@@ -98,7 +76,7 @@ struct FavoriteIdentity: Equatable, Sendable {
     /// Whether `headword` names a favorite. Nil and empty never match.
     func isFavorite(headword: String?) -> Bool {
         guard let headword, !headword.isEmpty else { return false }
-        return keys.contains(Self.normalize(headword))
+        return containsKey(headword)
     }
 
     /// Whether the displayed entry's headword names a favorite — the rule the
@@ -119,6 +97,19 @@ struct FavoriteIdentity: Equatable, Sendable {
     func leads(_ result: LookupResult) -> Bool {
         guard let lead = result.entries.first else { return false }
         return isFavorite(lead)
+    }
+
+    /// Whether a normalized spelling is one of the identity's keys — the
+    /// probe every spelling arm of `matches` shares.
+    private func containsKey(_ spelling: String) -> Bool {
+        keys.contains(ReadingAlignment.compatibilityComposed(spelling))
+    }
+
+    /// Whether a kana spelling folds onto one of the identity's stored
+    /// readings.
+    private func containsReading(_ spelling: String) -> Bool {
+        guard !readings.isEmpty else { return false }
+        return readings.contains(ReadingAlignment.foldedKana(spelling))
     }
 
     // MARK: - Highlight match
@@ -147,12 +138,12 @@ struct FavoriteIdentity: Equatable, Sendable {
     /// where the Lite model lights it. The flag is the lexicon's own
     /// self-standing judgement.
     func matches(_ segment: ReadingSegment) -> Bool {
-        if !segment.surface.isEmpty, keys.contains(Self.normalize(segment.surface)) {
+        if !segment.surface.isEmpty, containsKey(segment.surface) {
             return true
         }
         // The empty-surface gate is deliberate, shared with the kana arm below.
         if let lemma = segment.lemma, !segment.surface.isEmpty, !segment.isBound, !lemma.isEmpty {
-            if keys.contains(Self.normalize(lemma)) {
+            if containsKey(lemma) {
                 return true
             }
             // IPADIC lexicalizes potential forms as standalone verbs whose
@@ -172,9 +163,7 @@ struct FavoriteIdentity: Equatable, Sendable {
             // come from the dictionary's kana readings (`reb`) — so the
             // reading comparison only ever fires for kana unwraps.
             if let dictionaryForm = JMDictExpansion.dictionaryForm(ofPotential: lemma),
-               keys.contains(Self.normalize(dictionaryForm))
-               || (!readings.isEmpty
-                   && readings.contains(ReadingAlignment.foldedKana(dictionaryForm)))
+               containsKey(dictionaryForm) || containsReading(dictionaryForm)
             {
                 return true
             }
@@ -195,7 +184,7 @@ struct FavoriteIdentity: Equatable, Sendable {
             // second spelling guess.
             if !readings.isEmpty,
                lemma.unicodeScalars.allSatisfy(KanaClassification.isKana),
-               readings.contains(ReadingAlignment.foldedKana(lemma))
+               containsReading(lemma)
             {
                 return true
             }
@@ -211,6 +200,6 @@ struct FavoriteIdentity: Equatable, Sendable {
         guard !readings.isEmpty, !segment.surface.isEmpty,
               segment.surface.unicodeScalars.allSatisfy(KanaClassification.isKana)
         else { return false }
-        return readings.contains(ReadingAlignment.foldedKana(segment.surface))
+        return containsReading(segment.surface)
     }
 }

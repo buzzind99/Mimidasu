@@ -44,7 +44,7 @@ struct FavoriteIdentityTests {
         arguments: zip(headwordSpellings, headwordExpectations)
     )
     func headwordPrefersKeb(spellings: (keb: String?, reb: String?), expected: String?) {
-        #expect(FavoriteIdentity.headword(keb: spellings.keb, reb: spellings.reb) == expected)
+        #expect(JMDictEntry.headword(keb: spellings.keb, reb: spellings.reb) == expected)
     }
 
     @Test("an identity built from empty headwords holds no keys")
@@ -64,7 +64,7 @@ struct FavoriteIdentityTests {
 
         identity.insert(FavoriteWord.starred(headword: "", reading: "みる"))
 
-        #expect(identity.keys == [FavoriteIdentity.normalize("見る")])
+        #expect(identity.keys == [ReadingAlignment.compatibilityComposed("見る")])
     }
 
     @Test("an entry with distinct writings stars on its kanji form")
@@ -91,7 +91,7 @@ struct FavoriteIdentityTests {
 
     @Test("an empty headword never names a favorite")
     func emptyHeadwordNeverMatches() {
-        let identity = FavoriteIdentity(keys: [FavoriteIdentity.normalize("見る")])
+        let identity = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("見る")])
         #expect(!identity.isFavorite(headword: ""))
     }
 
@@ -105,14 +105,14 @@ struct FavoriteIdentityTests {
 
     @Test("membership folds halfwidth katakana onto its fullwidth form")
     func membershipFoldsHalfwidthKana() {
-        let identity = FavoriteIdentity(keys: [FavoriteIdentity.normalize("コーヒー")])
+        let identity = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("コーヒー")])
         #expect(identity.isFavorite(headword: "ｺｰﾋｰ"))
         #expect(!identity.isFavorite(headword: nil))
     }
 
     @Test("the pill-lead probe reads only the first entry")
     func leadReadsFirstEntryOnly() {
-        let identity = FavoriteIdentity(keys: [FavoriteIdentity.normalize("報")])
+        let identity = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("報")])
         #expect(identity.leads(LookupResult(matched: "ほう", entries: [
             entry(keb: "報", reb: "ほう", seq: 1),
             entry(keb: "方", reb: "ほう", seq: 2)

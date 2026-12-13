@@ -34,13 +34,13 @@ struct FavoritesDatabaseTests {
     }
 
     private func makeDatabase() -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-favorites-db-\(UUID().uuidString)", isDirectory: true)
-        let location = root.appendingPathComponent("favorites.sqlite")
+        let (location, cleanup) = makeStoreLocation(
+            prefix: "mimidasu-favorites-db", filename: "favorites.sqlite"
+        )
         return Fixture(
             location: location,
             database: FavoritesDatabase(location: location),
-            cleanup: { try? FileManager.default.removeItem(at: root) }
+            cleanup: cleanup
         )
     }
 

@@ -15,8 +15,8 @@ struct FavoriteWordBoundLemmaLiveTests {
         LiveDictionaryRuntime.engine?.tokenize(text)
     })
 
-    private static let naiKeys: Set<String> = [FavoriteIdentity.normalize("ない")]
-    private static let miruKeys: Set<String> = [FavoriteIdentity.normalize("見る")]
+    private static let naiKeys: Set<String> = [ReadingAlignment.compatibilityComposed("ない")]
+    private static let miruKeys: Set<String> = [ReadingAlignment.compatibilityComposed("見る")]
 
     /// The comparable readings of stored rows, as the store builds them: one
     /// carrying no kana never arrives, since no kana surface could equal it.
@@ -84,7 +84,7 @@ struct FavoriteWordBoundLemmaLiveTests {
     @Test("a 勝つ favorite lights the context-potential 勝て")
     func katsuLightsContextPotentialKate() throws {
         let lit = try litSurfaces(
-            "チームに勝て なければ今度こそ", keys: [FavoriteIdentity.normalize("勝つ")]
+            "チームに勝て なければ今度こそ", keys: [ReadingAlignment.compatibilityComposed("勝つ")]
         )
 
         #expect(lit == ["勝て"])
@@ -114,7 +114,7 @@ struct FavoriteWordBoundLemmaLiveTests {
 
         let lit = try litSurfaces(
             "ガジでもらってます。",
-            keys: [FavoriteIdentity.normalize("貰う")],
+            keys: [ReadingAlignment.compatibilityComposed("貰う")],
             readings: storedReadings("もらう")
         )
 

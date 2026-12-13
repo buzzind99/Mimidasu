@@ -150,19 +150,22 @@ final class FavoritesStore {
     /// launch.
     @discardableResult
     func remove(headword: String) -> FavoriteToggle {
-        let key = FavoriteIdentity.normalize(headword)
+        let key = ReadingAlignment.compatibilityComposed(headword)
         guard snapshot.identity.keys.contains(key) else { return .removed }
         // Non-empty: the identity holds a key only because a loaded row
         // normalizes to it.
-        let doomed = snapshot.rows.filter { word in FavoriteIdentity.normalize(word.headword) == key }
+        let doomed = snapshot.rows.filter { word in ReadingAlignment.compatibilityComposed(word.headword) == key }
         do {
             // One delete per row rather than one statement: the spellings are
             // only known from memory. If a later delete fails the file has lost
             // the rows committed before it while memory still lists them — which
             // heals on the next press, because membership is answered from
             // memory and deleting an already-deleted row is a no-op. Wrapping
-            // the loop in a transaction would close the window; transaction
-            // support on the shared SQLite type is a separate change.
+            // the loop in a transaction would close the window;
+            // `SQLiteDatabase.transaction` exists on the shared SQLite type
+            // and is used by this database's own healing path, but the
+            // favorites database exposes no transaction passthrough, so this
+            // loop runs without one.
             for word in doomed {
                 try database.delete(headword: word.headword)
             }
@@ -172,7 +175,7 @@ final class FavoritesStore {
         // Rebuilt rather than key-by-key: two favorites can share a reading
         // (有難う and ありがとう both read the same), and dropping the removed
         // row's key alone would strand the survivor's highlight.
-        let remaining = snapshot.rows.filter { word in FavoriteIdentity.normalize(word.headword) != key }
+        let remaining = snapshot.rows.filter { word in ReadingAlignment.compatibilityComposed(word.headword) != key }
         publish(
             rows: remaining,
             identity: FavoriteIdentity(words: remaining),

@@ -126,7 +126,7 @@ struct FavoritesPromotionTests {
     }
 
     private func identity(_ headwords: String...) -> FavoriteIdentity {
-        FavoriteIdentity(keys: Set(headwords.map(FavoriteIdentity.normalize)))
+        FavoriteIdentity(keys: Set(headwords.map(ReadingAlignment.compatibilityComposed)))
     }
 
     private func result(for testCase: PromotionCase) -> LookupResult {
@@ -139,7 +139,7 @@ struct FavoritesPromotionTests {
     }
 
     private func favoriteIdentity(_ headwords: [String]) -> FavoriteIdentity {
-        FavoriteIdentity(keys: Set(headwords.map(FavoriteIdentity.normalize)))
+        FavoriteIdentity(keys: Set(headwords.map(ReadingAlignment.compatibilityComposed)))
     }
 
     @Test(

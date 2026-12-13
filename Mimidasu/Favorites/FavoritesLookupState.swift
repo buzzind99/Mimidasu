@@ -88,9 +88,7 @@ final class FavoritesLookupState {
     /// row's state entirely so a reopen starts from a fresh query.
     func toggle(key: String, candidate: LookupCandidate) {
         if isExpanded(key: key) {
-            expanded.removeAll { open in open == key }
-            phases[key] = nil
-            generations[key, default: 0] += 1
+            remove(key: key)
             return
         }
         expanded.insert(key, at: 0)
