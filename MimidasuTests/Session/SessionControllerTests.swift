@@ -44,7 +44,7 @@ struct SessionControllerTests {
         let live = LivePartialState()
         let latency = LatencyState()
         let log = CallLog()
-        let engine = ScriptedASREngine(log: log, poll: poll, finish: finish, isMock: isMock)
+        let engine = ScriptedASREngine(log: log, poll: poll, finish: finish, isMock: isMock, logPoll: true)
         let capture = ScriptedCapture(log: log, startError: captureStartError)
         let controller = SessionController(
             live: live, latency: latency, translationQueue: TranslationQueue(),
@@ -323,7 +323,7 @@ struct SessionControllerTests {
     ])
     func pollTimerEmitsSentence(finalText: String) async throws {
         let sut = makeSUT(poll: [
-            .final(text: finalText, startSample: 0, endSample: oneSecondInSamples, lang: "ja")
+            .final(text: finalText, startSample: 0, endSample: oneSecondInSamples)
         ])
         var sentences: [Sentence] = []
 
@@ -348,7 +348,7 @@ struct SessionControllerTests {
     ])
     func finalWithoutJapaneseNeverEmits(finalText: String) async throws {
         let sut = makeSUT(poll: [
-            .final(text: finalText, startSample: 0, endSample: oneSecondInSamples, lang: "ja")
+            .final(text: finalText, startSample: 0, endSample: oneSecondInSamples)
         ])
         var sentences: [Sentence] = []
 
@@ -368,7 +368,7 @@ struct SessionControllerTests {
         let sut = makeSUT(finish: [
             .final(
                 text: flushTailSentence, startSample: 0,
-                endSample: oneSecondInSamples, lang: "ja"
+                endSample: oneSecondInSamples
             )
         ])
         var sentences: [Sentence] = []
@@ -399,97 +399,4 @@ private struct SUT {
     let engine: ScriptedASREngine
     let capture: ScriptedCapture
     let log: CallLog
-}
-
-private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-    let isMock: Bool
-    var onEngineError: ((String) -> Void)?
-    var processedSamples = 0
-
-    private let log: CallLog
-    private let lock = NSLock()
-    private var pollQueue: [ASREvent]
-    private let finishQueue: [ASREvent]
-    private var pushedChunks: [[Float]] = []
-    private var pushedTotal = 0
-
-    init(log: CallLog, poll: [ASREvent] = [], finish: [ASREvent] = [], isMock: Bool = true) {
-        self.log = log
-        self.isMock = isMock
-        pollQueue = poll
-        finishQueue = finish
-    }
-
-    func prepare() {
-        log.record("engine.prepare")
-    }
-
-    func openStream() {
-        log.record("engine.openStream")
-    }
-
-    func push(_ samples: [Float]) {
-        lock.withLock {
-            pushedChunks.append(samples)
-            pushedTotal += samples.count
-        }
-    }
-
-    var pushedSamples: Int {
-        lock.withLock { pushedTotal }
-    }
-
-    func poll() -> ASREvent? {
-        log.record("engine.poll")
-        lock.lock()
-        defer { lock.unlock() }
-        guard !pollQueue.isEmpty else { return nil }
-        return pollQueue.removeFirst()
-    }
-
-    func finish() -> [ASREvent] {
-        log.record("engine.finish")
-        return finishQueue
-    }
-
-    func flushUtterance() -> [ASREvent] {
-        log.record("engine.flushUtterance")
-        return []
-    }
-
-    var allPushedChunks: [[Float]] {
-        lock.withLock { pushedChunks }
-    }
-}
-
-private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-    var onChunk: ((AudioChunk) -> Void)?
-    var onIOError: ((CaptureError) -> Void)?
-
-    private let log: CallLog
-    private let startError: (any Error)?
-
-    init(log: CallLog, startError: (any Error)? = nil) {
-        self.log = log
-        self.startError = startError
-    }
-
-    func start() async throws {
-        log.record("capture.start")
-        if let startError {
-            throw startError
-        }
-    }
-
-    func stop() {
-        log.record("capture.stop")
-    }
-
-    func pause() async {
-        log.record("capture.pause")
-    }
-
-    func resume() async throws {
-        log.record("capture.resume")
-    }
 }

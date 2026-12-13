@@ -15,74 +15,10 @@ struct SessionControllerEngineBuildTests {
     private let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-engine-build.gguf")
     private let modelID = "test-model-GGUF"
 
-    private final class SilentASREngine: ASREngine, @unchecked Sendable {
-        let isMock: Bool
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-        private let prepareFailure: ASREngineError?
-        private let openStreamFailure: ASREngineError?
-
-        init(
-            isMock: Bool,
-            prepareFailure: ASREngineError? = nil,
-            openStreamFailure: ASREngineError? = nil
-        ) {
-            self.isMock = isMock
-            self.prepareFailure = prepareFailure
-            self.openStreamFailure = openStreamFailure
-        }
-
-        func prepare() throws(ASREngineError) {
-            if let prepareFailure {
-                throw prepareFailure
-            }
-        }
-
-        func openStream() throws(ASREngineError) {
-            if let openStreamFailure {
-                throw openStreamFailure
-            }
-        }
-
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func finish() -> [ASREvent] {
-            []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            []
-        }
-    }
-
-    private final class SilentCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-        private(set) var started = false
-        private(set) var stopped = false
-
-        func start() async throws {
-            started = true
-        }
-
-        func stop() {
-            stopped = true
-        }
-
-        func pause() async {}
-
-        func resume() async throws {}
-    }
-
     private func makeController(
         build: @escaping @Sendable (URL?, Bool) -> ASREngineBuild
-    ) -> (controller: SessionController, capture: SilentCapture) {
-        let capture = SilentCapture()
+    ) -> (controller: SessionController, capture: ScriptedCapture) {
+        let capture = ScriptedCapture()
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(),
             translationQueue: TranslationQueue(),
@@ -98,7 +34,7 @@ struct SessionControllerEngineBuildTests {
     @Test("a mock that stands in for a native failure carries the reason to the caller")
     func mockFallbackCarriesFailure() async throws {
         let failure = ASREngineError.runtimeNotFound("dlopen: built for a newer macOS")
-        let engine = SilentASREngine(isMock: true)
+        let engine = ScriptedASREngine(isMock: true)
         let (controller, _) = makeController { _, _ in
             ASREngineBuild(engine: engine, failure: failure)
         }
@@ -162,7 +98,7 @@ struct SessionControllerEngineBuildTests {
     @Test("an engine that fails to prepare reports the reason through the unavailable channel")
     func prepareFailureReportsEngineFailure() async {
         let failure = ASREngineError.createFailed("model load failed")
-        let engine = SilentASREngine(isMock: false, prepareFailure: failure)
+        let engine = ScriptedASREngine(prepareError: failure, isMock: false)
         let (controller, capture) = makeController { _, _ in
             ASREngineBuild(engine: engine)
         }
@@ -182,7 +118,7 @@ struct SessionControllerEngineBuildTests {
     @Test("an engine that fails to open its stream reports the reason too")
     func openStreamFailureReportsEngineFailure() async {
         let failure = ASREngineError.createFailed("stream open failed")
-        let engine = SilentASREngine(isMock: false, openStreamFailure: failure)
+        let engine = ScriptedASREngine(openStreamError: failure, isMock: false)
         let (controller, capture) = makeController { _, _ in
             ASREngineBuild(engine: engine)
         }

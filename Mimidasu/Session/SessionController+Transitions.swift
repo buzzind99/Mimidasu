@@ -27,17 +27,9 @@ extension SessionController {
     /// silence. Throws when the rig is gone or the HAL refuses the restart —
     /// the owner then falls back to the capture-lost rebuild flow.
     func resume() async throws {
-        let outcome = TransitionOutcome()
-        let task = enqueue { controller in
-            do {
-                try await controller.performResume()
-                outcome.result = .success(())
-            } catch {
-                outcome.result = .failure(error)
-            }
+        try await enqueueThrowing { controller in
+            try await controller.performResume()
         }
-        await task.value
-        try outcome.result?.get()
     }
 
     /// Rebuilds the capture stream mid-session after the source died — the
@@ -46,17 +38,9 @@ extension SessionController {
     /// and `onSessionBegin` does not re-fire). A no-op without a live engine
     /// (the session is already down) or once a stop owns the teardown.
     func restartCapture() async throws {
-        let outcome = TransitionOutcome()
-        let task = enqueue { controller in
-            do {
-                try await controller.performRestartCapture()
-                outcome.result = .success(())
-            } catch {
-                outcome.result = .failure(error)
-            }
+        try await enqueueThrowing { controller in
+            try await controller.performRestartCapture()
         }
-        await task.value
-        try outcome.result?.get()
     }
 
     /// Tears the session down, ordered so pending translations finish first:
@@ -84,6 +68,25 @@ extension SessionController {
     /// behind an airborne pause flush.
     func awaitPauseCompletion() async {
         await pauseCompletedTask?.value
+    }
+
+    /// Enqueues a throwing transition and rethrows its outcome on the
+    /// caller: the queued operation writes its result into an outcome box,
+    /// and the caller reads it back once the task completes.
+    private func enqueueThrowing(
+        _ operation: @escaping @MainActor (SessionController) async throws -> Void
+    ) async throws {
+        let outcome = TransitionOutcome()
+        let task = enqueue { controller in
+            do {
+                try await operation(controller)
+                outcome.result = .success(())
+            } catch {
+                outcome.result = .failure(error)
+            }
+        }
+        await task.value
+        try outcome.result?.get()
     }
 
     /// The queue primitive: captures the current tail, then appends an

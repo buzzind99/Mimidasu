@@ -37,7 +37,7 @@ struct SentenceTranslation: Equatable, Codable, Sendable {
 /// ASR streaming events delivered from the ASR queue.
 enum ASREvent: Sendable {
     case partial(text: String)
-    case final(text: String, startSample: Int, endSample: Int, lang: String)
+    case final(text: String, startSample: Int, endSample: Int)
 }
 
 /// A complete session row: sentence + its (possibly empty) translations.
@@ -114,7 +114,7 @@ struct SessionMetadata: Equatable, Codable {
 }
 
 enum SessionClock {
-    static let sampleRate: Double = 16000
+    static let sampleRate: Double = AudioSpec.sampleRate
 
     static func seconds(_ sample: Int) -> Double {
         Double(sample) / sampleRate
@@ -122,14 +122,7 @@ enum SessionClock {
 
     /// Formats session-relative seconds as `HH:MM:SS` (or `MM:SS` under 1 h).
     static func timestamp(_ seconds: Double) -> String {
-        let total = Int(max(0, seconds.rounded(.down)))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
+        DurationText.padded(seconds: Int(max(0, seconds.rounded(.down))))
     }
 }
 

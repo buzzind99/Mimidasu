@@ -27,19 +27,10 @@ struct SentenceBufferTests {
 
     // MARK: - Helpers
 
-    /// Captures emitted sentences so each test asserts on real outputs.
-    private final class SentenceSink {
-        private(set) var sentences: [Sentence] = []
-
-        func receive(_ sentence: Sentence) {
-            sentences.append(sentence)
-        }
-    }
-
     private func makeSUT() -> (buffer: SentenceBuffer, sink: SentenceSink) {
         let sink = SentenceSink()
         let buffer = SentenceBuffer()
-        buffer.onSentence = { sentence in sink.receive(sentence) }
+        buffer.onSentence = { sentence in sink.record(sentence) }
         return (buffer, sink)
     }
 
@@ -55,7 +46,7 @@ struct SentenceBufferTests {
         )
 
         #expect(
-            sink.sentences == [
+            sink.all == [
                 Sentence(index: 0, startS: 2.0, endS: 4.0, lang: "ja", text: punctuatedFinal)
             ]
         )
@@ -67,7 +58,7 @@ struct SentenceBufferTests {
 
         buffer.append(finalText: shortFinal, startSample: 0, endSample: oneSecondInSamples)
 
-        #expect(sink.sentences.map(\.text) == [shortFinal])
+        #expect(sink.all.map(\.text) == [shortFinal])
     }
 
     @Test("emits each final as its own sentence with its own span")
@@ -80,9 +71,9 @@ struct SentenceBufferTests {
             endSample: twoSecondsInSamples
         )
 
-        #expect(sink.sentences.map(\.index) == [0, 1])
-        #expect(sink.sentences.map(\.startS) == [0.0, 1.0])
-        #expect(sink.sentences.map(\.endS) == [1.0, 2.0])
+        #expect(sink.all.map(\.index) == [0, 1])
+        #expect(sink.all.map(\.startS) == [0.0, 1.0])
+        #expect(sink.all.map(\.endS) == [1.0, 2.0])
     }
 
     @Test("does not merge two finals that arrive back to back")
@@ -95,7 +86,7 @@ struct SentenceBufferTests {
             endSample: twoSecondsInSamples
         )
 
-        #expect(sink.sentences.map(\.text) == [shortFinal, unpunctuatedFinal])
+        #expect(sink.all.map(\.text) == [shortFinal, unpunctuatedFinal])
     }
 
     // MARK: - No text-side splits
@@ -108,7 +99,7 @@ struct SentenceBufferTests {
             finalText: clauseRichFinal, startSample: 0, endSample: fourSecondsInSamples
         )
 
-        #expect(sink.sentences.map(\.text) == [clauseRichFinal])
+        #expect(sink.all.map(\.text) == [clauseRichFinal])
     }
 
     @Test("never splits a final at an inner sentence end")
@@ -119,7 +110,7 @@ struct SentenceBufferTests {
             finalText: multiSentenceFinal, startSample: 0, endSample: fourSecondsInSamples
         )
 
-        #expect(sink.sentences.map(\.text) == [multiSentenceFinal])
+        #expect(sink.all.map(\.text) == [multiSentenceFinal])
     }
 
     // MARK: - Content gate
@@ -132,7 +123,7 @@ struct SentenceBufferTests {
             finalText: "  \(shortFinal)\n", startSample: 0, endSample: oneSecondInSamples
         )
 
-        #expect(sink.sentences.map(\.text) == [shortFinal])
+        #expect(sink.all.map(\.text) == [shortFinal])
     }
 
     @Test("emits nothing for an empty final", arguments: ["", " ", " \n\t"])
@@ -141,7 +132,7 @@ struct SentenceBufferTests {
 
         buffer.append(finalText: finalText, startSample: 0, endSample: oneSecondInSamples)
 
-        #expect(sink.sentences.isEmpty)
+        #expect(sink.all.isEmpty)
     }
 
     @Test("emits nothing for a symbol-only final")
@@ -150,7 +141,7 @@ struct SentenceBufferTests {
 
         buffer.append(finalText: symbolOnlyFinal, startSample: 0, endSample: oneSecondInSamples)
 
-        #expect(sink.sentences.isEmpty)
+        #expect(sink.all.isEmpty)
     }
 
     @Test("emits nothing for a final made only of kana-block marks", arguments: [
@@ -163,7 +154,7 @@ struct SentenceBufferTests {
 
         buffer.append(finalText: finalText, startSample: 0, endSample: oneSecondInSamples)
 
-        #expect(sink.sentences.isEmpty)
+        #expect(sink.all.isEmpty)
     }
 
     @Test("does not consume an index for an empty final")
@@ -175,7 +166,7 @@ struct SentenceBufferTests {
             finalText: shortFinal, startSample: oneSecondInSamples, endSample: twoSecondsInSamples
         )
 
-        #expect(sink.sentences.map(\.index) == [0])
+        #expect(sink.all.map(\.index) == [0])
     }
 
     @Test("advances the index only for emitted sentences")
@@ -195,7 +186,7 @@ struct SentenceBufferTests {
             endSample: 4 * oneSecondInSamples
         )
 
-        #expect(sink.sentences.map(\.index) == [0, 1])
+        #expect(sink.all.map(\.index) == [0, 1])
     }
 
     // MARK: - Span
@@ -209,7 +200,7 @@ struct SentenceBufferTests {
             endSample: twoSecondsInSamples
         )
 
-        #expect(sink.sentences.first?.endS == 4.0)
+        #expect(sink.all.first?.endS == 4.0)
     }
 
     @Test("japanese-script finals count as content", arguments: [
@@ -223,6 +214,6 @@ struct SentenceBufferTests {
 
         buffer.append(finalText: finalText, startSample: 0, endSample: oneSecondInSamples)
 
-        #expect(sink.sentences.map(\.text) == [finalText])
+        #expect(sink.all.map(\.text) == [finalText])
     }
 }

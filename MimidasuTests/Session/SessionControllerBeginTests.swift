@@ -18,91 +18,6 @@ struct SessionControllerBeginTests {
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")
     private let sessionModelID = "test-model-GGUF"
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let log: CallLog
-        private let lock = NSLock()
-        private var prepareError: ASREngineError?
-        private let openStreamError: ASREngineError?
-
-        init(log: CallLog, prepareError: ASREngineError? = nil, openStreamError: ASREngineError? = nil) {
-            self.log = log
-            self.prepareError = prepareError
-            self.openStreamError = openStreamError
-        }
-
-        func clearPrepareError() {
-            lock.withLock { prepareError = nil }
-        }
-
-        func prepare() throws(ASREngineError) {
-            log.record("engine.prepare")
-            let error = lock.withLock { prepareError }
-            if let error {
-                throw error
-            }
-        }
-
-        func openStream() throws(ASREngineError) {
-            log.record("engine.openStream")
-            if let openStreamError {
-                throw openStreamError
-            }
-        }
-
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func finish() -> [ASREvent] {
-            log.record("engine.finish")
-            return []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            log.record("engine.flushUtterance")
-            return []
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-        /// When set, `start()` parks on this gate instead of returning.
-        var startGate: StartGate?
-
-        private let log: CallLog
-
-        init(log: CallLog) {
-            self.log = log
-        }
-
-        func start() async throws {
-            log.record("capture.start")
-            if let startGate {
-                await startGate.wait()
-            }
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-        }
-    }
-
     private struct SUT {
         let controller: SessionController
         let engine: ScriptedASREngine
@@ -172,7 +87,7 @@ struct SessionControllerBeginTests {
     @Test("a stop during begin cancels the start and the session winds down to idle")
     func stopDuringBeginCancelsStart() async throws {
         let sut = makeSUT()
-        let gate = StartGate()
+        let gate = AsyncGate()
         sut.capture.startGate = gate
 
         let beginTask = Task {
@@ -241,52 +156,5 @@ struct SessionControllerBeginTests {
             ],
             "the rollback did not poison the controller: the retry runs the happy path in order"
         )
-    }
-}
-
-/// Async gate that holds a capture `start()` until `open()`: the parked call
-/// suspends rather than blocking a thread, so the main actor stays free for
-/// the test to drive a concurrent stop. Once opened, later waits pass
-/// straight through; an aborted test still opens via `defer` so nothing
-/// parks forever.
-final class StartGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var enteredFlag = false
-    private var openFlag = false
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    var isEntered: Bool {
-        lock.withLock { enteredFlag }
-    }
-
-    func wait() async {
-        let alreadyOpen = lock.withLock { () -> Bool in
-            enteredFlag = true
-            return openFlag
-        }
-        if alreadyOpen {
-            return
-        }
-        await withCheckedContinuation { continuation in
-            let resumeNow: Bool = lock.withLock {
-                if openFlag {
-                    return true
-                }
-                self.continuation = continuation
-                return false
-            }
-            if resumeNow {
-                continuation.resume()
-            }
-        }
-    }
-
-    func open() {
-        let pending: CheckedContinuation<Void, Never>? = lock.withLock {
-            openFlag = true
-            defer { self.continuation = nil }
-            return self.continuation
-        }
-        pending?.resume()
     }
 }

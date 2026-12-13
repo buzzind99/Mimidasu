@@ -1,5 +1,15 @@
 import Foundation
-import Synchronization
+import OSLog
+
+private let sessionLog = Logger(subsystem: "mimidasu.app", category: "session")
+
+/// DEBUG-only diagnostic line for session control.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+        let message = message()
+        sessionLog.debug("\(message, privacy: .public)")
+    #endif
+}
 
 /// Owns the mechanics of a live capture → ASR session: engine lifecycle and
 /// warm-up scheduling, system-audio capture wiring, sentence emission, and
@@ -142,9 +152,7 @@ final class SessionController {
     func warmUpIfNeeded(modelURL: URL?) {
         guard warmUpEnabled(), let url = modelURL, warmedModelPath != url.path else { return }
         warmedModelPath = url.path
-        #if DEBUG
-            print("[warmup] preparing ASR engine in background")
-        #endif
+        debugLog("[warmup] preparing ASR engine in background")
         let makeEngine = makeEngine
         Task.detached(priority: .utility) {
             if let engine = makeEngine(url, false).engine {
@@ -197,10 +205,7 @@ final class SessionController {
         }
 
         onSessionBegin?()
-        live.partial = ""
-        latency.reset()
-        audioLevel.reset()
-        clearAudioStaging()
+        clearLiveSurfaces(resetLatency: true)
 
         let buffer = SentenceBuffer()
         buffer.onSentence = { [weak self] sentence in
@@ -226,7 +231,7 @@ final class SessionController {
             // UI must name the engine, not imply the capture rig broke.
             // Capture failures and cancellation keep their own paths.
             if let engineError = error as? ASREngineError {
-                print("[session] engine unavailable: \(engineError.localizedDescription)")
+                debugLog("[session] engine unavailable: \(engineError.localizedDescription)")
                 onEngineUnavailable?(engineError)
             }
             throw error
@@ -235,7 +240,7 @@ final class SessionController {
 
         sessionMetadata = SessionMetadata(
             startedAt: Date(),
-            sourceLang: "ja",
+            sourceLang: TargetLanguage.japaneseCode,
             targetLang: targetLang,
             model: engine.isMock ? "mock" : modelID,
             chunkMS: 160
@@ -267,10 +272,7 @@ final class SessionController {
         sessionMetadata = nil
         stopTimers()
         disarmNoAudioWatchdog()
-        live.partial = ""
-        latency.reset()
-        audioLevel.reset()
-        clearAudioStaging()
+        clearLiveSurfaces(resetLatency: true)
     }
 
     /// Builds, wires, and starts a new capture stream for `engine`. Shared
@@ -298,9 +300,7 @@ final class SessionController {
         disarmNoAudioWatchdog()
         clearAudioStaging()
 
-        #if DEBUG
-            print("[session] start: whole-system process-tap audio capture")
-        #endif
+        debugLog("[session] start: whole-system process-tap audio capture")
         try await capture.start()
     }
 
@@ -334,6 +334,19 @@ final class SessionController {
     private func clearAudioStaging() {
         meterHandoff.clear()
         audioPresence.clear()
+    }
+
+    /// Clears the live surfaces a session transition resets together: the
+    /// partial draft, optionally the latency estimate, the audio level, and
+    /// the staged chunk handoffs. The stop arm passes `resetLatency: false`
+    /// — the estimate stays as the last session left it.
+    private func clearLiveSurfaces(resetLatency: Bool) {
+        live.partial = ""
+        if resetLatency {
+            latency.reset()
+        }
+        audioLevel.reset()
+        clearAudioStaging()
     }
 
     /// The queued body of `restartCapture()`: rebuilds the capture stream
@@ -379,10 +392,7 @@ final class SessionController {
         for event in flushed {
             handleASREvent(event)
         }
-        live.partial = ""
-        latency.reset()
-        audioLevel.reset()
-        clearAudioStaging()
+        clearLiveSurfaces(resetLatency: true)
     }
 
     /// The queued body of `resume()`: restarts the IOProc stopped by
@@ -442,9 +452,7 @@ final class SessionController {
         // translation worker's tail remains.
         sentenceBuffer = nil
         _ = await translationQueue.drain(timeout: translationDrainTimeout)
-        live.partial = ""
-        audioLevel.reset()
-        clearAudioStaging()
+        clearLiveSurfaces(resetLatency: false)
     }
 
     // MARK: - Capture (ASR queue)
@@ -470,7 +478,7 @@ final class SessionController {
             debugIngressChunks += 1
             guard debugIngressChunks % 50 == 0 else { return }
             let rms = AudioLevels.rms(of: chunk.samples)
-            print(
+            debugLog(
                 "[capture] chunk #\(debugIngressChunks) rms=\(String(format: "%.6f", rms)) " +
                     "t=\(SessionClock.timestamp(SessionClock.seconds(chunk.startSample)))"
             )
@@ -529,9 +537,8 @@ final class SessionController {
         switch event {
         case let .partial(text):
             live.partial = text
-        case let .final(text, startSample, endSample, lang):
+        case let .final(text, startSample, endSample):
             live.partial = ""
-            _ = lang
             // Only Japanese-script finals become transcript sentences —
             // kana counts: the final re-decode often renders kanji words
             // as kana even when the partial showed kanji. Latin- or
@@ -541,71 +548,5 @@ final class SessionController {
                 finalText: text, startSample: startSample, endSample: endSample
             )
         }
-    }
-}
-
-/// Single-slot handoff for the sidebar AUDIO meter: `handleCaptureChunk`
-/// stages the chunk's RMS from the capture IO queue; the main-actor poll tick
-/// drains the latest value into `AudioLevelState`. `Mutex`-guarded — the slot
-/// only ever holds a `Float?`, so the critical sections stay sub-microsecond.
-/// `take()` leaves the slot empty: with no new chunks (source lost), the poll
-/// tick simply doesn't re-publish and the meter freezes at its last level
-/// until `clear()`.
-private final class MeterHandoff: Sendable {
-    private let slot = Mutex<Float?>(nil)
-
-    func stage(_ rms: Float) {
-        slot.withLock { value in value = rms }
-    }
-
-    func take() -> Float? {
-        slot.withLock { value -> Float? in
-            let latest = value
-            value = nil
-            return latest
-        }
-    }
-
-    func clear() {
-        slot.withLock { value in value = nil }
-    }
-}
-
-/// Sticky audio-presence latch fed by the same chunk RMS as `MeterHandoff`:
-/// `heardAudio` latches once any chunk rises above
-/// `AudioLevels.silenceFloorRMS` and only `clear()` resets it. The no-audio
-/// watchdog reads it to tell a denied/muted capture (silent or no chunks)
-/// from a live one. `consumeFirstAudible()` is the one-shot counterpart the
-/// poll tick uses to surface `onAudioDetected` exactly once per capture.
-private final class AudioPresenceHandoff: Sendable {
-    private struct State {
-        var heardAudio = false
-        var notifiedAudible = false
-    }
-
-    private let slot = Mutex(State())
-
-    func observe(_ rms: Float) {
-        guard rms > AudioLevels.silenceFloorRMS else { return }
-        slot.withLock { value in value.heardAudio = true }
-    }
-
-    /// Sticky: true once any observed chunk has carried signal above the floor.
-    func hasHeardAudio() -> Bool {
-        slot.withLock { value in value.heardAudio }
-    }
-
-    /// One-shot: true on the first call after an audible chunk, false
-    /// thereafter (and until `clear()`).
-    func consumeFirstAudible() -> Bool {
-        slot.withLock { value -> Bool in
-            guard value.heardAudio, !value.notifiedAudible else { return false }
-            value.notifiedAudible = true
-            return true
-        }
-    }
-
-    func clear() {
-        slot.withLock { value in value = State() }
     }
 }

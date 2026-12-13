@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Synchronization
 import Testing
 
 /// Tests `SessionController`'s serial transition queue: pause / resume /
@@ -19,20 +20,22 @@ struct SessionControllerTransitionsTests {
     /// call builds the session, the second (a restart) gets the `rebuilt`
     /// capture whose `start` can be parked.
     private func makeSUT(
-        pauseGate: PermitGate? = nil,
-        resumeGate: PermitGate? = nil,
-        rebuiltStartGate: PermitGate? = nil,
+        pauseGate: CountingGate? = nil,
+        resumeGate: CountingGate? = nil,
+        rebuiltStartGate: CountingGate? = nil,
         silenceGracePeriod: Duration = SessionController.noAudioWarningDelay,
         flush: [ASREvent] = [],
         finish: [ASREvent] = []
     ) -> TransitionSUT {
         let log = CallLog()
-        let engine = TransitionScriptedEngine(log: log, flush: flush, finish: finish)
-        let capture = TransitionScriptedCapture(
-            log: log, name: "capture", pauseGate: pauseGate, resumeGate: resumeGate
+        let engine = ScriptedASREngine(log: log, finish: finish, flush: flush, logPrepare: false, logOpenStream: false)
+        let capture = ScriptedCapture(
+            log: log, name: "capture", pauseGate: pauseGate, resumeGate: resumeGate,
+            logReturned: true
         )
-        let rebuilt = TransitionScriptedCapture(
-            log: log, name: "rebuilt", startGate: rebuiltStartGate
+        let rebuilt = ScriptedCapture(
+            log: log, name: "rebuilt", startPermitGate: rebuiltStartGate,
+            logReturned: true
         )
         var available = [capture, rebuilt]
         let sentences = SentenceSink()
@@ -57,14 +60,14 @@ struct SessionControllerTransitionsTests {
 
     @Test("a stop while the capture pause is airborne waits and skips the flush")
     func stopWhilePauseCaptureAirborneWaitsAndSkipsFlush() async throws {
-        let gate = PermitGate()
+        let gate = CountingGate()
         // Registered before the gate wait: an aborted test still releases the
         // park, so a suspended transition cannot linger.
         defer { gate.release() }
         let sut = makeSUT(
             pauseGate: gate,
-            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")],
-            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000, lang: "ja")]
+            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)],
+            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000)]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -100,14 +103,14 @@ struct SessionControllerTransitionsTests {
 
     @Test("a stop while the resume is airborne waits for the resume then stops")
     func stopWhileResumeAirborneWaitsForResumeThenStops() async throws {
-        let gate = PermitGate()
+        let gate = CountingGate()
         // Registered before the gate wait: an aborted test still releases the
         // park, so a suspended transition cannot linger.
         defer { gate.release() }
         let sut = makeSUT(
             resumeGate: gate,
             silenceGracePeriod: .milliseconds(20),
-            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000, lang: "ja")]
+            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000)]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
         await sut.controller.pause()
@@ -143,13 +146,13 @@ struct SessionControllerTransitionsTests {
 
     @Test("a stop during the restart waits then stops the rebuilt capture")
     func stopDuringRestartWaitsThenStopsRebuiltCapture() async throws {
-        let gate = PermitGate()
+        let gate = CountingGate()
         // Registered before the gate wait: an aborted test still releases the
         // park, so a suspended transition cannot linger.
         defer { gate.release() }
         let sut = makeSUT(
             rebuiltStartGate: gate,
-            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000, lang: "ja")]
+            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000)]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -183,11 +186,11 @@ struct SessionControllerTransitionsTests {
     @Test("concurrent stops tear the session down once")
     func concurrentStopsTearDownOnce() async throws {
         let sut = makeSUT(
-            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")],
-            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000, lang: "ja")]
+            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)],
+            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000)]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
-        let park = FlushPark()
+        let park = SyncPark()
         sut.engine.finishPark = park
 
         let firstStop = Task { await sut.controller.stop() }
@@ -224,9 +227,9 @@ struct SessionControllerTransitionsTests {
     @Test("a second pause while the flush is airborne decodes once")
     func doublePauseWhileFlushAirborneFlushesOnce() async throws {
         let sut = makeSUT(
-            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")]
+            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)]
         )
-        let park = FlushPark()
+        let park = SyncPark()
         sut.engine.flushPark = park
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -249,8 +252,8 @@ struct SessionControllerTransitionsTests {
     @Test("a stop from paused still delivers the finish final")
     func stopFromPausedStillDeliversFinishFinal() async throws {
         let sut = makeSUT(
-            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")],
-            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000, lang: "ja")]
+            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)],
+            finish: [.final(text: finishTailSentence, startSample: 0, endSample: 32000)]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -269,115 +272,22 @@ struct SessionControllerTransitionsTests {
     }
 }
 
-private struct TransitionSUT {
-    let controller: SessionController
-    let engine: TransitionScriptedEngine
-    let log: CallLog
-    var sentences: () -> [Sentence]
-}
-
-private final class TransitionScriptedEngine: ASREngine, @unchecked Sendable {
-    let isMock = true
-    var onEngineError: ((String) -> Void)?
-    var processedSamples = 0
-    var pushedSamples = 0
-
-    private let log: CallLog
-    private let flushScript: [ASREvent]
-    private let finishScript: [ASREvent]
-    /// Set by a race test: the call parks until `open()`.
-    var flushPark: FlushPark?
-    var finishPark: FlushPark?
-
-    init(log: CallLog, flush: [ASREvent] = [], finish: [ASREvent] = []) {
-        self.log = log
-        flushScript = flush
-        finishScript = finish
-    }
-
-    func prepare() {}
-
-    func openStream() {}
-
-    func push(_ samples: [Float]) {}
-
-    func poll() -> ASREvent? {
-        nil
-    }
-
-    func finish() -> [ASREvent] {
-        log.record("engine.finish")
-        finishPark?.park()
-        return finishScript
-    }
-
-    func flushUtterance() -> [ASREvent] {
-        log.record("engine.flushUtterance")
-        flushPark?.park()
-        return flushScript
-    }
-}
-
-private final class TransitionScriptedCapture: AudioCapturing, @unchecked Sendable {
-    var onChunk: ((AudioChunk) -> Void)?
-    var onIOError: ((CaptureError) -> Void)?
-
-    let name: String
-    private let log: CallLog
-    private let pauseGate: PermitGate?
-    private let resumeGate: PermitGate?
-    private let startGate: PermitGate?
-
-    init(
-        log: CallLog, name: String,
-        pauseGate: PermitGate? = nil, resumeGate: PermitGate? = nil,
-        startGate: PermitGate? = nil
-    ) {
-        self.log = log
-        self.name = name
-        self.pauseGate = pauseGate
-        self.resumeGate = resumeGate
-        self.startGate = startGate
-    }
-
-    func start() async throws {
-        log.record("\(name).start")
-        if let startGate {
-            await startGate.acquire()
-        }
-        log.record("\(name).startReturned")
-    }
-
-    func stop() {
-        log.record("\(name).stop")
-    }
-
-    func pause() async {
-        log.record("\(name).pause")
-        if let pauseGate {
-            await pauseGate.acquire()
-        }
-        log.record("\(name).pauseReturned")
-    }
-
-    func resume() async throws {
-        log.record("\(name).resume")
-        if let resumeGate {
-            await resumeGate.acquire()
-        }
-        log.record("\(name).resumeReturned")
-    }
-}
-
+/// Thread-safe latch for the no-audio warning callback.
 private final class TransitionWarningFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
+    private let state = Mutex(false)
 
     func fire() {
-        lock.withLock { value = true }
+        state.withLock { current in current = true }
     }
 
     var fired: Bool {
-        lock.withLock { value }
+        state.withLock { current in current }
     }
+}
+
+private struct TransitionSUT {
+    let controller: SessionController
+    let engine: ScriptedASREngine
+    let log: CallLog
+    var sentences: () -> [Sentence]
 }

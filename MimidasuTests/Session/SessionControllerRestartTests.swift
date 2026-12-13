@@ -18,113 +18,6 @@ struct SessionControllerRestartTests {
     private let sessionModelID = "test-model-GGUF"
     private let captureFailureDetail = "boom"
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let log: CallLog
-        private let lock = NSLock()
-        private var pushedChunks: [[Float]] = []
-
-        init(log: CallLog) {
-            self.log = log
-        }
-
-        func prepare() {
-            log.record("engine.prepare")
-        }
-
-        func openStream() {
-            log.record("engine.openStream")
-        }
-
-        func push(_ samples: [Float]) {
-            lock.withLock { pushedChunks.append(samples) }
-        }
-
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func finish() -> [ASREvent] {
-            log.record("engine.finish")
-            return []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            log.record("engine.flushUtterance")
-            return []
-        }
-
-        var allPushedChunks: [[Float]] {
-            lock.withLock { pushedChunks }
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        private let log: CallLog
-
-        init(log: CallLog) {
-            self.log = log
-        }
-
-        func start() async throws {
-            log.record("capture.start")
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-        }
-    }
-
-    /// A capture that starts fine once, then fails (the source died and will
-    /// not come back without a fix).
-    private final class FlakyCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        private let log: CallLog
-        private let lock = NSLock()
-        private var starts = 0
-
-        init(log: CallLog) {
-            self.log = log
-        }
-
-        func start() async throws {
-            let attempt = lock.withLock { starts += 1; return starts }
-            log.record("capture.start#\(attempt)")
-            if attempt > 1 {
-                throw CaptureError.setupFailed("boom")
-            }
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-        }
-    }
-
     private struct SUT {
         let controller: SessionController
         let engine: ScriptedASREngine
@@ -189,7 +82,7 @@ struct SessionControllerRestartTests {
     @Test("restartCapture rethrows a capture start failure after fencing the dead stream")
     func restartCaptureFailureThrows() async throws {
         let log = CallLog()
-        let capture = FlakyCapture(log: log)
+        let capture = ScriptedCapture(log: log, restartStartError: CaptureError.setupFailed(captureFailureDetail), numberStarts: true)
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, allowMock in

@@ -25,7 +25,7 @@ final class SentenceBuffer {
             index: nextIndex,
             startS: SessionClock.seconds(startSample),
             endS: SessionClock.seconds(max(endSample, startSample)),
-            lang: "ja",
+            lang: TargetLanguage.japaneseCode,
             text: trimmed
         )
         nextIndex += 1

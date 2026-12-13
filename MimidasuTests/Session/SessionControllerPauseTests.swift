@@ -18,83 +18,6 @@ struct SessionControllerPauseTests {
 
     private let flushTailSentence = "終わりです"
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let log: CallLog
-        private let flushScript: [ASREvent]
-        private var pollScript: [ASREvent]
-        /// Set by a race test: `flushUtterance` parks until `open()`.
-        var flushPark: FlushPark?
-
-        init(log: CallLog, flush: [ASREvent] = [], poll: [ASREvent] = []) {
-            self.log = log
-            flushScript = flush
-            pollScript = poll
-        }
-
-        func prepare() {
-            log.record("engine.prepare")
-        }
-
-        func openStream() {
-            log.record("engine.openStream")
-        }
-
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            guard !pollScript.isEmpty else { return nil }
-            return pollScript.removeFirst()
-        }
-
-        func finish() -> [ASREvent] {
-            log.record("engine.finish")
-            return []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            log.record("engine.flushUtterance")
-            flushPark?.park()
-            return flushScript
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        private let log: CallLog
-        private let resumeError: (any Error)?
-
-        init(log: CallLog, resumeError: (any Error)? = nil) {
-            self.log = log
-            self.resumeError = resumeError
-        }
-
-        func start() async throws {
-            log.record("capture.start")
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-            if let resumeError {
-                throw resumeError
-            }
-        }
-    }
-
     private struct SUT {
         let controller: SessionController
         let live: LivePartialState
@@ -116,7 +39,7 @@ struct SessionControllerPauseTests {
         let live = LivePartialState()
         let latency = LatencyState()
         let audioLevel = AudioLevelState()
-        let engine = ScriptedASREngine(log: log, flush: flush, poll: poll)
+        let engine = ScriptedASREngine(log: log, poll: poll, flush: flush)
         let capture = ScriptedCapture(log: log, resumeError: resumeError)
         let sentences = SentenceSink()
         let controller = SessionController(
@@ -150,7 +73,7 @@ struct SessionControllerPauseTests {
     @Test("the flushed final lands as a sentence")
     func pauseFlushesOpenUtteranceIntoSentence() async throws {
         let sut = makeSUT(flush: [
-            .final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: flushTailSentence, startSample: 0, endSample: 16000)
         ])
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -163,10 +86,10 @@ struct SessionControllerPauseTests {
     func pauseFlushKeepsIndexesContinuous() async throws {
         let sut = makeSUT(
             flush: [
-                .final(text: flushTailSentence, startSample: 16000, endSample: 32000, lang: "ja")
+                .final(text: flushTailSentence, startSample: 16000, endSample: 32000)
             ],
             poll: [
-                .final(text: "最初です", startSample: 0, endSample: 16000, lang: "ja")
+                .final(text: "最初です", startSample: 0, endSample: 16000)
             ]
         )
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
@@ -254,7 +177,7 @@ struct SessionControllerPauseTests {
     @Test("stop after pause tears down without a second flush decode")
     func stopAfterPauseTearsDown() async throws {
         let sut = makeSUT(flush: [
-            .final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: flushTailSentence, startSample: 0, endSample: 16000)
         ])
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
         await sut.controller.pause()
@@ -269,9 +192,9 @@ struct SessionControllerPauseTests {
     @Test("a stop racing the airborne pause flush still delivers the flushed final")
     func stopRacingAirborneFlushDeliversFinal() async throws {
         let sut = makeSUT(flush: [
-            .final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: flushTailSentence, startSample: 0, endSample: 16000)
         ])
-        let park = FlushPark()
+        let park = SyncPark()
         sut.engine.flushPark = park
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -319,9 +242,9 @@ struct SessionControllerPauseTests {
     @Test("a second pause while the flush is airborne does not decode twice")
     func doublePauseWhileFlushAirborneFlushesOnce() async throws {
         let sut = makeSUT(flush: [
-            .final(text: flushTailSentence, startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: flushTailSentence, startSample: 0, endSample: 16000)
         ])
-        let park = FlushPark()
+        let park = SyncPark()
         sut.engine.flushPark = park
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
 
@@ -352,44 +275,5 @@ struct SessionControllerPauseTests {
         var fired: Bool {
             lock.withLock { value }
         }
-    }
-}
-
-/// A one-shot park for a scripted engine's flush/finish: `park()` marks the
-/// call entered and blocks until `open()`. Calls after the open pass straight
-/// through, so a regression that flushes twice cannot hang the suite; the
-/// wait is bounded so one that never opens surfaces as a failure, not a wedge.
-/// Shared with the channel suite, which parks the same engine calls.
-final class FlushPark: @unchecked Sendable {
-    private let condition = NSCondition()
-    private var enteredValue = false
-    private var openValue = false
-    private var calls = 0
-
-    var isEntered: Bool {
-        condition.withLock { enteredValue }
-    }
-
-    var callCount: Int {
-        condition.withLock { calls }
-    }
-
-    func park() {
-        condition.lock()
-        defer { condition.unlock() }
-        calls += 1
-        enteredValue = true
-        condition.broadcast()
-        let deadline = Date().addingTimeInterval(10)
-        while !openValue {
-            guard condition.wait(until: deadline) else { break }
-        }
-    }
-
-    func open() {
-        condition.lock()
-        openValue = true
-        condition.broadcast()
-        condition.unlock()
     }
 }

@@ -22,38 +22,6 @@ struct SessionControllerNoAudioTests {
 
     // MARK: - Fakes
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        func prepare() {}
-        func openStream() {}
-        func push(_ samples: [Float]) {}
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func finish() -> [ASREvent] {
-            []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            []
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        func start() async throws {}
-        func stop() {}
-        func pause() async {}
-        func resume() async throws {}
-    }
-
     private struct SUT {
         let controller: SessionController
         let capture: ScriptedCapture

@@ -14,59 +14,11 @@ struct SessionEngineChannelTests {
     // MARK: - Fixtures
 
     private let flushFinal = ASREvent.final(
-        text: "flush", startSample: 0, endSample: 16000, lang: "ja"
+        text: "flush", startSample: 0, endSample: 16000
     )
     private let finishFinal = ASREvent.final(
-        text: "finish", startSample: 16000, endSample: 32000, lang: "ja"
+        text: "finish", startSample: 16000, endSample: 32000
     )
-
-    private final class ScriptedEngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let flushScript: [ASREvent]
-        private let finishScript: [ASREvent]
-        private let lock = NSLock()
-        private var flushes = 0
-        private var finishes = 0
-        var flushPark: FlushPark?
-        var finishPark: FlushPark?
-
-        init(flush: [ASREvent] = [], finish: [ASREvent] = []) {
-            flushScript = flush
-            finishScript = finish
-        }
-
-        func prepare() {}
-        func openStream() {}
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            lock.withLock { flushes += 1 }
-            flushPark?.park()
-            return flushScript
-        }
-
-        func finish() -> [ASREvent] {
-            lock.withLock { finishes += 1 }
-            finishPark?.park()
-            return finishScript
-        }
-
-        var flushCount: Int {
-            lock.withLock { flushes }
-        }
-
-        var finishCount: Int {
-            lock.withLock { finishes }
-        }
-    }
 
     private func deliveredEvents(_ outcome: SessionEngineChannel.PauseOutcome) -> [ASREvent]? {
         guard case let .delivered(events) = outcome else { return nil }
@@ -87,7 +39,7 @@ struct SessionEngineChannelTests {
             switch event {
             case let .partial(text):
                 "partial:\(text)"
-            case let .final(text, _, _, _):
+            case let .final(text, _, _):
                 "final:\(text)"
             }
         }
@@ -97,7 +49,7 @@ struct SessionEngineChannelTests {
 
     @Test("a live pause flush delivers its events once")
     func pauseFlushDeliversOnceWhileLive() async {
-        let engine = ScriptedEngine(flush: [flushFinal])
+        let engine = ScriptedASREngine(flush: [flushFinal])
         let channel = SessionEngineChannel()
         channel.started()
 
@@ -109,7 +61,7 @@ struct SessionEngineChannelTests {
 
     @Test("a stop before the flush starts suppresses the pause flush")
     func stopBeforeFlushStartsSuppressesFlush() async {
-        let engine = ScriptedEngine(finish: [finishFinal])
+        let engine = ScriptedASREngine(finish: [finishFinal])
         let channel = SessionEngineChannel()
         channel.started()
         channel.requestStop()
@@ -124,8 +76,8 @@ struct SessionEngineChannelTests {
 
     @Test("a second pause while the flush is airborne flushes once")
     func doublePauseWhileFlushAirborneFlushesOnce() async throws {
-        let engine = ScriptedEngine(flush: [flushFinal])
-        let park = FlushPark()
+        let engine = ScriptedASREngine(flush: [flushFinal])
+        let park = SyncPark()
         engine.flushPark = park
         let channel = SessionEngineChannel()
         channel.started()
@@ -149,8 +101,8 @@ struct SessionEngineChannelTests {
 
     @Test("a stop during an airborne flush returns the flush then the finish")
     func stopDuringAirborneFlushReturnsFlushThenFinish() async throws {
-        let engine = ScriptedEngine(flush: [flushFinal], finish: [finishFinal])
-        let park = FlushPark()
+        let engine = ScriptedASREngine(finish: [finishFinal], flush: [flushFinal])
+        let park = SyncPark()
         engine.flushPark = park
         let channel = SessionEngineChannel()
         channel.started()
@@ -176,8 +128,8 @@ struct SessionEngineChannelTests {
 
     @Test("a second finish waits out the one-shot and returns no events")
     func doubleFinishIsOneShot() async throws {
-        let engine = ScriptedEngine(finish: [finishFinal])
-        let park = FlushPark()
+        let engine = ScriptedASREngine(finish: [finishFinal])
+        let park = SyncPark()
         engine.finishPark = park
         let channel = SessionEngineChannel()
         channel.started()
@@ -201,7 +153,7 @@ struct SessionEngineChannelTests {
 
     @Test("a pause after the finish is superseded")
     func pauseAfterFinishIsSuperseded() async {
-        let engine = ScriptedEngine(flush: [flushFinal], finish: [finishFinal])
+        let engine = ScriptedASREngine(finish: [finishFinal], flush: [flushFinal])
         let channel = SessionEngineChannel()
         channel.started()
 
@@ -216,7 +168,7 @@ struct SessionEngineChannelTests {
 
     @Test("reset then started opens the pause path again")
     func resetThenStartedAllowsPauseAgain() async {
-        let engine = ScriptedEngine(flush: [flushFinal])
+        let engine = ScriptedASREngine(flush: [flushFinal])
         let channel = SessionEngineChannel()
         channel.started()
         _ = await channel.pauseFlush(engine: engine)
@@ -231,7 +183,7 @@ struct SessionEngineChannelTests {
 
     @Test("markLive after a delivered pause allows a second pause")
     func markLiveAfterPauseAllowsSecondPause() async {
-        let engine = ScriptedEngine(flush: [flushFinal])
+        let engine = ScriptedASREngine(flush: [flushFinal])
         let channel = SessionEngineChannel()
         channel.started()
         _ = await channel.pauseFlush(engine: engine)

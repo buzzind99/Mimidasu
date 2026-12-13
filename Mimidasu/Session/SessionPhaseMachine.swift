@@ -68,11 +68,7 @@ struct SessionPhaseMachine: Sendable {
     /// the machine reads this predicate where it once spelled the same four
     /// cases out twice.
     static func isLiveOrStarting(_ phase: SessionPhase) -> Bool {
-        switch phase {
-        case .running, .sourceLost, .paused, .starting: true
-        case .needsModel, .idle, .stopping: false
-        case .failed: false
-        }
+        isLive(phase) || phase == .starting
     }
 
     /// The 5-case predicate: the 4-case one plus `.stopping`.
@@ -83,11 +79,7 @@ struct SessionPhaseMachine: Sendable {
     /// it down. `.stopping` counts — a session on its way out still holds the
     /// pane until the teardown lands.
     static func isLiveOrStopping(_ phase: SessionPhase) -> Bool {
-        switch phase {
-        case .running, .sourceLost, .paused, .starting, .stopping: true
-        case .needsModel, .idle: false
-        case .failed: false
-        }
+        isLiveOrStarting(phase) || phase == .stopping
     }
 
     /// The 3-case predicate over the machine's own phase.
