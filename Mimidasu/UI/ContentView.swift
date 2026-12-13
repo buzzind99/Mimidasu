@@ -190,15 +190,8 @@ struct ContentView: View {
         .archiveStartConfirmation(model, isPresented: $pendingArchiveStart)
         // The bulk archive translation's cloud disclosure: the intent slot is
         // shared with the settings sheet, each window presenting only its own
-        // intents (see `archiveDisclosure`).
-        .sheet(item: archiveDisclosure) { disclosure in
-            CloudDisclosureSheet(
-                intent: disclosure,
-                sentenceCount: disclosureSentenceCount(disclosure),
-                onConfirm: { model.confirmCloudDisclosure(disclosure) },
-                onDecline: { model.declineCloudDisclosure() }
-            )
-        }
+        // intents.
+        .cloudDisclosureSheet(model, presenter: .mainWindow)
         .onReceive(NotificationCenter.default.publisher(for: .mimidasuOpenArchiveWindow)) { _ in
             openWindow(id: ArchiveWindow.sceneID)
         }
@@ -212,38 +205,6 @@ struct ContentView: View {
     /// welcome window instead of the main shell's footprint.
     private var isOnboarding: Bool {
         model.phase == .needsModel
-    }
-
-    /// The shared disclosure slot, filtered to the main window's archive
-    /// bulk-run intent: the settings intents present in the Settings scene's
-    /// own sheet and the archive window presents its own intents, so this
-    /// one never sees them. Writing nil — the sheet's dismissal — declines
-    /// the held slot; decline is idempotent, so a dismissal after an
-    /// explicit Decline's clear changes nothing.
-    private var archiveDisclosure: Binding<PendingCloudDisclosure?> {
-        Binding(
-            get: {
-                guard let pending = model.providerAwaitingDisclosure,
-                      case .archiveTranslation(_, _, _, .mainWindow) = pending
-                else { return nil }
-                return pending
-            },
-            set: { newValue in
-                if newValue == nil {
-                    model.declineCloudDisclosure()
-                }
-            }
-        )
-    }
-
-    /// The sentences the intent's run would send — the disclosure body's
-    /// count line. Nil for the settings intents and the archive window's
-    /// intents (their copy carries none here).
-    private func disclosureSentenceCount(_ disclosure: PendingCloudDisclosure) -> Int? {
-        if case let .archiveTranslation(_, lang, _, .mainWindow) = disclosure {
-            return model.openArchiveLanguageSet?.sendCount(lang)
-        }
-        return nil
     }
 
     /// Files the un-star question the shared window-level alert presents. Both
