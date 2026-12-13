@@ -67,15 +67,16 @@ enum SessionExporter {
         precondition(format == .srt || format == .vtt)
         var out = format == .vtt ? "WEBVTT\n\n" : ""
         var cueIndex = 1
+        let formatTime: (Double) -> String = { seconds in
+            format == .srt ? Self.srtTime(seconds) : Self.vttTime(seconds)
+        }
         for entry in entries {
             // Cue body: one line per translation (append order); the JP
             // transcript never appears in a cue.
             let translations = entry.translations
             guard !translations.isEmpty else { continue }
-            let start = format == .srt
-                ? srtTime(entry.sentence.startS) : vttTime(entry.sentence.startS)
-            let end = format == .srt
-                ? srtTime(entry.sentence.endS) : vttTime(entry.sentence.endS)
+            let start = formatTime(entry.sentence.startS)
+            let end = formatTime(entry.sentence.endS)
             out += "\(cueIndex)\n"
             out += "\(start) --> \(end)\n"
             out += translations.map(\.text).joined(separator: "\n")
@@ -87,14 +88,19 @@ enum SessionExporter {
 
     /// SRT: `00:01:23,450` (comma ms delimiter).
     private static func srtTime(_ seconds: Double) -> String {
-        let c = components(seconds)
-        return String(format: "%02d:%02d:%02d,%03d", c.h, c.m, c.s, c.ms)
+        timeString(seconds, separator: ",")
     }
 
     /// VTT: `00:01:23.450` (dot ms delimiter).
     private static func vttTime(_ seconds: Double) -> String {
+        timeString(seconds, separator: ".")
+    }
+
+    /// The shared cue-time spelling; the formats differ only in the
+    /// millisecond separator.
+    private static func timeString(_ seconds: Double, separator: Character) -> String {
         let c = components(seconds)
-        return String(format: "%02d:%02d:%02d.%03d", c.h, c.m, c.s, c.ms)
+        return String(format: "%02d:%02d:%02d\(separator)%03d", c.h, c.m, c.s, c.ms)
     }
 
     private struct TimeComponents {
@@ -142,7 +148,7 @@ enum SessionExporter {
         }
         let session = JSONSession(
             startedAt: metadata?.startedAt ?? Date(),
-            sourceLang: metadata?.sourceLang ?? "ja",
+            sourceLang: metadata?.sourceLang ?? TargetLanguage.japaneseCode,
             targetLang: metadata?.targetLang ?? "en",
             model: metadata?.model,
             chunkMS: metadata?.chunkMS ?? 160
