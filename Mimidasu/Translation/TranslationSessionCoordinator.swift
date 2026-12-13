@@ -96,7 +96,7 @@ final class TranslationSessionCoordinator {
     /// The live engine's identity and attachment. Written only through the
     /// accessors below (activation, fallback latch — including the session
     /// begin's reset — and worker attach); read through
-    /// `AppModel.translationRuntime`. The queue's status is published
+    /// `AppModel.translationSession.runtime`. The queue's status is published
     /// separately — see `translationStatus`.
     private(set) var runtime = TranslationRuntime()
 

@@ -22,7 +22,7 @@ enum ConnectionTestResult: Equatable {
 @MainActor
 final class TranslationSettings {
     private(set) var selectedProvider: TranslationProvider {
-        didSet { defaults.set(selectedProvider.rawValue, forKey: Self.selectedKey) }
+        didSet { persist(selectedProvider.rawValue, forKey: Self.selectedKey) }
     }
 
     /// Per-provider chat-model override, stored trimmed. An empty string
@@ -38,7 +38,7 @@ final class TranslationSettings {
     /// True when the selected DeepL key came from the free tier (`:fx`
     /// suffix) — drives the "DeepL (Free)" label. Non-secret.
     private(set) var deeplIsFreeTier: Bool {
-        didSet { defaults.set(deeplIsFreeTier, forKey: Self.deeplFreeKey) }
+        didSet { persist(deeplIsFreeTier, forKey: Self.deeplFreeKey) }
     }
 
     /// The DeepL subscription tier behind the stored key. It stays unknown
@@ -53,19 +53,19 @@ final class TranslationSettings {
     /// as the raw BCP-47 code; unknown codes fall back to English on load.
     /// Restart-only: a new target applies at the next session start.
     private(set) var targetLanguage: TargetLanguage {
-        didSet { defaults.set(targetLanguage.code, forKey: Self.targetLanguageKey) }
+        didSet { persist(targetLanguage.code, forKey: Self.targetLanguageKey) }
     }
 
     /// Which engine the transcript row's re-translate button uses. Persisted;
     /// unknown raw values fall back to the session engine on load.
     private(set) var retranslateEngine: RetranslateEngine {
-        didSet { defaults.set(retranslateEngine.rawValue, forKey: Self.retranslateEngineKey) }
+        didSet { persist(retranslateEngine.rawValue, forKey: Self.retranslateEngineKey) }
     }
 
     /// Whether retried rows render their "· via <engine>" provenance marker.
     /// User-editable (the settings card binds it), persisted.
     var showsRetranslateMarker: Bool {
-        didSet { defaults.set(showsRetranslateMarker, forKey: Self.retranslateMarkerKey) }
+        didSet { persist(showsRetranslateMarker, forKey: Self.retranslateMarkerKey) }
     }
 
     /// Observed so views update on `removeKey`/`setTestResult`; dictionary
@@ -83,24 +83,23 @@ final class TranslationSettings {
     private static let targetLanguageKey = "translation.targetLanguage"
     private static let retranslateEngineKey = "translation.retranslateEngine"
     private static let retranslateMarkerKey = "translation.retranslateMarker"
-    private static func hasKeyKey(_ provider: TranslationProvider) -> String {
-        "translation.hasKey.\(provider.rawValue)"
+    /// The one per-provider defaults-key template: every per-provider
+    /// field persists under `translation.<kind>.<providerRawValue>`. The
+    /// kind strings are the persisted-key contract and must not change.
+    private static func key(_ kind: String, provider: TranslationProvider) -> String {
+        "translation.\(kind).\(provider.rawValue)"
     }
 
-    private static func keyHintKey(_ provider: TranslationProvider) -> String {
-        "translation.keyHint.\(provider.rawValue)"
+    /// Writes one non-secret value to defaults. The single funnel for
+    /// persisted settings writes outside `init` (where `self` is not yet
+    /// fully initialized), so a field's in-memory and persisted forms
+    /// cannot drift apart.
+    private func persist(_ value: String, forKey key: String) {
+        defaults.set(value, forKey: key)
     }
 
-    private static func testResultKey(_ provider: TranslationProvider) -> String {
-        "translation.testResult.\(provider.rawValue)"
-    }
-
-    private static func modelKey(_ provider: TranslationProvider) -> String {
-        "translation.model.\(provider.rawValue)"
-    }
-
-    private static func compatibleModeKey(_ provider: TranslationProvider) -> String {
-        "translation.compatibleMode.\(provider.rawValue)"
+    private func persist(_ value: Bool, forKey key: String) {
+        defaults.set(value, forKey: key)
     }
 
     /// - Parameters:
@@ -122,10 +121,10 @@ final class TranslationSettings {
         // One-time migration from the single OpenRouter model field: seed
         // the per-provider key, then drop the legacy key so later launches
         // never resurrect a stale value.
-        if defaults.object(forKey: Self.modelKey(.openrouter)) == nil,
+        if defaults.object(forKey: Self.key("model", provider: .openrouter)) == nil,
            let legacyModel = defaults.string(forKey: Self.legacyOpenRouterModelKey)
         {
-            defaults.set(legacyModel, forKey: Self.modelKey(.openrouter))
+            defaults.set(legacyModel, forKey: Self.key("model", provider: .openrouter))
             defaults.removeObject(forKey: Self.legacyOpenRouterModelKey)
         }
 
@@ -145,17 +144,17 @@ final class TranslationSettings {
         var loadedModels: [TranslationProvider: String] = [:]
         var loadedCompatibleModes: [TranslationProvider: String] = [:]
         for provider in TranslationProvider.allCases {
-            let stored = defaults.bool(forKey: Self.hasKeyKey(provider))
+            let stored = defaults.bool(forKey: Self.key("hasKey", provider: provider))
             // Cross-check the flag against the actual key store: a flag
             // without a key (or vice versa) degrades to the truth.
             hasKey[provider] = stored && self.keys.readKey(for: provider.rawValue) != nil
-            keyHints[provider] = defaults.string(forKey: Self.keyHintKey(provider))
-            if let raw = defaults.string(forKey: Self.testResultKey(provider)) {
+            keyHints[provider] = defaults.string(forKey: Self.key("keyHint", provider: provider))
+            if let raw = defaults.string(forKey: Self.key("testResult", provider: provider)) {
                 testResults[provider] = Self.decodeTestResult(raw)
             }
-            loadedModels[provider] = (defaults.string(forKey: Self.modelKey(provider)) ?? "")
+            loadedModels[provider] = (defaults.string(forKey: Self.key("model", provider: provider)) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let storedMode = defaults.string(forKey: Self.compatibleModeKey(provider)) {
+            if let storedMode = defaults.string(forKey: Self.key("compatibleMode", provider: provider)) {
                 loadedCompatibleModes[provider] = storedMode
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -182,7 +181,7 @@ final class TranslationSettings {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let previousEffective = effectiveModel(for: provider)
         models[provider] = trimmed
-        defaults.set(trimmed, forKey: Self.modelKey(provider))
+        persist(trimmed, forKey: Self.key("model", provider: provider))
         let newEffective = effectiveModel(for: provider)
         guard newEffective != previousEffective,
               compatibleModes[provider] != newEffective
@@ -211,7 +210,7 @@ final class TranslationSettings {
     func setCompatibleMode(for provider: TranslationProvider, model: String) {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
         compatibleModes[provider] = trimmed
-        defaults.set(trimmed, forKey: Self.compatibleModeKey(provider))
+        persist(trimmed, forKey: Self.key("compatibleMode", provider: provider))
     }
 
     /// Persists a downgrade discovered by a live engine. The engine may
@@ -231,7 +230,7 @@ final class TranslationSettings {
     /// Removes the provider's compatible-mode memory.
     func clearCompatibleMode(for provider: TranslationProvider) {
         compatibleModes[provider] = nil
-        defaults.removeObject(forKey: Self.compatibleModeKey(provider))
+        defaults.removeObject(forKey: Self.key("compatibleMode", provider: provider))
     }
 
     /// Removes the provider's compatible-mode memory only while it names
@@ -277,14 +276,14 @@ final class TranslationSettings {
         hasKey[provider] = true
         let suffix = key.suffix(4)
         keyHints[provider] = suffix.isEmpty ? nil : String(suffix)
-        defaults.set(true, forKey: Self.hasKeyKey(provider))
+        persist(true, forKey: Self.key("hasKey", provider: provider))
         if suffix.isEmpty {
-            defaults.removeObject(forKey: Self.keyHintKey(provider))
+            defaults.removeObject(forKey: Self.key("keyHint", provider: provider))
         } else {
-            defaults.set(String(suffix), forKey: Self.keyHintKey(provider))
+            persist(String(suffix), forKey: Self.key("keyHint", provider: provider))
         }
         if provider == .deepl {
-            deeplIsFreeTier = key.hasSuffix(":fx")
+            deeplIsFreeTier = DeepLEngine.isFreeTier(key)
         }
         // The new key starts unverified; its probe owns the configured status.
         setTestResult(nil, for: provider)
@@ -301,8 +300,8 @@ final class TranslationSettings {
         if provider == .deepl {
             deeplIsFreeTier = false
         }
-        defaults.set(false, forKey: Self.hasKeyKey(provider))
-        defaults.removeObject(forKey: Self.keyHintKey(provider))
+        persist(false, forKey: Self.key("hasKey", provider: provider))
+        defaults.removeObject(forKey: Self.key("keyHint", provider: provider))
         clearCompatibleMode(for: provider)
         setTestResult(nil, for: provider)
         if selectedProvider == provider {
@@ -348,9 +347,9 @@ final class TranslationSettings {
     func setTestResult(_ result: ConnectionTestResult?, for provider: TranslationProvider) {
         testResults[provider] = result
         if let raw = result.map(Self.encodeTestResult) {
-            defaults.set(raw, forKey: Self.testResultKey(provider))
+            persist(raw, forKey: Self.key("testResult", provider: provider))
         } else {
-            defaults.removeObject(forKey: Self.testResultKey(provider))
+            defaults.removeObject(forKey: Self.key("testResult", provider: provider))
         }
     }
 

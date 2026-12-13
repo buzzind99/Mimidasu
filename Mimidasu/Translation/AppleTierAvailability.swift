@@ -26,16 +26,14 @@ final class AppleTierAvailability {
     @ObservationIgnored private var sequence = 0
     @ObservationIgnored private let check: @Sendable (String) async -> Bool
 
-    /// One bound wait for a pair's landing.
-    private struct LandingWaiter {
+    /// What one bound wait for a pair's landing is parked on: the pair it
+    /// waits for, and whether a lane generation turn may cancel it.
+    private struct LandingWaiterMeta {
         let targetCode: String
         let laneOwned: Bool
-        let continuation: CheckedContinuation<ProbeLandingWait, Never>
     }
 
-    @ObservationIgnored private var landingWaiters: [Int: LandingWaiter] = [:]
-    @ObservationIgnored private var landingTimeouts: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var nextLandingWaiterID = 0
+    @ObservationIgnored private let landingWaiters = WaitRegistry<ProbeLandingWait, LandingWaiterMeta>()
 
     init(check: @escaping @Sendable (String) async -> Bool = AppleTierAvailability.check) {
         self.check = check
@@ -68,23 +66,15 @@ final class AppleTierAvailability {
     func land(installed: Bool, targetCode: String?) {
         probe = (installed, targetCode)
         guard let targetCode else { return }
-        let matching = landingWaiters.filter { entry in
-            entry.value.targetCode == targetCode
-        }.map(\.key)
-        for waiterID in matching {
-            finishLandingWaiter(waiterID, with: .landed)
-        }
+        landingWaiters.resumeAll(
+            matching: { meta in meta.targetCode == targetCode }, with: .landed
+        )
     }
 
     /// Cancels the probe waits a lane generation turn makes stale. The probe
     /// only gates lane deferrals, so every waiter is lane-owned today.
     func cancelLaneWaiters() {
-        let matching = landingWaiters.filter { entry in
-            entry.value.laneOwned
-        }.map(\.key)
-        for waiterID in matching {
-            finishLandingWaiter(waiterID, with: .cancelled)
-        }
+        landingWaiters.resumeAll(matching: { meta in meta.laneOwned }, with: .cancelled)
     }
 
     /// Drops an airborne probe without touching the landed evidence.
@@ -107,41 +97,12 @@ final class AppleTierAvailability {
         if probeLanded(for: targetCode) {
             return .landed
         }
-        let waiterID = nextLandingWaiterID
-        nextLandingWaiterID += 1
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                // No suspension exists between the landed check above and
-                // this registration, so the evidence cannot land in between.
-                landingWaiters[waiterID] = LandingWaiter(
-                    targetCode: targetCode, laneOwned: laneOwned,
-                    continuation: continuation
-                )
-                landingTimeouts[waiterID] = Task { [weak self] in
-                    guard let self else { return }
-                    do {
-                        try await Task.sleep(for: timeout)
-                    } catch {
-                        return
-                    }
-                    finishLandingWaiter(waiterID, with: .timedOut)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.finishLandingWaiter(waiterID, with: .cancelled)
-            }
-        }
-    }
-
-    /// Resumes one wait at most once; the record is removed before the
-    /// continuation is resumed, and everything runs on the main actor.
-    private func finishLandingWaiter(
-        _ waiterID: Int, with outcome: ProbeLandingWait
-    ) {
-        guard let waiter = landingWaiters.removeValue(forKey: waiterID) else { return }
-        landingTimeouts.removeValue(forKey: waiterID)?.cancel()
-        waiter.continuation.resume(returning: outcome)
+        // No suspension exists between the landed check above and this
+        // registration, so the evidence cannot land in between.
+        return await landingWaiters.wait(
+            timeout: timeout, timedOutOutcome: .timedOut, cancelledOutcome: .cancelled,
+            meta: LandingWaiterMeta(targetCode: targetCode, laneOwned: laneOwned)
+        )
     }
 
     // Pair-scoped evidence
@@ -181,22 +142,46 @@ final class AppleTierAvailability {
     /// other tier — including high fidelity with no evidence for the pair —
     /// passes through unchanged.
     func effectiveTier(_ tier: RetranslateEngine, targetCode: String) -> RetranslateEngine {
-        guard tier == .appleHighFidelity else { return tier }
-        guard Self.supportsStrategySelection else { return .appleFast }
-        return knownUnavailable(for: targetCode) ? .appleFast : tier
+        // The degrade is implemented once, on the kind; this spelling bridges
+        // through the selection's kind (external selections share their
+        // kind's raw value, so the way back is the raw-value lookup).
+        guard let kind = tier.kind else { return tier }
+        let effective = effectiveKind(kind, targetCode: targetCode)
+        return RetranslateEngine(rawValue: effective.rawValue) ?? tier
     }
 
-    /// The engine-kind spelling of `effectiveTier(_:targetCode:)`.
+    /// The engine-kind spelling of `effectiveTier(_:targetCode:)` — and the
+    /// one implementation of the degrade: both spellings route through here.
     func effectiveKind(_ kind: TranslationEngineKind, targetCode: String) -> TranslationEngineKind {
         guard kind == .appleHighFidelity else { return kind }
-        guard Self.supportsStrategySelection else { return .appleFast }
-        return knownUnavailable(for: targetCode) ? .appleFast : kind
+        guard Self.supportsStrategySelection, !knownUnavailable(for: targetCode) else {
+            return .appleFast
+        }
+        return kind
     }
 
     /// Applies the selected strategy where the API exists; no-op below 26.4.
     func applyPreferredStrategy(to config: inout TranslationSession.Configuration, highFidelity: Bool) {
         guard #available(macOS 26.4, *) else { return }
         config.preferredStrategy = highFidelity ? .highFidelity : .lowLatency
+    }
+
+    /// ja→`target` session configuration with the strategy applied
+    /// EXPLICITLY above the strategy API: the property's default follows the
+    /// SDK the app was built against, which would hand every session the
+    /// same model and return byte-identical text where a distinct lane
+    /// model is the point. Below the strategy API the config stays plain
+    /// (the session is the fast model by definition). The one builder for
+    /// the live session and both dedicated lane sessions.
+    func makeConfig(
+        target: String, highFidelity: Bool
+    ) -> TranslationSession.Configuration {
+        var config = TranslationSession.Configuration(
+            source: Locale.Language(identifier: TargetLanguage.japaneseCode),
+            target: Locale.Language(identifier: target)
+        )
+        applyPreferredStrategy(to: &config, highFidelity: highFidelity)
+        return config
     }
 
     /// The real probe: asks `LanguageAvailability` whether the
@@ -207,7 +192,7 @@ final class AppleTierAvailability {
         guard #available(macOS 26.4, *) else { return false }
         let availability = LanguageAvailability(preferredStrategy: .highFidelity)
         let status = await availability.status(
-            from: Locale.Language(identifier: "ja"),
+            from: Locale.Language(identifier: TargetLanguage.japaneseCode),
             to: Locale.Language(identifier: targetCode)
         )
         return status == .installed

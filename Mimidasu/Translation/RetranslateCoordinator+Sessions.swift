@@ -7,21 +7,6 @@ import Foundation
 
 extension RetranslateCoordinator {
 
-    // MARK: - Dedicated Apple sessions
-
-    /// Stores the session handed over by a `.translationTask` host. The
-    /// kind selects the arm; the arm refuses a hand-over while its config is
-    /// unarmed or built for another target, so a session for a torn-down or
-    /// superseded lane is never stored.
-    func retranslateSessionArrived(
-        _ kind: TranslationEngineKind, engine: any TranslationEngine,
-        targetLanguage: Locale.Language? = nil
-    ) {
-        appleSessions.retranslateSessionArrived(
-            kind: kind, engine: engine, targetLanguage: targetLanguage
-        )
-    }
-
     // MARK: - Bulk job engine resolution
 
     /// Resolves the bulk archive-translation job's engine from the archive
@@ -59,7 +44,9 @@ extension RetranslateCoordinator {
     ) -> ArchiveTranslationJob.EngineResolution {
         guard let engine = laneExternalEngine(for: provider, target: target) else {
             return .unavailable(
-                reason: "Couldn't build a \(provider.displayName) engine — try again in a moment."
+                reason: TranslationUnavailableCopy.engineBuildFailed(
+                    providerName: provider.displayName
+                )
             )
         }
         return .ready(
@@ -92,7 +79,9 @@ extension RetranslateCoordinator {
             return .ready(engine: engine, kind: kind)
         case .timedOut:
             return .unavailable(
-                reason: "\(kind.tier.name) session is still starting — try again in a moment."
+                reason: TranslationUnavailableCopy.sessionStillStarting(
+                    engineName: kind.tier.name
+                )
             )
         case .cancelled:
             return .cancelled
@@ -109,9 +98,10 @@ extension RetranslateCoordinator {
     /// result. The epoch bump retires any lane task still in flight from the
     /// previous session.
     func sessionWillBegin() {
-        clearAllMarkers()
-        beginLaneEpoch()
-        cancelLaneWaits()
+        retireLane(
+            markers: .all, cancelChainLink: false, abandonChainWaits: false,
+            tearDownAppleSessions: false
+        )
     }
 
     /// Stop/teardown: the transcript stays on screen after a stop, so a row
@@ -125,8 +115,14 @@ extension RetranslateCoordinator {
     /// session (indexes restart at 0) and swap an unrelated row's
     /// translation.
     func sessionDidEnd() {
-        clearAllMarkers()
-        teardown()
+        // Every marker goes, then the teardown set: cancelling the chain
+        // link, abandoning chain waits, and dropping both armed-session
+        // states. (The teardown's lane-owned marker retract is a no-op
+        // after the wholesale clear.)
+        retireLane(
+            markers: .all, cancelChainLink: true, abandonChainWaits: true,
+            tearDownAppleSessions: true
+        )
     }
 
     /// Archive boundary — an archived session was opened into the pane. Its

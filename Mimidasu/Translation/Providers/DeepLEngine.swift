@@ -48,7 +48,10 @@ struct DeepLEngine: TranslationEngine {
     func translate(_ texts: [String]) async throws -> [String] {
         guard !texts.isEmpty else { return [] }
         let data = try await client.send(
-            DeepLRequestBody(text: texts, sourceLang: "JA", targetLang: targetLang),
+            DeepLRequestBody(
+                text: texts, sourceLang: TargetLanguage.japaneseCode.uppercased(),
+                targetLang: targetLang
+            ),
             classify: Self.classify,
             onRetry: onRetry
         )
@@ -56,13 +59,9 @@ struct DeepLEngine: TranslationEngine {
     }
 
     static func classify(_ status: Int, _ body: Data) -> TranslationEngineError? {
-        switch status {
-        case 200 ... 299: nil
-        case 403: .invalidKey
-        case 456: .quotaExceeded
-        case 429: .rateLimited
-        default: .serverError(status)
-        }
+        TranslationEngineError.statusError(
+            status, invalidKeyStatuses: [403], quotaStatuses: [456]
+        )
     }
 
     private static func decode(_ data: Data, expectedCount: Int) throws -> [String] {

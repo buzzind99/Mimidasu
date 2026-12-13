@@ -131,17 +131,15 @@ extension TranslationSessionCoordinator {
     /// so SwiftUI's `.translationTask` treats both paths the same way. The
     /// target reads current settings each time, so a picker change applies at
     /// the next build (session start / retry) — restart-only by design.
-    /// Where the strategy API exists the config prefers the high-fidelity
-    /// (Apple Intelligence) strategy for more fluent output; where the device
-    /// or language pair can't serve it, the framework silently falls back to
-    /// the fast model, so the request degrades to today's behavior.
+    /// The build itself (source language, high-fidelity preference) is
+    /// `AppleTierAvailability.makeConfig`'s, shared with the lane's
+    /// dedicated sessions; where the device or language pair can't serve
+    /// high fidelity, the framework silently falls back to the fast model,
+    /// so the request degrades to today's behavior.
     private func makeConfig() -> TranslationSession.Configuration {
-        var config = TranslationSession.Configuration(
-            source: Locale.Language(identifier: "ja"),
-            target: Locale.Language(identifier: settings.targetLanguage.code)
+        tierAvailability.makeConfig(
+            target: settings.targetLanguage.code, highFidelity: true
         )
-        tierAvailability.applyPreferredStrategy(to: &config, highFidelity: true)
-        return config
     }
 
     /// High fidelity for the pair the labels display: the strategy API

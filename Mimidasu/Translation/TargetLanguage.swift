@@ -9,6 +9,10 @@ import Foundation
 /// resolved in the user's locale at read time; no localized strings ship in
 /// the table.
 struct TargetLanguage: Hashable, Sendable, Identifiable, Codable {
+    /// The one BCP-47 code for the fixed Japanese source language. Every
+    /// engine names its source through this constant.
+    static let japaneseCode = "ja"
+
     /// BCP-47 identifier, e.g. "en", "zh-Hans". The persisted representation.
     let code: String
     /// English name, used verbatim in the LLM system prompt
@@ -17,9 +21,13 @@ struct TargetLanguage: Hashable, Sendable, Identifiable, Codable {
     /// Google Translate v2 target code (defaults to `code`; the Chinese
     /// variants map to `zh-CN` / `zh-TW`).
     let googleCode: String
-    /// DeepL target code (uppercase). Non-nil for every current catalog
-    /// entry; nil would mean a language DeepL can't serve.
-    let deeplCode: String?
+
+    /// DeepL target code: the BCP-47 code uppercased (`zh-Hans` →
+    /// `ZH-HANS`). Non-nil for every catalog entry; nil would mean a
+    /// language DeepL can't serve.
+    var deeplCode: String? {
+        code.uppercased()
+    }
 
     var id: String {
         code
@@ -78,7 +86,7 @@ struct TargetLanguage: Hashable, Sendable, Identifiable, Codable {
     // MARK: - Metadata table
 
     /// The default target.
-    static let english = TargetLanguage(entryCode: "en", englishName: "English", deeplCode: "EN")
+    static let english = TargetLanguage(entryCode: "en", englishName: "English")
 
     /// Every language Apple's Translation framework has shipped as a target
     /// (the fixed `ja` source excluded), with the per-engine code mappings.
@@ -86,39 +94,38 @@ struct TargetLanguage: Hashable, Sendable, Identifiable, Codable {
     /// from the picker rather than degrading to English silently.
     static let known: [TargetLanguage] = [
         .english,
-        TargetLanguage(entryCode: "ar", englishName: "Arabic", deeplCode: "AR"),
-        TargetLanguage(entryCode: "de", englishName: "German", deeplCode: "DE"),
-        TargetLanguage(entryCode: "es", englishName: "Spanish", deeplCode: "ES"),
-        TargetLanguage(entryCode: "fr", englishName: "French", deeplCode: "FR"),
-        TargetLanguage(entryCode: "hi", englishName: "Hindi", deeplCode: "HI"),
-        TargetLanguage(entryCode: "id", englishName: "Indonesian", deeplCode: "ID"),
-        TargetLanguage(entryCode: "it", englishName: "Italian", deeplCode: "IT"),
-        TargetLanguage(entryCode: "ko", englishName: "Korean", deeplCode: "KO"),
-        TargetLanguage(entryCode: "nl", englishName: "Dutch", deeplCode: "NL"),
-        TargetLanguage(entryCode: "pl", englishName: "Polish", deeplCode: "PL"),
-        TargetLanguage(entryCode: "pt", englishName: "Portuguese", deeplCode: "PT"),
-        TargetLanguage(entryCode: "ru", englishName: "Russian", deeplCode: "RU"),
-        TargetLanguage(entryCode: "th", englishName: "Thai", deeplCode: "TH"),
-        TargetLanguage(entryCode: "tr", englishName: "Turkish", deeplCode: "TR"),
-        TargetLanguage(entryCode: "uk", englishName: "Ukrainian", deeplCode: "UK"),
-        TargetLanguage(entryCode: "vi", englishName: "Vietnamese", deeplCode: "VI"),
+        TargetLanguage(entryCode: "ar", englishName: "Arabic"),
+        TargetLanguage(entryCode: "de", englishName: "German"),
+        TargetLanguage(entryCode: "es", englishName: "Spanish"),
+        TargetLanguage(entryCode: "fr", englishName: "French"),
+        TargetLanguage(entryCode: "hi", englishName: "Hindi"),
+        TargetLanguage(entryCode: "id", englishName: "Indonesian"),
+        TargetLanguage(entryCode: "it", englishName: "Italian"),
+        TargetLanguage(entryCode: "ko", englishName: "Korean"),
+        TargetLanguage(entryCode: "nl", englishName: "Dutch"),
+        TargetLanguage(entryCode: "pl", englishName: "Polish"),
+        TargetLanguage(entryCode: "pt", englishName: "Portuguese"),
+        TargetLanguage(entryCode: "ru", englishName: "Russian"),
+        TargetLanguage(entryCode: "th", englishName: "Thai"),
+        TargetLanguage(entryCode: "tr", englishName: "Turkish"),
+        TargetLanguage(entryCode: "uk", englishName: "Ukrainian"),
+        TargetLanguage(entryCode: "vi", englishName: "Vietnamese"),
         TargetLanguage(
             entryCode: "zh-Hans", englishName: "Simplified Chinese",
-            googleCode: "zh-CN", deeplCode: "ZH-HANS"
+            googleCode: "zh-CN"
         ),
         TargetLanguage(
             entryCode: "zh-Hant", englishName: "Traditional Chinese",
-            googleCode: "zh-TW", deeplCode: "ZH-HANT"
+            googleCode: "zh-TW"
         )
     ]
 
     /// Table-entry constructor: `googleCode` defaults to the BCP-47 code,
     /// which Google accepts verbatim for everything but the Chinese
     /// variants.
-    private init(entryCode: String, englishName: String, googleCode: String? = nil, deeplCode: String) {
+    private init(entryCode: String, englishName: String, googleCode: String? = nil) {
         code = entryCode
         self.englishName = englishName
         self.googleCode = googleCode ?? entryCode
-        self.deeplCode = deeplCode
     }
 }

@@ -55,7 +55,7 @@ extension RetranslateCoordinator {
             // No marker is set, so nothing dangles.
             guard queue.hasWorker else {
                 postRetranslateUnavailableToast(
-                    "No translation engine attached — try again in a moment."
+                    TranslationUnavailableCopy.noEngineAttached
                 )
                 return
             }
@@ -89,7 +89,9 @@ extension RetranslateCoordinator {
         if let provider = engine.provider {
             guard let engine = laneExternalEngine(for: provider, target: target) else {
                 postRetranslateUnavailableToast(
-                    "Couldn't build a \(provider.displayName) engine — try again in a moment."
+                    TranslationUnavailableCopy.engineBuildFailed(
+                        providerName: provider.displayName
+                    )
                 )
                 return
             }
@@ -238,7 +240,9 @@ extension RetranslateCoordinator {
             // cleared stack.
             guard retranslateLaneCanDeliver(epoch: epoch) else { return }
             postRetranslateUnavailableToast(
-                "\(laneKind.tier.name) session is still starting — try again in a moment."
+                TranslationUnavailableCopy.sessionStillStarting(
+                    engineName: laneKind.tier.name
+                )
             )
             return
         case let .ready(engine):
@@ -365,7 +369,7 @@ extension RetranslateCoordinator {
         guard queue.hasWorker else {
             clearMarkers(at: sentence.index)
             postRetranslateUnavailableToast(
-                "No translation engine attached — try again in a moment."
+                TranslationUnavailableCopy.noEngineAttached
             )
             return
         }
@@ -394,7 +398,9 @@ extension RetranslateCoordinator {
             guard let text = results.first, !text.isEmpty else {
                 // An empty result must not land: it would render the row's
                 // provenance marker with no sentence attached to it.
-                throw TranslationEngineError.badResponse("Expected 1 non-empty translation, got 0")
+                throw TranslationEngineError.badResponse(
+                    TranslationUnavailableCopy.emptyTranslationResult
+                )
             }
             let pair = SentenceTranslation(
                 lang: plan.context.target.code,
@@ -414,10 +420,11 @@ extension RetranslateCoordinator {
             if landed, plan.context.surface == .live {
                 queue.seedCache(sentence, pair)
             }
-        } catch is CancellationError {
-            retireLaneMarker(sentence.index, epoch: epoch)
         } catch {
             retireLaneMarker(sentence.index, epoch: epoch)
+            // A cancellation reports nothing: the stop already cleared
+            // every toast, so reposting would outlive it.
+            guard !(error is CancellationError) else { return }
             // Stop already cleared all toasts; don't repost after it.
             guard retranslateLaneCanDeliver(epoch: epoch) else { return }
             postRetranslateFailedToast(error)

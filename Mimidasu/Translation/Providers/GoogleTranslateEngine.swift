@@ -33,7 +33,10 @@ struct GoogleTranslateEngine: TranslationEngine {
     func translate(_ texts: [String]) async throws -> [String] {
         guard !texts.isEmpty else { return [] }
         let data = try await client.send(
-            GoogleRequestBody(q: texts, format: "text", source: "ja", target: target.googleCode),
+            GoogleRequestBody(
+                q: texts, format: "text", source: TargetLanguage.japaneseCode,
+                target: target.googleCode
+            ),
             classify: Self.classify,
             onRetry: onRetry
         )
@@ -44,12 +47,9 @@ struct GoogleTranslateEngine: TranslationEngine {
     /// HTTP status → taxonomy. 400 covers both malformed requests and the
     /// "API key not valid" shape Google returns as 400.
     static func classify(_ status: Int, _ body: Data) -> TranslationEngineError? {
-        switch status {
-        case 200 ... 299: nil
-        case 400, 403: .invalidKey
-        case 429: .rateLimited
-        default: .serverError(status)
-        }
+        TranslationEngineError.statusError(
+            status, invalidKeyStatuses: [400, 403], quotaStatuses: []
+        )
     }
 
     private static func decode(_ data: Data, expectedCount: Int) throws -> [String] {

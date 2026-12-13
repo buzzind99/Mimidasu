@@ -4,7 +4,7 @@ import Foundation
 /// top-level field, `max_tokens` is always required, and reasoning fields are
 /// sent only for the models the policy knows. A model that rejects those
 /// fields is retried once without them, outside the transient ladder.
-struct AnthropicMessagesClient: LLMChatClient {
+struct AnthropicMessagesClient: LLMChatClientScaffolding {
     /// Everything that varies per provider call.
     struct Config: Sendable {
         let endpoint: URL
@@ -15,9 +15,6 @@ struct AnthropicMessagesClient: LLMChatClient {
         /// the standard Messages headers. Empty when the gateway asks for none.
         var headers: [String: String] = [:]
     }
-
-    static let rejectedConfigurationMessage =
-        "The provider rejected the model or its fast-mode settings."
 
     private static let apiVersion = "2023-06-01"
 
@@ -31,87 +28,57 @@ struct AnthropicMessagesClient: LLMChatClient {
         ladder: TransientRetryLadder = TransientRetryLadder(retriesBadResponse: true)
     ) {
         self.config = config
-        self.transport = transport ?? HTTPTranslationTransport(timeout: 30)
+        self.transport = transport ?? HTTPTranslationTransport(timeout: TranslationTimeouts.llm)
         self.ladder = ladder
     }
 
     // MARK: - LLM seam
 
-    /// One Messages request with the provider's fast-mode posture, parsed
-    /// leniently inside the retry ladder. A rejection of the reasoning fields
-    /// is retried once without them; the reply reports the downgrade so the
-    /// engine can remember it.
-    func complete(
-        _ messages: [LLMChatMessage],
-        compatibleMode: Bool,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
-    ) async throws -> LLMReply {
-        let effectiveOptions = compatibleMode
-            ? config.options.withoutReasoningFields
-            : config.options
-        do {
-            let text = try await perform(
-                messages: messages, options: effectiveOptions, onRetry: onRetry
-            )
-            return LLMReply(text: text, usedCompatibleMode: false)
-        } catch let error as TranslationEngineError {
-            guard case .invalidConfiguration = error,
-                  !compatibleMode,
-                  config.options.hasReasoningFields
-            else { throw error }
-
-            do {
-                let text = try await perform(
-                    messages: messages,
-                    options: config.options.withoutReasoningFields,
-                    onRetry: onRetry
-                )
-                return LLMReply(text: text, usedCompatibleMode: true)
-            } catch let retryError as TranslationEngineError {
-                if case .invalidConfiguration = retryError {
-                    throw TranslationEngineError.invalidConfiguration(
-                        Self.rejectedConfigurationMessage
-                    )
-                }
-                throw retryError
-            }
-        }
+    var llmOptions: LLMRequestOptions {
+        config.options
     }
 
-    /// One request whose body decode and reply parse both run *inside* the
-    /// ladder, so malformed LLM output shares the transient budget with the
-    /// transport round-trip.
-    private func perform(
-        messages: [LLMChatMessage],
-        options: LLMRequestOptions,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
-    ) async throws -> String {
-        let request = try makeRequest(messages: messages, options: options)
-        do {
-            return try await ladder.run({
-                let data = try await transport.send(request, classify: Self.classify)
-                return try LLMTranslationPrompt.parse(Self.text(of: data))
-            }, onRetry: onRetry)
-        } catch let failure as HTTPTranslationTransport.Failure {
-            throw failure.engineError
-        }
+    var llmTransport: HTTPTranslationTransport {
+        transport
     }
 
-    private func makeRequest(
-        messages: [LLMChatMessage], options: LLMRequestOptions
+    var llmLadder: TransientRetryLadder {
+        ladder
+    }
+
+    var llmClassifier: @Sendable (Int, Data) -> TranslationEngineError? {
+        Self.classify
+    }
+
+    func makeLLMRequest(
+        _ messages: [LLMChatMessage], options: LLMRequestOptions
     ) throws -> URLRequest {
-        var request = URLRequest(url: config.endpoint)
-        request.httpMethod = "POST"
-        request.setValue(config.apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        var headers = [
+            "x-api-key": config.apiKey,
+            "anthropic-version": Self.apiVersion
+        ]
         for (name, value) in config.headers {
-            request.setValue(value, forHTTPHeaderField: name)
+            // Extras win over the standard headers, case-insensitively:
+            // drop any standard header this extra re-spells so the winner
+            // is deterministic rather than dictionary-order dependent.
+            for existing in Array(headers.keys)
+                where existing.caseInsensitiveCompare(name) == .orderedSame
+            {
+                headers.removeValue(forKey: existing)
+            }
+            headers[name] = value
         }
-        request.httpBody = try JSONEncoder().encode(
-            MessagesRequestBody(model: config.model, messages: messages, options: options)
+        return try HTTPTranslationTransport.postJSON(
+            endpoint: config.endpoint,
+            headers: headers,
+            body: MessagesRequestBody(
+                model: config.model, messages: messages, options: options
+            )
         )
-        return request
+    }
+
+    func extractLLMText(_ data: Data) throws -> String {
+        try Self.text(of: data)
     }
 
     // MARK: - Response decoding
@@ -120,8 +87,9 @@ struct AnthropicMessagesClient: LLMChatClient {
     /// thinking blocks. The caller runs the shared lenient parse on the
     /// result.
     static func text(of data: Data) throws -> String {
-        do {
-            let response = try JSONDecoder().decode(MessagesResponse.self, from: data)
+        try TranslationEngineError.decodeOrBadResponse(
+            MessagesResponse.self, from: data
+        ) { response in
             let text = (response.content ?? []).compactMap { block in
                 block.type == "text" ? block.text : nil
             }.joined()
@@ -129,10 +97,6 @@ struct AnthropicMessagesClient: LLMChatClient {
                 throw TranslationEngineError.badResponse("Response contained no text")
             }
             return text
-        } catch let error as TranslationEngineError {
-            throw error
-        } catch {
-            throw TranslationEngineError.badResponse("Unparseable response body")
         }
     }
 
@@ -155,21 +119,18 @@ struct AnthropicMessagesClient: LLMChatClient {
         case "billing_error": .quotaExceeded
         case "rate_limit_error": .rateLimited
         case "invalid_request_error", "not_found_error":
-            .invalidConfiguration(rejectedConfigurationMessage)
+            .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
         case "overloaded_error": .serverError(529)
         default: nil
         }
     }
 
     private static func classify(status: Int) -> TranslationEngineError? {
-        switch status {
-        case 401, 403: .invalidKey
-        case 402: .quotaExceeded
-        case 429: .rateLimited
-        case 529: .serverError(529)
-        case 400, 404, 422: .invalidConfiguration(rejectedConfigurationMessage)
-        default: .serverError(status)
-        }
+        TranslationEngineError.statusError(
+            status,
+            invalidKeyStatuses: [401, 403],
+            configurationStatuses: [400, 404, 422]
+        )
     }
 
     private static func errorType(in body: Data) -> String? {
@@ -201,18 +162,9 @@ private struct MessagesRequestBody: Encodable {
     let model: String
     let system: String?
     let messages: [LLMChatMessage]
-    let thinking: Thinking?
-    let outputConfig: OutputConfig?
+    let thinking: LLMRequestOptions.Thinking?
+    let outputConfig: LLMRequestOptions.OutputConfig?
     let maxTokens: Int
-
-    struct Thinking: Encodable {
-        let type: String
-        let keep: String?
-    }
-
-    struct OutputConfig: Encodable {
-        let effort: String
-    }
 
     init(model: String, messages: [LLMChatMessage], options: LLMRequestOptions) {
         self.model = model
@@ -222,12 +174,8 @@ private struct MessagesRequestBody: Encodable {
             .joined(separator: "\n\n")
         system = joinedSystem.isEmpty ? nil : joinedSystem
         self.messages = messages.filter { message in message.role != "system" }
-        thinking = options.thinking.map { option in
-            Thinking(type: option.type, keep: option.keep)
-        }
-        outputConfig = options.outputConfig.map { option in
-            OutputConfig(effort: option.effort)
-        }
+        thinking = options.thinking
+        outputConfig = options.outputConfig
         maxTokens = options.maxTokens ?? LLMRequestOptions.anthropicDefaultMaxTokens
     }
 

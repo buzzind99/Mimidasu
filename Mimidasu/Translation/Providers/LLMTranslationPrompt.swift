@@ -78,7 +78,7 @@ enum LLMTranslationPrompt {
             language.code.lowercased()
         })
         tags.insert("japanese")
-        tags.insert("ja")
+        tags.insert(TargetLanguage.japaneseCode)
         return tags
     }()
 
@@ -119,15 +119,8 @@ enum LLMTranslationPrompt {
                 if text.hasPrefix("\n") {
                     text = String(text.dropFirst())
                 }
-            } else if let tokenStart = firstLine.firstIndex(where: { character in
-                !character.isWhitespace
-            }), let separator = firstLine[tokenStart...].firstIndex(where: { character in
-                character.isWhitespace
-            }) {
-                let leadingToken = firstLine[tokenStart ..< separator]
-                if isSharedLineTag(String(leadingToken)) {
-                    text = String(text[separator...])
-                }
+            } else if let stripped = stripSharedLineTag(firstLine) {
+                text = String(text[stripped.startIndex...])
             }
             return text
         }
@@ -136,17 +129,27 @@ enum LLMTranslationPrompt {
         if isFenceTag(tag) {
             return ""
         }
-        if let tokenStart = text.firstIndex(where: { character in
-            !character.isWhitespace
-        }), let separator = text[tokenStart...].firstIndex(where: { character in
-            character.isWhitespace
-        }) {
-            let leadingToken = text[tokenStart ..< separator]
-            if isSharedLineTag(String(leadingToken)) {
-                text = String(text[separator...])
-            }
+        if let stripped = stripSharedLineTag(text[...]) {
+            text = String(stripped)
         }
         return text
+    }
+
+    /// Drops a shared-line tag token from `line`, returning the remainder
+    /// starting at the whitespace after the token. Returns nil when the
+    /// line has no leading token followed by whitespace, or when that
+    /// token is not a shared-line tag. The returned slice shares indices
+    /// with `line`, so a first-line caller can re-slice its full text
+    /// from the slice's start index and keep the rest of the content.
+    private static func stripSharedLineTag(_ line: Substring) -> Substring? {
+        guard let tokenStart = line.firstIndex(where: { character in
+            !character.isWhitespace
+        }), let separator = line[tokenStart...].firstIndex(where: { character in
+            character.isWhitespace
+        }) else { return nil }
+        let leadingToken = line[tokenStart ..< separator]
+        guard isSharedLineTag(String(leadingToken)) else { return nil }
+        return line[separator...]
     }
 
     /// Four-backtick fences leave one marker behind with a three-marker

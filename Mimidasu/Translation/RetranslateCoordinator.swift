@@ -55,9 +55,10 @@ final class RetranslateCoordinator {
     /// link finishing after a newer one exists must not idle the chain.
     @ObservationIgnored private var laneChainSerial = 0
 
-    /// Waits registered on the chain going idle, keyed by waiter id.
-    @ObservationIgnored private var chainIdleWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
-    @ObservationIgnored private var nextChainWaiterID = 0
+    /// Waits registered on the chain going idle. Timeout-less: the chain
+    /// answers by finishing (true) or by a teardown/cancellation abandoning
+    /// the wait (false).
+    @ObservationIgnored private let chainIdleWaiters = WaitRegistry<Bool, Void>()
 
     /// Session boundary token for the re-translate lane, in the same spirit
     /// as `TranslationQueue`'s session epoch: bumped in
@@ -75,7 +76,7 @@ final class RetranslateCoordinator {
     /// session before giving up on a click. Injectable so the timeout test
     /// can exercise the real path in milliseconds instead of faking it with
     /// a cancellation, which is a different outcome.
-    @ObservationIgnored var laneArmTimeout = Duration.seconds(5)
+    @ObservationIgnored var laneArmTimeout = Duration.seconds(TranslationTimeouts.laneArm)
 
     /// How long an Apple-kind re-translate lane waits for the activation
     /// probe to land before routing on it (both Apple kinds defer — the
@@ -83,7 +84,7 @@ final class RetranslateCoordinator {
     /// the live identity is unknown and the pair's hifi availability
     /// unproven, so the lane defers. The probe is a fast async check; the
     /// bound only catches pathological cases. Injectable for tests.
-    @ObservationIgnored var probeSettleTimeout = Duration.seconds(3)
+    @ObservationIgnored var probeSettleTimeout = Duration.seconds(TranslationTimeouts.probeSettle)
 
     /// Injectable factory for the lane's external engines (tests); nil
     /// drives the live session's `makeExternalEngine(for:target:)`. The
@@ -201,7 +202,7 @@ final class RetranslateCoordinator {
     func endLaneChainLink(serial: Int) {
         guard serial == laneChainSerial else { return }
         laneChainIdle = true
-        resumeChainIdleWaiters(with: true)
+        chainIdleWaiters.resumeAll(matching: { _ in true }, with: true)
     }
 
     /// Waits for the newest lane-chain link to finish. Returns false when
@@ -214,37 +215,18 @@ final class RetranslateCoordinator {
         if laneChainIdle {
             return true
         }
-        let waiterID = nextChainWaiterID
-        nextChainWaiterID += 1
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                // No suspension exists between the idle check above and this
-                // registration, so the chain cannot turn idle in between.
-                chainIdleWaiters[waiterID] = continuation
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.finishChainWaiter(waiterID, with: false)
-            }
-        }
-    }
-
-    private func finishChainWaiter(_ waiterID: Int, with idle: Bool) {
-        guard let waiter = chainIdleWaiters.removeValue(forKey: waiterID) else { return }
-        waiter.resume(returning: idle)
-    }
-
-    private func resumeChainIdleWaiters(with idle: Bool) {
-        for waiterID in Array(chainIdleWaiters.keys) {
-            finishChainWaiter(waiterID, with: idle)
-        }
+        // No suspension exists between the idle check above and this
+        // registration, so the chain cannot turn idle in between.
+        return await chainIdleWaiters.wait(
+            timeout: nil, timedOutOutcome: nil, cancelledOutcome: false, meta: ()
+        )
     }
 
     /// Abandons every chain wait. Teardown is the only caller: an archive
     /// boundary deliberately keeps the bulk run's chain wait alive, since the
     /// run outlives the pane it was started from.
     private func abandonChainIdleWaiters() {
-        resumeChainIdleWaiters(with: false)
+        chainIdleWaiters.resumeAll(matching: { _ in true }, with: false)
     }
 
     // MARK: - Markers
@@ -352,6 +334,53 @@ final class RetranslateCoordinator {
         tierAvailability.cancelLaneWaiters()
     }
 
+    /// Which markers a lane retirement drops.
+    enum LaneMarkerPolicy {
+        /// Every marker: the transcript the markers index into is gone.
+        case all
+        /// Lane-owned markers only; a queue-owned marker keeps its deliverer.
+        case laneOwned
+        /// No marker change.
+        case none
+    }
+
+    /// The one lane-retirement sequence every generation boundary runs,
+    /// parameterized by the boundary's exact retire set: which markers go,
+    /// whether the stored chain link is cancelled, whether parked chain
+    /// waits are abandoned, and whether the dedicated Apple sessions are
+    /// torn down (all their waits cancelled, configs rebuilt) or merely
+    /// have their lane-owned waits cancelled. The steps are one synchronous
+    /// main-actor segment with no suspension between them, so their order
+    /// within the segment is unobservable; each boundary's set is preserved
+    /// exactly.
+    func retireLane(
+        markers: LaneMarkerPolicy, cancelChainLink: Bool, abandonChainWaits: Bool,
+        tearDownAppleSessions: Bool
+    ) {
+        switch markers {
+        case .all:
+            clearAllMarkers()
+        case .laneOwned:
+            retractLaneOwnedMarkers()
+        case .none:
+            break
+        }
+        if cancelChainLink {
+            laneChainTask?.cancel()
+            laneChainTask = nil
+        }
+        beginLaneEpoch()
+        if abandonChainWaits {
+            abandonChainIdleWaiters()
+        }
+        if tearDownAppleSessions {
+            tierAvailability.cancelLaneWaiters()
+            appleSessions.teardown()
+        } else {
+            cancelLaneWaits()
+        }
+    }
+
     /// Drops both armed-session states and invalidates in-flight lane work
     /// with them. Called from every explicit Apple activation and from
     /// session end. Cancelling the stored task and bumping the epoch makes
@@ -361,13 +390,10 @@ final class RetranslateCoordinator {
     /// a bulk run resolving against the old generation reports cancelled
     /// instead of parking on a link this teardown made undeliverable.
     func teardown() {
-        laneChainTask?.cancel()
-        laneChainTask = nil
-        beginLaneEpoch()
-        retractLaneOwnedMarkers()
-        abandonChainIdleWaiters()
-        tierAvailability.cancelLaneWaiters()
-        appleSessions.teardown()
+        retireLane(
+            markers: .laneOwned, cancelChainLink: true, abandonChainWaits: true,
+            tearDownAppleSessions: true
+        )
     }
 
     /// Lane work and markers only: cancels the in-flight lane generation,
@@ -375,11 +401,10 @@ final class RetranslateCoordinator {
     /// deliver. The dedicated Apple configs and stored engines are left
     /// untouched — they are target-scoped, not archive-scoped.
     func retireLaneWork() {
-        clearAllMarkers()
-        laneChainTask?.cancel()
-        laneChainTask = nil
-        beginLaneEpoch()
-        cancelLaneWaits()
+        retireLane(
+            markers: .all, cancelChainLink: true, abandonChainWaits: false,
+            tearDownAppleSessions: false
+        )
     }
 }
 

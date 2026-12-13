@@ -244,8 +244,8 @@ final class TranslationQueue {
             } else {
                 setStatus(
                     .unavailable(
-                        Self.describe(error),
-                        Self.severity(of: error, engine: engine)
+                        TranslationFailureCopy.describe(error),
+                        TranslationFailureCopy.severity(of: error, engine: engine)
                     )
                 )
             }
@@ -361,14 +361,14 @@ final class TranslationQueue {
     func noteRetry(_ progress: RetryProgress) {
         switch status {
         case .translating, .retrying:
-            setStatus(.retrying(Self.retryCopy(attemptsLeft: progress.attemptsLeft)))
+            setStatus(
+                .retrying(
+                    TranslationFailureCopy.retryCopy(attemptsLeft: progress.attemptsLeft)
+                )
+            )
         case .idle, .ready, .unavailable, .degraded:
             return
         }
-    }
-
-    private static func retryCopy(attemptsLeft: Int) -> String {
-        "External translation failed, \(attemptsLeft) retries left"
     }
 
     /// Waits until `pending` is empty and no translation is in flight,
@@ -405,7 +405,9 @@ final class TranslationQueue {
         let translations = try await engine.translate(batch.map(\.text))
         guard translations.count == batch.count else {
             throw TranslationEngineError.badResponse(
-                "Expected \(batch.count) translations, got \(translations.count)"
+                TranslationEngineError.expectedTranslationsMessage(
+                    expected: batch.count, got: translations.count
+                )
             )
         }
         return zip(batch, translations).map { sentence, text in
@@ -439,68 +441,14 @@ final class TranslationQueue {
 
     /// Shared user-facing copy for engine failures — the queue's failure
     /// card and the re-translate lane's failure toast must not drift.
-    /// Internal so the lane (outside the queue) reuses it verbatim.
+    /// Internal so the lane (outside the queue) reuses it verbatim. The
+    /// copy itself lives in `TranslationFailureCopy`.
     static func describe(_ error: TranslationEngineError) -> String {
-        switch error {
-        case .invalidKey:
-            "Invalid API key. Check the key in Settings, then reconnect."
-        case .quotaExceeded:
-            "The provider's API quota is exhausted. Retry later or switch provider."
-        case .rateLimited:
-            "The provider is rate limiting requests. Retry shortly."
-        case let .serverError(code):
-            "Provider server error (\(code)). Retry shortly."
-        case let .badResponse(detail):
-            "The provider returned an unexpected response: \(detail)"
-        case let .invalidConfiguration(detail):
-            detail
-        case .network:
-            "Network error reaching the provider. Check the connection, then reconnect."
-        case .cancelled:
-            "Translation was cancelled."
-        }
+        TranslationFailureCopy.describe(error)
     }
 
     static func describe(_ error: Error) -> String {
-        switch error {
-        case let engineError as TranslationEngineError:
-            return describe(engineError)
-        case let translationError as TranslationError:
-            if #available(macOS 26.0, *) {
-                switch translationError {
-                case TranslationError.notInstalled:
-                    return "The ja→en translation pack is not installed. Allow the download "
-                        + "prompt (or install it in System Settings), then reconnect."
-                default:
-                    break
-                }
-            }
-            return translationError.errorDescription ?? "Translation failed."
-        default:
-            return "Translation failed: \(error.localizedDescription)"
-        }
-    }
-
-    /// Classifies a failure for the toast system. `.invalidKey`,
-    /// `.quotaExceeded`, and `.invalidConfiguration` are fixed-contract
-    /// permanent; `.badResponse` follows
-    /// the engine (`transientBadResponse` — LLM output may improve on
-    /// re-ask, a fixed-contract API never does); everything the ladder
-    /// treats as retryable is transient. Note: "transient" here means a
-    /// yellow toast, not "still retrying" — by the time an LLM
-    /// `.badResponse` reaches `.unavailable`, its own ladder already
-    /// exhausted its retries.
-    private static func severity(
-        of error: Error, engine: any TranslationEngine
-    ) -> TranslationFailureSeverity {
-        switch TransientRetryLadder.engineError(of: error) {
-        case .invalidKey, .quotaExceeded, .invalidConfiguration:
-            .permanent
-        case .badResponse:
-            engine.transientBadResponse ? .transient : .permanent
-        case .rateLimited, .serverError, .network, .cancelled:
-            .transient
-        }
+        TranslationFailureCopy.describe(error)
     }
 }
 

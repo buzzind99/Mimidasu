@@ -8,12 +8,14 @@ struct LLMRequestOptions: Sendable, Equatable {
     var outputConfig: OutputConfig?
     var maxTokens: Int?
 
-    struct Thinking: Sendable, Equatable {
+    /// Wire shape `{type, keep}`; `keep` is omitted when nil.
+    struct Thinking: Sendable, Equatable, Encodable {
         var type: String
         var keep: String?
     }
 
-    struct OutputConfig: Sendable, Equatable {
+    /// Wire shape `{effort}`.
+    struct OutputConfig: Sendable, Equatable, Encodable {
         var effort: String
     }
 
@@ -115,7 +117,7 @@ enum LLMReasoningPolicy {
         let effort: String?
     }
 
-    private static let anthropicRules: [(prefix: String, rule: AnthropicRule)] = [
+    private static let anthropicRules: [(prefix: String, value: AnthropicRule)] = [
         ("claude-haiku-5-5", AnthropicRule(thinking: .init(type: "disabled"), effort: "low")),
         ("claude-sonnet-5-5", AnthropicRule(thinking: .init(type: "between_tools"), effort: "low")),
         ("claude-sonnet-5", AnthropicRule(thinking: .init(type: "disabled"), effort: "low")),
@@ -139,26 +141,20 @@ enum LLMReasoningPolicy {
     /// `claude-sonnet-5-5-20260101` matches its family prefix; the longest
     /// match keeps `claude-sonnet-5-5` ahead of `claude-sonnet-5`.
     private static func anthropicRule(for model: String) -> AnthropicRule? {
-        if let exact = anthropicRules.first(where: { entry in entry.prefix == model }) {
-            return exact.rule
-        }
-        return anthropicRules
-            .filter { entry in hasFamilyPrefix(model, entry.prefix) }
-            .max { left, right in left.prefix.count < right.prefix.count }?
-            .rule
+        longestRule(for: model, rules: anthropicRules)
     }
 
     // MARK: - Moonshot
 
     private static func moonshotOptions(_ model: String) -> LLMRequestOptions {
-        let rules: [(prefix: String, options: LLMRequestOptions)] = [
+        let rules: [(prefix: String, value: LLMRequestOptions)] = [
             ("kimi-k2.7-code-highspeed", LLMRequestOptions()),
             ("kimi-k2.7-code", LLMRequestOptions()),
             ("kimi-k3", LLMRequestOptions(reasoningEffort: "low")),
             ("kimi-k2.6", LLMRequestOptions(thinking: .init(type: "disabled"))),
             ("kimi-k2.5", LLMRequestOptions(thinking: .init(type: "disabled")))
         ]
-        return longestRule(for: model, rules: rules)
+        return longestRule(for: model, rules: rules) ?? LLMRequestOptions()
     }
 
     // MARK: - Z.ai
@@ -191,22 +187,22 @@ enum LLMReasoningPolicy {
     // MARK: - DeepSeek
 
     private static func deepSeekOptions(_ model: String) -> LLMRequestOptions {
-        let rules: [(prefix: String, options: LLMRequestOptions)] = [
+        let rules: [(prefix: String, value: LLMRequestOptions)] = [
             ("deepseek-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
             ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled")))
         ]
-        return longestRule(for: model, rules: rules)
+        return longestRule(for: model, rules: rules) ?? LLMRequestOptions()
     }
 
     // MARK: - xAI
 
     private static func xAIOptions(_ model: String) -> LLMRequestOptions {
-        let rules: [(prefix: String, options: LLMRequestOptions)] = [
+        let rules: [(prefix: String, value: LLMRequestOptions)] = [
             ("grok-4.7", LLMRequestOptions(reasoningEffort: "low")),
             ("grok-4.6", LLMRequestOptions(reasoningEffort: "low")),
             ("grok-4.5", LLMRequestOptions(reasoningEffort: "low"))
         ]
-        return longestRule(for: model, rules: rules)
+        return longestRule(for: model, rules: rules) ?? LLMRequestOptions()
     }
 
     // MARK: - OpenCode gateways
@@ -216,11 +212,11 @@ enum LLMReasoningPolicy {
     /// one. Every other ID sends no reasoning fields; a rejection falls back
     /// once and is remembered.
     private static func opencodeGatewayOptions(_ model: String) -> LLMRequestOptions {
-        let rules: [(prefix: String, options: LLMRequestOptions)] = [
+        let rules: [(prefix: String, value: LLMRequestOptions)] = [
             ("deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
             ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled")))
         ]
-        return longestRule(for: model, rules: rules)
+        return longestRule(for: model, rules: rules) ?? LLMRequestOptions()
     }
 
     // MARK: - Matching
@@ -234,16 +230,18 @@ enum LLMReasoningPolicy {
         return boundary == "-" || boundary == "." || boundary == "/" || boundary == ":"
     }
 
-    private static func longestRule(
-        for model: String, rules: [(prefix: String, options: LLMRequestOptions)]
-    ) -> LLMRequestOptions {
+    /// Exact model IDs first, then the longest family prefix, over any
+    /// rule payload. Callers supply their own no-match fallback.
+    private static func longestRule<Value>(
+        for model: String, rules: [(prefix: String, value: Value)]
+    ) -> Value? {
         if let exact = rules.first(where: { entry in entry.prefix == model }) {
-            return exact.options
+            return exact.value
         }
         return rules
             .filter { entry in hasFamilyPrefix(model, entry.prefix) }
             .max { left, right in left.prefix.count < right.prefix.count }?
-            .options ?? LLMRequestOptions()
+            .value
     }
 }
 

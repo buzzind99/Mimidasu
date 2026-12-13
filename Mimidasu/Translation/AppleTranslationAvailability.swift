@@ -48,7 +48,8 @@ final class AppleTranslationAvailability {
     static func normalize(_ languages: [Locale.Language]) -> [TargetLanguage] {
         var picked: [TargetLanguage] = []
         for language in languages {
-            guard let languageCode = language.languageCode?.identifier, languageCode != "ja",
+            guard let languageCode = language.languageCode?.identifier,
+                  languageCode != TargetLanguage.japaneseCode,
                   let target = match(languageCode: languageCode, script: language.script?.identifier),
                   !picked.contains(target)
             else { continue }

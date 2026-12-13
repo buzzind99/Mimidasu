@@ -18,7 +18,7 @@ struct BatchTranslateClient: Sendable {
     ) {
         self.endpoint = endpoint
         self.headers = headers
-        self.transport = transport ?? HTTPTranslationTransport(timeout: 15)
+        self.transport = transport ?? HTTPTranslationTransport(timeout: TranslationTimeouts.batch)
         self.ladder = ladder
     }
 
@@ -30,17 +30,9 @@ struct BatchTranslateClient: Sendable {
         classify: @escaping @Sendable (_ status: Int, _ body: Data) -> TranslationEngineError?,
         onRetry: (@Sendable (RetryProgress) -> Void)? = nil
     ) async throws -> Data {
-        func makeRequest() throws -> URLRequest {
-            var request = URLRequest(url: endpoint)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            for (name, value) in headers {
-                request.setValue(value, forHTTPHeaderField: name)
-            }
-            request.httpBody = try JSONEncoder().encode(body)
-            return request
-        }
-        let request = try makeRequest()
+        let request = try HTTPTranslationTransport.postJSON(
+            endpoint: endpoint, headers: headers, body: body
+        )
 
         do {
             return try await ladder.run({
@@ -60,19 +52,16 @@ struct BatchTranslateClient: Sendable {
         as type: Response.Type,
         texts: (Response) -> [String]
     ) throws -> [String] {
-        do {
-            let response = try JSONDecoder().decode(type, from: data)
-            let texts = texts(response)
-            guard texts.count == expectedCount else {
-                throw TranslationEngineError.badResponse(
-                    "Expected \(expectedCount) translations, got \(texts.count)"
+        let decodedTexts = try TranslationEngineError.decodeOrBadResponse(
+            type, from: data, transform: texts
+        )
+        guard decodedTexts.count == expectedCount else {
+            throw TranslationEngineError.badResponse(
+                TranslationEngineError.expectedTranslationsMessage(
+                    expected: expectedCount, got: decodedTexts.count
                 )
-            }
-            return texts
-        } catch let error as TranslationEngineError {
-            throw error
-        } catch {
-            throw TranslationEngineError.badResponse("Unparseable response body")
+            )
         }
+        return decodedTexts
     }
 }

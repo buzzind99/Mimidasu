@@ -1,3 +1,5 @@
+import Foundation
+
 /// Progress report fired by an engine while it retries a failed request.
 /// Drives the footer copy ("External translation failed, N retries left").
 struct RetryProgress: Equatable, Sendable {
@@ -27,6 +29,66 @@ enum TranslationEngineError: Error, Equatable, Sendable {
     /// Non-transient: the ladder must not spend retries on it, and the Apple
     /// fallback must not latch until the compatible retry also fails.
     case invalidConfiguration(String)
+}
+
+extension TranslationEngineError {
+    /// The one rejected-configuration message: a provider refused the model
+    /// or its fast-mode reasoning fields. Shared by every client that can
+    /// surface `.invalidConfiguration` so the copy cannot drift per client.
+    static let rejectedConfigurationMessage =
+        "The provider rejected the model or its fast-mode settings."
+
+    /// Decodes `data` as `type` and applies `transform`, mapping any
+    /// decode failure onto `.badResponse`. A `TranslationEngineError`
+    /// thrown by `transform` itself passes through untouched.
+    static func decodeOrBadResponse<Response: Decodable, Value>(
+        _ type: Response.Type,
+        from data: Data,
+        transform: (Response) throws -> Value
+    ) throws -> Value {
+        do {
+            let decoded = try JSONDecoder().decode(type, from: data)
+            return try transform(decoded)
+        } catch let error as TranslationEngineError {
+            throw error
+        } catch {
+            throw TranslationEngineError.badResponse("Unparseable response body")
+        }
+    }
+
+    /// The shared HTTP-status spine: 2xx is success, every other status is
+    /// checked against the caller's status sets (invalid key, quota, rate
+    /// limited, rejected configuration) and otherwise falls through to a
+    /// server error carrying the status. Per-provider sets keep each
+    /// provider's exact mapping while the spine lives in one place.
+    static func statusError(
+        _ status: Int,
+        invalidKeyStatuses: Set<Int> = [401],
+        quotaStatuses: Set<Int> = [402],
+        rateLimitedStatuses: Set<Int> = [429],
+        configurationStatuses: Set<Int> = []
+    ) -> TranslationEngineError? {
+        guard !(200 ... 299).contains(status) else { return nil }
+        if invalidKeyStatuses.contains(status) {
+            return .invalidKey
+        }
+        if quotaStatuses.contains(status) {
+            return .quotaExceeded
+        }
+        if rateLimitedStatuses.contains(status) {
+            return .rateLimited
+        }
+        if configurationStatuses.contains(status) {
+            return .invalidConfiguration(rejectedConfigurationMessage)
+        }
+        return .serverError(status)
+    }
+
+    /// Batch-count mismatch copy, shared by the batch clients and the
+    /// queue's own count guard so both surfaces word it identically.
+    static func expectedTranslationsMessage(expected: Int, got: Int) -> String {
+        "Expected \(expected) translations, got \(got)"
+    }
 }
 
 /// A batch translation engine behind `TranslationQueue` — the seam that lets

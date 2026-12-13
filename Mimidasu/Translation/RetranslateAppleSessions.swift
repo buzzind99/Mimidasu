@@ -31,20 +31,23 @@ final class RetranslateAppleSessions {
     }
 
     /// A bound wait for a hand-over: the kind and target it was registered
-    /// for, and the continuation to resume once the answer exists.
-    private struct Waiter {
+    /// for, and whether a lane generation turn may cancel it.
+    private struct WaiterMeta {
         let kind: TranslationEngineKind
         let target: String
         let laneOwned: Bool
-        let continuation: CheckedContinuation<LaneEngineResolution, Never>
     }
 
     private var fastArm = Arm()
     private var hifiArm = Arm()
 
-    @ObservationIgnored private var waiters: [Int: Waiter] = [:]
-    @ObservationIgnored private var waiterTimeouts: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var nextWaiterID = 0
+    @ObservationIgnored private let engineWaiters = WaitRegistry<LaneEngineResolution, WaiterMeta>()
+
+    /// Hand-over waits currently parked — the observable form of a wait in
+    /// flight, for callers that must not deliver past a boundary.
+    var parkedWaiterCount: Int {
+        engineWaiters.parkedCount
+    }
 
     private let tierAvailability: AppleTierAvailability
 
@@ -60,22 +63,6 @@ final class RetranslateAppleSessions {
     /// The Apple Intelligence session's config, read by its host.
     var hifiConfig: TranslationSession.Configuration? {
         hifiArm.config
-    }
-
-    /// ja→`target` configuration for one of the dedicated sessions. Mirrors
-    /// the live session's config except the strategy, which is set
-    /// EXPLICITLY above the strategy API: the property's default follows the
-    /// SDK the app was built against, which would hand both lanes the same
-    /// model as the live session and return byte-identical text, defeating
-    /// the feature. Below the strategy API the config stays plain (the
-    /// session is the fast model by definition).
-    func makeConfig(highFidelity: Bool, target: String) -> TranslationSession.Configuration {
-        var config = TranslationSession.Configuration(
-            source: Locale.Language(identifier: "ja"),
-            target: Locale.Language(identifier: target)
-        )
-        tierAvailability.applyPreferredStrategy(to: &config, highFidelity: highFidelity)
-        return config
     }
 
     /// The target the kind's armed config pins, if any.
@@ -106,7 +93,9 @@ final class RetranslateAppleSessions {
             invalidateStoredConfig(for: kind)
         }
         arm.engine = nil
-        arm.config = makeConfig(highFidelity: kind == .appleHighFidelity, target: target)
+        arm.config = tierAvailability.makeConfig(
+            target: target, highFidelity: kind == .appleHighFidelity
+        )
         arm.target = target
         setArm(arm, for: kind)
     }
@@ -132,7 +121,10 @@ final class RetranslateAppleSessions {
         }
         arm.engine = engine
         setArm(arm, for: kind)
-        resumeWaiters(kind: kind, target: target, engine: engine)
+        engineWaiters.resumeAll(
+            matching: { meta in meta.kind == kind && meta.target == target },
+            with: .ready(engine)
+        )
     }
 
     /// Waits bounded for the kind's session to be handed over for `target`.
@@ -150,45 +142,21 @@ final class RetranslateAppleSessions {
         if let engine = engine(for: kind, target: target) {
             return .ready(engine)
         }
-        let waiterID = nextWaiterID
-        nextWaiterID += 1
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                // No suspension exists between the stored-engine check above
-                // and this registration, so a hand-over cannot land in between.
-                // A cancellation that is already pending runs its handler's
-                // main-actor hop only after this synchronous body registers.
-                waiters[waiterID] = Waiter(
-                    kind: kind, target: target, laneOwned: laneOwned,
-                    continuation: continuation
-                )
-                waiterTimeouts[waiterID] = Task { [weak self] in
-                    guard let self else { return }
-                    do {
-                        try await Task.sleep(for: timeout)
-                    } catch {
-                        return
-                    }
-                    finishWaiter(waiterID, with: .timedOut)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.finishWaiter(waiterID, with: .cancelled)
-            }
-        }
+        // No suspension exists between the stored-engine check above and
+        // this registration, so a hand-over cannot land in between. A
+        // cancellation that is already pending runs its handler's
+        // main-actor hop only after the synchronous registration.
+        return await engineWaiters.wait(
+            timeout: timeout, timedOutOutcome: .timedOut, cancelledOutcome: .cancelled,
+            meta: WaiterMeta(kind: kind, target: target, laneOwned: laneOwned)
+        )
     }
 
     /// Cancels the hand-over waits a lane generation turn makes stale,
     /// leaving the bulk run's own resolution parked. Lane waiters are the
     /// per-row retries; only a teardown cancels the job's waiter too.
     func cancelLaneWaiters() {
-        let matching = waiters.filter { entry in
-            entry.value.laneOwned
-        }.map(\.key)
-        for waiterID in matching {
-            finishWaiter(waiterID, with: .cancelled)
-        }
+        engineWaiters.resumeAll(matching: { meta in meta.laneOwned }, with: .cancelled)
     }
 
     /// Drops both armed-session states for a new lane generation. Armed
@@ -200,9 +168,7 @@ final class RetranslateAppleSessions {
     /// go with the old configs, and outstanding waits resolve as cancelled —
     /// no task can deliver past the generation boundary this marks.
     func teardown() {
-        for waiterID in Array(waiters.keys) {
-            finishWaiter(waiterID, with: .cancelled)
-        }
+        engineWaiters.resumeAll(matching: { _ in true }, with: .cancelled)
         for kind in [TranslationEngineKind.appleFast, .appleHighFidelity] {
             guard var arm = arm(for: kind), arm.config != nil,
                   let target = arm.target
@@ -213,8 +179,8 @@ final class RetranslateAppleSessions {
             // reassignment, the same invalidate-then-reassign shape the live
             // session's refresh uses so the host re-fires.
             invalidateStoredConfig(for: kind)
-            arm.config = makeConfig(
-                highFidelity: kind == .appleHighFidelity, target: target
+            arm.config = tierAvailability.makeConfig(
+                target: target, highFidelity: kind == .appleHighFidelity
             )
             arm.engine = nil
             setArm(arm, for: kind)
@@ -247,25 +213,5 @@ final class RetranslateAppleSessions {
         case .appleHighFidelity: hifiArm = arm
         default: break
         }
-    }
-
-    private func resumeWaiters(
-        kind: TranslationEngineKind, target: String, engine: any TranslationEngine
-    ) {
-        let matching = waiters.filter { entry in
-            entry.value.kind == kind && entry.value.target == target
-        }.map(\.key)
-        for waiterID in matching {
-            finishWaiter(waiterID, with: .ready(engine))
-        }
-    }
-
-    /// Resumes one waiter at most once. Everything here runs on the main
-    /// actor, so removing the record before resuming is enough to make a
-    /// late timeout or cancellation a no-op.
-    private func finishWaiter(_ waiterID: Int, with resolution: LaneEngineResolution) {
-        guard let waiter = waiters.removeValue(forKey: waiterID) else { return }
-        waiterTimeouts.removeValue(forKey: waiterID)?.cancel()
-        waiter.continuation.resume(returning: resolution)
     }
 }

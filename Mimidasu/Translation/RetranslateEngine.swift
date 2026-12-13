@@ -102,36 +102,24 @@ enum TranslationEngineKind: String, Codable, Sendable, Equatable {
     }
 
     /// The tier this kind names — the one vocabulary of engine names. The
-    /// mapping is total so a stamped row can always render its label; the
-    /// catalog's tier shapes are pinned against it by the identity tests.
+    /// two Apple identities keep their special cases (no provider row
+    /// names them); every provider-backed kind reads its tier from the
+    /// provider's catalog row at the default tier facts, so a stamped row
+    /// always renders its label and the row stays the single source.
     var tier: TranslationTier {
         switch self {
         case .appleFast:
-            .appleOnDevice
+            return .appleOnDevice
         case .appleHighFidelity:
-            .appleHighFidelity
-        case .google:
-            .google
-        case .deepl:
-            .deepL(.unknown)
-        case .openrouter:
-            .openRouter
-        case .openai:
-            .openAI
-        case .anthropic:
-            .anthropic
-        case .moonshot:
-            .moonshot
-        case .zai:
-            .zai
-        case .deepseek:
-            .deepSeek
-        case .xai:
-            .xAI
-        case .opencodeGo:
-            .opencodeGo
-        case .opencodeConsole:
-            .opencodeConsole
+            return .appleHighFidelity
+        default:
+            guard let provider else {
+                assertionFailure("external engine kind \(rawValue) has no provider")
+                return .appleOnDevice
+            }
+            return ProviderCatalog.spec(for: provider).tier.resolve(
+                appleHighFidelity: false, deepLTier: .unknown
+            )
         }
     }
 
