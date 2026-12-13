@@ -330,10 +330,13 @@ struct DictionaryFilterPanel: View {
     /// Keys the `FlowLayout` cache on what it lays out: the disclosure state,
     /// the chips on screen, and the selection (which recolors them).
     private var posFingerprint: String {
-        let expanded = posExpanded ? "open" : "shut"
-        let visible = visiblePOSGroups.map(\.label).joined(separator: "\n")
-        let selected = state.filters.posGroups.map(\.label).sorted().joined(separator: "\n")
-        return "\(expanded)\n\(visible)\n\(selected)"
+        disclosureFingerprint(
+            expanded: posExpanded,
+            sections: [
+                visiblePOSGroups.map(\.label).joined(separator: "\n"),
+                state.filters.posGroups.map(\.label).sorted().joined(separator: "\n")
+            ]
+        )
     }
 
     /// The chevron toggling the POS row. A child of the flow, so it sits
@@ -341,10 +344,30 @@ struct DictionaryFilterPanel: View {
     /// trailing edge. Chrome, not a filter, so it stays enabled while the
     /// chips themselves are disabled under Names.
     private var posDisclosureButton: some View {
-        Button {
+        disclosureButton(
+            expanded: posExpanded,
+            collapsedHelp: "Show all parts of speech",
+            expandedHelp: "Collapse parts of speech"
+        ) {
             posExpanded.toggle()
+        }
+    }
+
+    /// One disclosure chevron: up while expanded, down while collapsed,
+    /// with the help and accessibility label naming the gesture each
+    /// state offers. No expanded trait exists in SwiftUI — the label
+    /// itself carries the state, the same pattern the row chevrons use.
+    private func disclosureButton(
+        expanded: Bool,
+        collapsedHelp: String,
+        expandedHelp: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let help = expanded ? expandedHelp : collapsedHelp
+        return Button {
+            action()
         } label: {
-            Image(systemName: posExpanded ? "chevron.up" : "chevron.down")
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 20, height: 20)
@@ -353,10 +376,14 @@ struct DictionaryFilterPanel: View {
         .buttonStyle(.plain)
         .pointerStyle(.link)
         .hoverHighlight(Circle())
-        .help(posExpanded ? "Collapse parts of speech" : "Show all parts of speech")
-        // No expanded trait exists in SwiftUI — the label itself carries the
-        // state, the same pattern the row chevrons use.
-        .accessibilityLabel(posExpanded ? "Collapse parts of speech" : "Show all parts of speech")
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    /// A flow-cache fingerprint: the disclosure state over the given
+    /// already-joined sections, newline-separated.
+    private func disclosureFingerprint(expanded: Bool, sections: [String]) -> String {
+        ([expanded ? "open" : "shut"] + sections).joined(separator: "\n")
     }
 
     /// The pinned chips the collapsed Names row keeps, in display order:
@@ -379,10 +406,13 @@ struct DictionaryFilterPanel: View {
     /// Keys the `FlowLayout` cache on what it lays out: the disclosure state,
     /// the chips on screen, and the selection (which recolors them).
     private var nameFingerprint: String {
-        let expanded = namesExpanded ? "open" : "shut"
-        let visible = visibleNameBadges.joined(separator: "\n")
-        let selected = state.filters.nameTypes.sorted().joined(separator: "\n")
-        return "\(expanded)\n\(visible)\n\(selected)"
+        disclosureFingerprint(
+            expanded: namesExpanded,
+            sections: [
+                visibleNameBadges.joined(separator: "\n"),
+                state.filters.nameTypes.sorted().joined(separator: "\n")
+            ]
+        )
     }
 
     /// The chevron toggling the Names row. A child of the flow, so it sits
@@ -390,22 +420,13 @@ struct DictionaryFilterPanel: View {
     /// trailing edge. Chrome, not a filter, so it stays enabled while the
     /// chips themselves are disabled under Words.
     private var namesDisclosureButton: some View {
-        Button {
+        disclosureButton(
+            expanded: namesExpanded,
+            collapsedHelp: "Show all name types",
+            expandedHelp: "Collapse name types"
+        ) {
             namesExpanded.toggle()
-        } label: {
-            Image(systemName: namesExpanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Theme.secondaryText)
-                .frame(width: 20, height: 20)
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
-        .hoverHighlight(Circle())
-        .help(namesExpanded ? "Collapse name types" : "Show all name types")
-        // No expanded trait exists in SwiftUI — the label itself carries the
-        // state, the same pattern the row chevrons use.
-        .accessibilityLabel(namesExpanded ? "Collapse name types" : "Show all name types")
     }
 
     /// The small leading label each filter row carries, fixed wide so the

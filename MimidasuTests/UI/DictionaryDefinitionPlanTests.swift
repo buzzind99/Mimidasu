@@ -165,7 +165,7 @@ struct DictionaryDefinitionPlanTests {
     @Test("the favorites row opens on the entry favorite-first promotion led")
     func favoritesOpenOnPromotedLead() {
         let result = LookupResult(matched: "ほう", entries: homographs())
-        let identity = FavoriteIdentity(keys: Set(["報"].map(FavoriteIdentity.normalize)))
+        let identity = FavoriteIdentity(keys: Set(["報"].map(ReadingAlignment.compatibilityComposed)))
 
         let promoted = FavoritesPromotion.promotingFavorites(in: result, identity: identity)
         let plan = DictionaryDefinitionPlan(mode: .favoritesRow)

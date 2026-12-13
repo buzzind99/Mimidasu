@@ -50,6 +50,103 @@ struct DictionaryEntryPager: View {
     }
 }
 
+/// The dictionary search field card both reference-window modes share:
+/// a magnifying glass and a plain 13pt field on the shared card chrome,
+/// with an optional trailing slot inside the card (the search mode's
+/// spinner — a layout sibling, so its slot is real layout and the field
+/// text can never cross it). The search mode's field also expands
+/// (`expandsField`): single-line, tail-truncated, clipped, claiming the
+/// remainder so the trailing slot keeps its own.
+struct DictionarySearchFieldCard<Trailing: View>: View {
+    let placeholder: String
+    let text: Binding<String>
+    let focus: FocusState<Bool>.Binding
+    var expandsField = false
+    var trailing: (() -> Trailing)?
+
+    init(
+        placeholder: String,
+        text: Binding<String>,
+        focus: FocusState<Bool>.Binding,
+        expandsField: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.placeholder = placeholder
+        self.text = text
+        self.focus = focus
+        self.expandsField = expandsField
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        fieldRow
+            .padding(9)
+            .cardSurface(radius: 9)
+    }
+
+    @ViewBuilder
+    private var fieldRow: some View {
+        if let trailing {
+            HStack(spacing: 8) {
+                icon
+                field
+                trailing()
+            }
+        } else {
+            HStack(spacing: 8) {
+                icon
+                field
+            }
+        }
+    }
+
+    private var icon: some View {
+        Image(systemName: "magnifyingglass")
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.secondaryText)
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if expandsField {
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focus, equals: true)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                // Claims the remainder, so the trailing sibling keeps its
+                // own slot: the stack lays children out sequentially, and
+                // the 8pt spacing is a minimum gap the typed text cannot
+                // cross. Clipped so a long query scrolls inside its own
+                // box rather than drawing past it toward the spinner.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        } else {
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focus, equals: true)
+        }
+    }
+}
+
+extension DictionarySearchFieldCard where Trailing == EmptyView {
+    /// The field card with no trailing slot — Favorites' plain field.
+    init(
+        placeholder: String,
+        text: Binding<String>,
+        focus: FocusState<Bool>.Binding,
+        expandsField: Bool = false
+    ) {
+        self.placeholder = placeholder
+        self.text = text
+        self.focus = focus
+        self.expandsField = expandsField
+        trailing = nil
+    }
+}
+
 /// One badge chip (COMMON, ≈N5, POS): outlined capsule with a tinted fill,
 /// optionally led by a glyph. The icon marks the chips that say *why this row
 /// is here* rather than *what this word is* — the dictionary search's

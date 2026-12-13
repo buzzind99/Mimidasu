@@ -40,23 +40,12 @@ struct DictionarySearchView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.secondaryText)
-                TextField("Search the dictionary", text: query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused(searchFocus, equals: true)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // Claims the remainder, so the spinner sibling keeps its own
-                    // slot: the stack lays children out sequentially, and the
-                    // 8pt spacing is a minimum gap the typed text cannot cross.
-                    // Clipped so a long query scrolls inside its own box rather
-                    // than drawing past it toward the spinner.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipped()
+            DictionarySearchFieldCard(
+                placeholder: "Search the dictionary",
+                text: query,
+                focus: searchFocus,
+                expandsField: true
+            ) {
                 // A layout sibling rather than an overlay: its slot is real
                 // layout, so the text and the spinner can never share pixels —
                 // an overlay would need a separately-reserved inset that can
@@ -72,8 +61,6 @@ struct DictionarySearchView: View {
                         .frame(width: 14, height: 14)
                 }
             }
-            .padding(9)
-            .cardSurface(radius: 9)
             .onHeightChange { height in
                 if fieldHeight != height {
                     fieldHeight = height
@@ -269,12 +256,7 @@ struct DictionarySearchView: View {
     }
 
     private func messageCard(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 24)
+        StateMessageCard(text: text)
     }
 }
 
@@ -466,13 +448,7 @@ func searchWordRow<Extras: View, ResolvedContent: View>(
         readingHighlightRange: hit.rowReadingHighlight,
         labelSpacing: DictionaryWordRowLayout.searchLabelSpacing,
         accessibilityHeadword: hit.rowHeadword,
-        isExpanded: bindings.isExpanded,
-        onToggle: bindings.onToggle,
-        trailingHeadword: bindings.trailingHeadword,
-        isFavorite: bindings.isFavorite,
-        onToggleFavorite: bindings.onToggleFavorite,
-        onCopy: bindings.onCopy,
-        phase: bindings.phase,
+        bindings: bindings,
         surface: hit.headword ?? "",
         extras: extras,
         resolvedContent: resolvedContent

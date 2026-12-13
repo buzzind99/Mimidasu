@@ -597,7 +597,7 @@ extension RubyTextView {
     /// tests.
     static func surfaceAttributedText(_ text: String) -> AttributedString {
         var attributed = AttributedString(text)
-        attributed.languageIdentifier = "ja"
+        attributed.languageIdentifier = TargetLanguage.japaneseCode
         return attributed
     }
 }

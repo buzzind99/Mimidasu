@@ -188,17 +188,17 @@ struct DictionaryWordRowTests {
     func trailingControls() {
         // A hit with no headword has nothing to key a favorite on, so it
         // carries neither the copy nor the star.
-        #expect(searchRow(hit(keb: nil, reb: nil)).trailingHeadword == nil)
-        #expect(searchRow(hit(keb: "負ける")).trailingHeadword == "負ける")
+        #expect(searchRow(hit(keb: nil, reb: nil)).bindings.trailingHeadword == nil)
+        #expect(searchRow(hit(keb: "負ける")).bindings.trailingHeadword == "負ける")
         // Every favorites row is a word.
-        #expect(favoritesRow(word()).trailingHeadword == "負ける")
+        #expect(favoritesRow(word()).bindings.trailingHeadword == "負ける")
     }
 
     @Test("the favorites star is always filled; the search star is the store's answer")
     func starState() {
-        #expect(favoritesRow(word()).isFavorite)
-        #expect(searchRow(hit(), isFavorite: true).isFavorite)
-        #expect(searchRow(hit(), isFavorite: false).isFavorite == false)
+        #expect(favoritesRow(word()).bindings.isFavorite)
+        #expect(searchRow(hit(), isFavorite: true).bindings.isFavorite)
+        #expect(searchRow(hit(), isFavorite: false).bindings.isFavorite == false)
     }
 
     @Test("the row's accessible name is the headword it shows")
