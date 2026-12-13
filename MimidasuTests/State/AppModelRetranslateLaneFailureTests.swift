@@ -13,7 +13,6 @@ struct AppModelRetranslateLaneFailureTests {
     // MARK: - Fixtures
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateLaneFailure")
-    private let resultTimeout: TimeInterval = 5
 
     /// The plan routes externals by the stored key, so a lane-flight fixture
     /// that injects an engine must also store the key the click checks.
@@ -133,7 +132,7 @@ struct AppModelRetranslateLaneFailureTests {
     @Test("a lane failure crossing a stop posts nothing — the stop already cleared the toasts")
     func laneFailureCrossingStopPostsNoToast() async {
         let model = await harness.makeModel()
-        let engine = LaneGatedFailingEngine()
+        let engine = GatedTranslationEngine(prefix: "JA:", batchSize: 4, failsOnRelease: true)
         model.retranslate.retranslateEngineFactory = { _, _ in engine }
         model.translationSettings.selectRetranslate(.google)
         saveTestKey(.google, on: model)
@@ -248,44 +247,4 @@ private final class LaneCancellableEngine: TranslationEngine, @unchecked Sendabl
         try await Task.sleep(for: .seconds(30))
         return texts.map { text in "JA:\(text)" }
     }
-}
-
-/// Lane fixture whose `translate` waits, then THROWS. Deliberately
-/// cancellation-blind: a stop cancels the lane task, and in a cancelled task
-/// the bounded wait's sleeps throw instantly and are swallowed by `try?` —
-/// the loop spins out and the `Failed()` error surfaces right after the
-/// stop, classified as a real failure rather than a `CancellationError`
-/// (the point: a failure whose catch runs after the stop). The gate is the
-/// non-cancelled path's release and stays as belt-and-braces here.
-private final class LaneGatedFailingEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 4
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let state = Mutex(LaneFailureGateState())
-
-    var recordedBatches: [[String]] {
-        state.withLock { gateState in gateState.batches }
-    }
-
-    func openGate() {
-        state.withLock { gateState in gateState.open = true }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { gateState in gateState.batches.append(texts) }
-        // Bounded so a gate that never opens cannot hang the suite.
-        for _ in 0 ..< 500 {
-            if state.withLock({ gateState in gateState.open }) {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        struct Failed: Error {}
-        throw Failed()
-    }
-}
-
-private struct LaneFailureGateState {
-    var open = false
-    var batches: [[String]] = []
 }

@@ -16,7 +16,6 @@ struct AppModelRetranslateLaneOwnershipTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateLaneOwnership")
     private let sentenceText = "テスト"
-    private let resultTimeout: TimeInterval = 5
 
     /// The plan routes externals by the stored key, so a lane-flight fixture
     /// that injects an engine must also store the key the click checks.
@@ -28,7 +27,7 @@ struct AppModelRetranslateLaneOwnershipTests {
     /// suite's many bounded waits read one line apiece.
     private func expectPoll(
         _ message: Comment,
-        _ condition: @escaping () -> Bool
+        _ condition: @MainActor @escaping () -> Bool
     ) async {
         #expect(
             await pollUntil(timeout: resultTimeout, condition),
@@ -124,7 +123,7 @@ struct AppModelRetranslateLaneOwnershipTests {
         let model = await harness.makeModel()
         let engine = LaneEchoEngine()
         model.translationSettings.selectRetranslate(.appleFast)
-        model.appleHighFidelityProbe = (false, model.translationSettings.targetLanguage.code)
+        model.translationSession.appleHighFidelityProbe = (false, model.translationSettings.targetLanguage.code)
         // An external live session makes Apple-fast a genuine lane; the
         // dedicated fast session starts unarmed, so the flight parks in the
         // engine wait.
@@ -140,7 +139,7 @@ struct AppModelRetranslateLaneOwnershipTests {
         // Let the flight enter the wait before the boundary lands.
         try? await Task.sleep(for: .milliseconds(100))
         model.phase = .idle
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -159,7 +158,7 @@ struct AppModelRetranslateLaneOwnershipTests {
     func captureRestartCancelsParkedArmWait() async {
         let model = await harness.makeModel()
         model.translationSettings.selectRetranslate(.appleFast)
-        model.appleHighFidelityProbe = (false, model.translationSettings.targetLanguage.code)
+        model.translationSession.appleHighFidelityProbe = (false, model.translationSettings.targetLanguage.code)
         // An external live session makes Apple-fast a genuine alternate lane.
         model.translationSession.activeTranslationEngine = .external
         model.translationSession.activeExternalProvider = .google
@@ -219,7 +218,7 @@ struct AppModelRetranslateLaneOwnershipTests {
             "the flight parks in the engine"
         )
 
-        model.handleTranslationStatus(.unavailable("Apple failed", .permanent))
+        model.translationSession.handleStatus(.unavailable("Apple failed", .permanent))
         #expect(
             model.retranslate.pendingRetranslations == [7],
             "the lane translation still has a deliverer"

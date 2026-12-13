@@ -1,6 +1,5 @@
 import Foundation
 @testable import Mimidasu
-import Synchronization
 import Testing
 
 /// Tests the re-translate lane's archive mode: the widened gate (no live
@@ -13,59 +12,8 @@ import Testing
 struct AppModelRetranslateArchiveTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateArchive")
-    private let resultTimeout: TimeInterval = 5
 
     // MARK: - Fixtures
-
-    /// Echoes `FR:`-prefixed text and counts flights. The prefix names the
-    /// archive fixture's stored target ("fr"), so a landed row proves the
-    /// retry ran and stamped through the archive route.
-    private final class ArchiveEchoEngine: TranslationEngine, @unchecked Sendable {
-        let preferredBatchSize = 16
-        var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-        private let state = Mutex((count: 0, batches: [[String]]()))
-
-        var recordedBatches: [[String]] {
-            state.withLock { pair in pair.batches }
-        }
-
-        func translate(_ texts: [String]) async throws -> [String] {
-            state.withLock { pair in
-                pair.count += 1
-                pair.batches.append(texts)
-            }
-            return texts.map { text in "FR:\(text)" }
-        }
-    }
-
-    /// Parks inside `translate` until `open()` — holds a lane flight mid-air.
-    private final class GatedArchiveEngine: TranslationEngine, @unchecked Sendable {
-        let preferredBatchSize = 16
-        var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-        private let state = Mutex((gate: DispatchSemaphore(value: 0), count: 0))
-
-        var callCount: Int {
-            state.withLock { pair in pair.count }
-        }
-
-        func open() {
-            state.withLock { pair in pair.gate }.signal()
-        }
-
-        func translate(_ texts: [String]) async throws -> [String] {
-            state.withLock { pair in pair.count += 1 }
-            let gate = state.withLock { pair in pair.gate }
-            await withCheckedContinuation { continuation in
-                DispatchQueue.global().async {
-                    _ = gate.wait(timeout: .now() + 10)
-                    continuation.resume()
-                }
-            }
-            return texts.map { text in "FR:\(text)" }
-        }
-    }
 
     private struct SUT {
         let model: AppModel
@@ -98,7 +46,7 @@ struct AppModelRetranslateArchiveTests {
         let target = TargetLanguage(
             code: model.archiveViewingCode ?? model.translationSettings.targetLanguage.code
         )
-        return model.retranslatePlan(surface: .archive, target: target)
+        return model.retranslate.plan(surface: .archive, target: target)
     }
 
     /// The plan routes externals by the stored key, so a lane-flight fixture
@@ -162,7 +110,7 @@ struct AppModelRetranslateArchiveTests {
         // Unarmed at click time: the lane armed the fast config and waits;
         // the host hand-over serves the flight.
         #expect(sut.model.retranslate.fastSessionConfig != nil, "the archive route arms its own session")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: ArchiveEchoEngine())
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: EchoTranslationEngine(prefix: "FR:"))
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -194,37 +142,37 @@ struct AppModelRetranslateArchiveTests {
     func doubleClickIsIdempotent() async {
         let sut = await makeSUT()
         let target = entrySentence(in: sut.model, at: 0)
-        let engine = GatedArchiveEngine()
+        let engine = GatedTranslationEngine(prefix: "FR:")
 
         sut.model.retranslate.retranslateSentence(target)
         // The click arms the archive-target config; the hand-over then
         // serves the lane's wait.
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
-        #expect(await pollUntil(timeout: resultTimeout) { engine.callCount == 1 }, "the flight starts")
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
+        #expect(await pollUntil(timeout: resultTimeout) { engine.enteredCount == 1 }, "the flight starts")
         sut.model.retranslate.retranslateSentence(target)
 
         #expect(sut.model.retranslate.pendingRetranslations == [0], "the marker holds a second click back")
-        engine.open()
+        engine.openGate()
         #expect(
             await pollUntil(timeout: resultTimeout) {
                 sut.model.pane.entries.first?.translations.first?.engine == .appleFast
             }
         )
-        #expect(engine.callCount == 1, "exactly one flight ran")
+        #expect(engine.enteredCount == 1, "exactly one flight ran")
     }
 
     @Test("closing the archive mid-flight drops the landing without writing back")
     func closeDuringFlightDropsResult() async {
         let sut = await makeSUT()
         let target = entrySentence(in: sut.model, at: 0)
-        let engine = GatedArchiveEngine()
+        let engine = GatedTranslationEngine(prefix: "FR:")
 
         sut.model.retranslate.retranslateSentence(target)
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
-        #expect(await pollUntil(timeout: resultTimeout) { engine.callCount == 1 }, "the flight starts")
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
+        #expect(await pollUntil(timeout: resultTimeout) { engine.enteredCount == 1 }, "the flight starts")
 
         sut.model.closeArchive()
-        engine.open()
+        engine.openGate()
 
         // The flight resolves and its guards retire it; nothing lands and
         // the store never sees the orphan.
@@ -238,7 +186,7 @@ struct AppModelRetranslateArchiveTests {
     @Test("an external selection flies the injected engine and stamps the archive target")
     func externalSelectionStampsArchiveTarget() async {
         let sut = await makeSUT()
-        let engine = ArchiveEchoEngine()
+        let engine = EchoTranslationEngine(prefix: "FR:")
         sut.model.retranslate.retranslateEngineFactory = { provider, _ in
             provider == .google ? engine : nil
         }
@@ -293,7 +241,7 @@ struct AppModelRetranslateArchiveTests {
         #expect(sut.model.translationSettings.retranslateEngine == .session)
         #expect(archivePlan(sut.model).isAlternate)
         #expect(
-            sut.model.retranslateRowPlan(
+            sut.model.retranslate.rowPlan(
                 for: sut.model.pane.entries[0], surface: .archive, target: target
             ).isEnabled
         )
@@ -303,7 +251,7 @@ struct AppModelRetranslateArchiveTests {
         sut.model.translationSettings.selectRetranslate(.google)
         #expect(!archivePlan(sut.model).isAlternate)
         #expect(
-            !sut.model.retranslateRowPlan(
+            !sut.model.retranslate.rowPlan(
                 for: sut.model.pane.entries[0], surface: .archive, target: target
             ).isEnabled,
             "the unavailable route hides the retry button"
@@ -313,7 +261,7 @@ struct AppModelRetranslateArchiveTests {
         // The closed pane turns the route back to live semantics.
         sut.model.closeArchive()
         #expect(
-            !sut.model.retranslatePlan(
+            !sut.model.retranslate.plan(
                 surface: .live, target: sut.model.translationSettings.targetLanguage
             ).isAlternate
         )
@@ -321,9 +269,7 @@ struct AppModelRetranslateArchiveTests {
 
     @Test("the high-fidelity selection arms its own dedicated session in archive mode")
     func hifiSelectionArmsHifiSession() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity lane requires macOS 26.4")
         let sut = await makeSUT()
         sut.model.translationSettings.selectRetranslate(.appleHighFidelity)
 
@@ -364,14 +310,12 @@ struct AppModelRetranslateArchiveTests {
 
     @Test("an archive row retry degrades high fidelity only for the probed pair")
     func rowRetryDegradesHifiForProbedTarget() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity arm requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity arm requires macOS 26.4")
         let sut = await makeSUT()
         sut.model.translationSettings.selectRetranslate(.appleHighFidelity)
         // The probe landed not-installed for the archive's own pair — the
         // row path degrades with the same target-scoped rule as the bulk run.
-        sut.model.appleHighFidelityProbe = (false, "fr")
+        sut.model.translationSession.appleHighFidelityProbe = (false, "fr")
 
         sut.model.retranslate.retranslateSentence(entrySentence(in: sut.model, at: 0))
 
@@ -383,12 +327,12 @@ struct AppModelRetranslateArchiveTests {
     @Test("a row retry that lands after a viewing-language switch keeps the click-time target")
     func rowRetryKeepsClickTimeTarget() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         // The archive route arms its own dedicated session; seed it with the
         // gated engine so both chained flights park on the same double.
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         let first = entrySentence(in: sut.model, at: 0)
         let second = entrySentence(in: sut.model, at: 1)

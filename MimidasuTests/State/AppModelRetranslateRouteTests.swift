@@ -13,7 +13,6 @@ import Testing
 struct AppModelRetranslateRouteTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateRoute")
-    private let resultTimeout: TimeInterval = 5
 
     /// An HTTP transport that always answers `status` — hermetic insurance
     /// for suites that activate a real external engine (no factory): one
@@ -34,7 +33,7 @@ struct AppModelRetranslateRouteTests {
     /// The live plan for the current settings target — what the transcript's
     /// retry button and the click path both read.
     private func livePlan(_ model: AppModel) -> RetranslatePlan {
-        model.retranslatePlan(surface: .live, target: model.translationSettings.targetLanguage)
+        model.retranslate.plan(surface: .live, target: model.translationSettings.targetLanguage)
     }
 
     /// Attaches a queue worker and returns the engine too: the degrade tests
@@ -79,9 +78,9 @@ struct AppModelRetranslateRouteTests {
         model.phase = .running
         let target = model.translationSettings.targetLanguage.code
         model.retranslate.appleSessions.arm(kind: .appleFast, target: target)
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
         model.retranslate.appleSessions.arm(kind: .appleHighFidelity, target: target)
-        model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: LaneEchoEngine())
 
         // A live lane flight gives the stop a marker and a chained task to
         // retire, instead of staging both by hand.
@@ -121,9 +120,7 @@ struct AppModelRetranslateRouteTests {
     /// and defeating the feature.
     @Test("the dedicated lane configs pin their Apple strategies")
     func retranslateConfigsPinStrategies() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("preferredStrategy requires macOS 26.4")
-        }
+        guard #available(macOS 26.4, *) else { try Test.cancel("preferredStrategy requires macOS 26.4") }
         let model = await makeSUT()
         let target = model.translationSettings.targetLanguage.code
         model.retranslate.appleSessions.arm(kind: .appleFast, target: target)
@@ -145,9 +142,7 @@ struct AppModelRetranslateRouteTests {
     func planAlternateRouteTracksSelection() async throws {
         // The second half of the truth table pivots on the probe-installed
         // Apple identity, which `activeEngineKind` only reports on 26.4+.
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the installed-probe half of the truth table requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the installed-probe half of the truth table requires macOS 26.4")
         let model = await makeSUT()
 
         #expect(!livePlan(model).isAlternate, "the session selection is never alternate")
@@ -170,7 +165,7 @@ struct AppModelRetranslateRouteTests {
         // Once the probe lands installed, the truth table resolves: the
         // live session IS Apple Intelligence, so the hifi selection is the
         // same engine and the fast selection is the alternate.
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         #expect(livePlan(model).isAlternate == false, "the live session IS Apple Intelligence now")
         model.translationSettings.selectRetranslate(.appleFast)
         #expect(livePlan(model).isAlternate)
@@ -222,7 +217,7 @@ struct AppModelRetranslateRouteTests {
     )
     func appleSelectionDegradesToSessionWhenLiveRunsSameKind(testCase: AppleSessionDegrade) async {
         let model = await makeSUT()
-        model.appleHighFidelityProbe = testCase.probe
+        model.translationSession.appleHighFidelityProbe = testCase.probe
         let laneCalls = Mutex(0)
         model.retranslate.retranslateEngineFactory = { provider, _ in
             laneCalls.withLock { counter in counter += 1 }
@@ -284,12 +279,12 @@ struct AppModelRetranslateRouteTests {
         model.translationSettings.select(.google)
         model.translationSettings.selectRetranslate(.appleHighFidelity)
 
-        model.activateTranslation()
-        defer { model.translationWorker?.cancel() }
+        model.translationSession.activate()
+        defer { model.translationSession.translationWorker?.cancel() }
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
-                model.appleHighFidelityProbe == (false, model.translationSettings.targetLanguage.code)
+                model.translationSession.appleHighFidelityProbe == (false, model.translationSettings.targetLanguage.code)
             },
             "the external activation lands the high-fidelity probe for the current pair"
         )
@@ -315,21 +310,21 @@ struct AppModelRetranslateRouteTests {
 
         model.retranslate.selectRetranslateEngine(.appleFast)
         #expect(model.translationSettings.retranslateEngine == .appleFast)
-        #expect(model.providerAwaitingDisclosure == nil)
+        #expect(model.translationSession.providerAwaitingDisclosure == nil)
 
         model.retranslate.selectRetranslateEngine(.appleHighFidelity)
         #expect(model.translationSettings.retranslateEngine == .appleHighFidelity)
-        #expect(model.providerAwaitingDisclosure == nil)
+        #expect(model.translationSession.providerAwaitingDisclosure == nil)
 
         model.retranslate.selectRetranslateEngine(.deepl)
-        #expect(model.providerAwaitingDisclosure == .retranslateEngine(.deepl))
+        #expect(model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl))
         #expect(
             model.translationSettings.retranslateEngine == .appleHighFidelity,
             "the selection is held until the disclosure confirms"
         )
 
-        model.confirmCloudDisclosure(.retranslateEngine(.deepl))
+        model.translationSession.confirmDisclosure(.retranslateEngine(.deepl))
         #expect(model.translationSettings.retranslateEngine == .deepl)
-        #expect(model.providerAwaitingDisclosure == nil)
+        #expect(model.translationSession.providerAwaitingDisclosure == nil)
     }
 }

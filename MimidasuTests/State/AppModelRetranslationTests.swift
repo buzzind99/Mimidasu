@@ -1,6 +1,5 @@
 import Foundation
 @testable import Mimidasu
-import Synchronization
 import Testing
 
 /// Tests `AppModel`'s manual per-row re-translation surface end to end: a
@@ -18,7 +17,6 @@ struct AppModelRetranslationTests {
 
     private let sentenceText = "テスト"
     private let translationText = "Test"
-    private let resultTimeout: TimeInterval = 5
 
     // MARK: - Helpers
 
@@ -35,8 +33,8 @@ struct AppModelRetranslationTests {
     /// engine. The caller owns releasing the gate and cancelling the worker.
     private func parkQueueRetry(
         _ model: AppModel
-    ) async -> (engine: GatedRetranslateEngine, worker: Task<Void, Never>) {
-        let engine = GatedRetranslateEngine()
+    ) async -> (engine: GatedTranslationEngine, worker: Task<Void, Never>) {
+        let engine = GatedTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         model.phase = .running
         let sentence = makeSentence(index: 7)
@@ -65,7 +63,7 @@ struct AppModelRetranslationTests {
     @Test("a manual re-translation replaces the row's translation in place")
     func retranslateReplacesInPlace() async {
         let model = await harness.makeModel()
-        let engine = EchoRetranslateEngine()
+        let engine = EchoTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer { worker.cancel() }
         model.phase = .running
@@ -92,7 +90,7 @@ struct AppModelRetranslationTests {
     @Test("a second retry click while the row already retranslates is a no-op")
     func retranslateTwiceIsIdempotent() async {
         let model = await harness.makeModel()
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer {
             engine.openGate()
@@ -145,7 +143,7 @@ struct AppModelRetranslationTests {
     @Test("a retry click on a sentence already being translated is a no-op")
     func retranslateGatedOnAlreadyTranslating() async {
         let model = await harness.makeModel()
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer {
             engine.openGate()
@@ -195,7 +193,7 @@ struct AppModelRetranslationTests {
     @Test("a manual re-translation stays available after the capture source is lost")
     func retranslateAllowedInSourceLost() async {
         let model = await harness.makeModel()
-        let engine = EchoRetranslateEngine()
+        let engine = EchoTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer { worker.cancel() }
         model.phase = .sourceLost
@@ -243,11 +241,11 @@ struct AppModelRetranslationTests {
     @Test("the runtime's workerAttached tracks the queue worker's attach and release")
     func workerAttachedTracksQueueWorker() async {
         let model = await harness.makeModel()
-        #expect(!model.translationRuntime.workerAttached, "no run has attached an engine yet")
+        #expect(!model.translationSession.runtime.workerAttached, "no run has attached an engine yet")
 
-        let worker = await harness.attachWorker(model, engine: EchoRetranslateEngine())
+        let worker = await harness.attachWorker(model, engine: EchoTranslationEngine())
         #expect(
-            model.translationRuntime.workerAttached,
+            model.translationSession.runtime.workerAttached,
             "the snapshot flips on when the run attaches its engine"
         )
 
@@ -256,7 +254,7 @@ struct AppModelRetranslationTests {
         worker.cancel()
         await worker.value
         #expect(
-            !model.translationRuntime.workerAttached,
+            !model.translationSession.runtime.workerAttached,
             "the snapshot flips off when the run releases its engine"
         )
     }
@@ -271,7 +269,7 @@ struct AppModelRetranslationTests {
         let model = await harness.makeModel()
         // Gated: the retry's flight parks, so nothing can retire the marker
         // but the code under test.
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer {
             engine.openGate()
@@ -283,10 +281,10 @@ struct AppModelRetranslationTests {
         model.retranslate.retranslateSentence(makeSentence(index: 7))
         #expect(model.retranslate.pendingRetranslations == [7], "the retry is marked pending")
 
-        model.handleTranslationStatus(.unavailable("engine failed", .permanent))
+        model.translationSession.handleStatus(.unavailable("engine failed", .permanent))
 
         #expect(model.retranslate.pendingRetranslations == [7], "the fallback will replay the sentence")
-        #expect(model.translationRuntime.fallbackLatched, "the fallback latched onto Apple")
+        #expect(model.translationSession.runtime.fallbackLatched, "the fallback latched onto Apple")
     }
 
     /// Every *other* `.unavailable` is terminal for the backlog: Apple itself
@@ -298,7 +296,7 @@ struct AppModelRetranslationTests {
     @Test("an unavailable Apple engine clears the marker so the row stays retryable")
     func unavailableAppleEngineClearsPendingRetranslations() async {
         let model = await harness.makeModel()
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let worker = await harness.attachWorker(model, engine: engine)
         defer {
             engine.openGate()
@@ -310,7 +308,7 @@ struct AppModelRetranslationTests {
         model.retranslate.retranslateSentence(makeSentence(index: 7))
         #expect(model.retranslate.pendingRetranslations == [7], "the retry is marked pending")
 
-        model.handleTranslationStatus(.unavailable("Apple failed", .permanent))
+        model.translationSession.handleStatus(.unavailable("Apple failed", .permanent))
 
         #expect(
             model.retranslate.pendingRetranslations.isEmpty,
@@ -331,7 +329,7 @@ struct AppModelRetranslationTests {
         model.translationSession.translationFallbackActive = true
         model.translationSession.activeTranslationEngine = .apple
 
-        model.handleTranslationStatus(.unavailable("Apple replay failed", .permanent))
+        model.translationSession.handleStatus(.unavailable("Apple replay failed", .permanent))
 
         #expect(model.retranslate.pendingRetranslations.isEmpty)
     }
@@ -364,7 +362,7 @@ struct AppModelRetranslationTests {
 
         model.sessionController.onSessionBegin?()
 
-        #expect(!model.translationRuntime.fallbackLatched)
+        #expect(!model.translationSession.runtime.fallbackLatched)
     }
 
     /// A result whose row is gone — the transcript cleared underneath it —
@@ -419,83 +417,5 @@ struct AppModelRetranslationTests {
 
         #expect(model.pane.entries[0].translations.count == 2)
         #expect(model.pane.entries[0].joinedTranslations == "First. / 두번째.")
-    }
-}
-
-/// Echo engine: `"EN:<text>"` for every input, counting each batch so tests can
-/// assert how many flights actually happened.
-private final class EchoRetranslateEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 16
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let state = Mutex(EchoEngineState())
-
-    var recordedBatches: [[String]] {
-        state.withLock { echoState in echoState.batches }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { echoState in echoState.batches.append(texts) }
-        return texts.map { text in "EN:\(text)" }
-    }
-}
-
-private struct EchoEngineState {
-    var batches: [[String]] = []
-}
-
-/// Engine whose `translate` parks until the gate opens, so a test can hold a
-/// flight mid-air and prove a second click does not start a competing one.
-/// `Mutex` guards the state because `translate` runs off the main actor.
-private struct GatedRetranslateEngineState {
-    var open = false
-    var batches: [[String]] = []
-    var waiters: [CheckedContinuation<Void, Never>] = []
-}
-
-private final class GatedRetranslateEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 16
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let state = Mutex(GatedRetranslateEngineState())
-
-    var recordedBatches: [[String]] {
-        state.withLock { gateState in gateState.batches }
-    }
-
-    /// Releases every parked `translate`, and lets any that arrives later
-    /// through. Repeat calls are safe — the waiters are drained, so there is
-    /// nothing left to resume twice.
-    func openGate() {
-        let parked = state.withLock { gateState -> [CheckedContinuation<Void, Never>] in
-            gateState.open = true
-            let parked = gateState.waiters
-            gateState.waiters.removeAll()
-            return parked
-        }
-        for waiter in parked {
-            waiter.resume()
-        }
-    }
-
-    /// Re-arms the gate so the *next* `translate` parks again — lets a test
-    /// release one flight and then hold the next one, which a one-way flag
-    /// cannot express. Parked waiters are unaffected (there are none between a
-    /// drain and the next call).
-    func closeGate() {
-        state.withLock { gateState in gateState.open = false }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { gateState in gateState.batches.append(texts) }
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { gateState -> CheckedContinuation<Void, Never>? in
-                guard !gateState.open else { return continuation }
-                gateState.waiters.append(continuation)
-                return nil
-            }
-            immediate?.resume()
-        }
-        return texts.map { text in "EN:\(text)" }
     }
 }

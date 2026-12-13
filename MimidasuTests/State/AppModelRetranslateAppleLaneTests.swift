@@ -11,7 +11,6 @@ import Testing
 struct AppModelRetranslateAppleLaneTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateAppleLane")
-    private let resultTimeout: TimeInterval = 5
 
     /// The two dedicated Apple lanes' still-arming timeout: the fast model
     /// against a live Apple session, and Intelligence against an external
@@ -71,20 +70,20 @@ struct AppModelRetranslateAppleLaneTests {
         // instantly.
         switch kind {
         case .appleFast:
-            model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+            model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
             #expect(model.retranslate.appleSessions.engine(for: .appleFast, target: target) == nil)
             model.retranslate.appleSessions.arm(kind: kind, target: target)
-            model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+            model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
             #expect(model.retranslate.appleSessions.engine(for: .appleFast, target: target) != nil)
             #expect(
                 model.retranslate.appleSessions.engine(for: .appleHighFidelity, target: target) == nil,
                 "the intelligence lane's slot is untouched"
             )
         case .appleHighFidelity:
-            model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: LaneEchoEngine())
+            model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: LaneEchoEngine())
             #expect(model.retranslate.appleSessions.engine(for: .appleHighFidelity, target: target) == nil)
             model.retranslate.appleSessions.arm(kind: kind, target: target)
-            model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: LaneEchoEngine())
+            model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: LaneEchoEngine())
             #expect(model.retranslate.appleSessions.engine(for: .appleHighFidelity, target: target) != nil)
             #expect(
                 model.retranslate.appleSessions.engine(for: .appleFast, target: target) == nil,
@@ -130,12 +129,10 @@ struct AppModelRetranslateAppleLaneTests {
     func appleFastStampsViaArmedSession() async throws {
         // The probe-installed Apple identity only exists on 26.4+; below it
         // the fast selection degrades to the session path instead.
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the armed fast lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the armed fast lane requires macOS 26.4")
         let model = await harness.makeModel()
         // A high-fidelity live session makes the fast model a real alternate.
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         model.translationSettings.selectRetranslate(.appleFast)
         model.phase = .running
         let worker = await harness.attachWorker(model)
@@ -150,7 +147,7 @@ struct AppModelRetranslateAppleLaneTests {
         // No session engine yet: the lane arms the config and waits (bounded)
         // while the `.translationTask` host hands one over.
         model.retranslate.retranslateSentence(sentence)
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -174,15 +171,13 @@ struct AppModelRetranslateAppleLaneTests {
         arguments: StillArmingLane.allCases
     )
     func stillArmingSessionPostsStartingToast(testCase: StillArmingLane) async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the armed Apple lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the armed Apple lane requires macOS 26.4")
         let model = await harness.makeModel()
         if testCase.usesExternalLiveSession {
             model.translationSession.activeTranslationEngine = .external
             model.translationSession.activeExternalProvider = .google
         }
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         model.translationSettings.selectRetranslate(testCase.selection)
         model.phase = .running
         let sentence = makeSentence(index: 7)
@@ -222,9 +217,7 @@ struct AppModelRetranslateAppleLaneTests {
 
     @Test("apple intelligence stamps via its armed session and arms only the hifi config")
     func appleIntelligenceStampsViaArmedSession() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the armed hifi lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the armed hifi lane requires macOS 26.4")
         let model = await harness.makeModel()
         // An EXTERNAL live session, so a high-fidelity retry is a genuine
         // alternate at every stage of the probe — a live Apple session would
@@ -248,8 +241,8 @@ struct AppModelRetranslateAppleLaneTests {
         model.retranslate.retranslateSentence(sentence)
         // The probe lands installed mid-lane: the pair genuinely serves the
         // Intelligence model, so the deferred lane flies as armed.
-        model.appleHighFidelityProbe = (true, "en")
-        model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: LaneEchoEngine())
+        model.translationSession.appleHighFidelityProbe = (true, "en")
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: LaneEchoEngine())
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -268,11 +261,9 @@ struct AppModelRetranslateAppleLaneTests {
         // Below 26.4 the fast selection resolves to the session path (or
         // no-ops outright), never to an armed lane — the whole scenario
         // would be vacuous.
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the armed fast lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the armed fast lane requires macOS 26.4")
         let model = await harness.makeModel()
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         model.translationSettings.selectRetranslate(.appleFast)
         model.phase = .running
         let sentence = makeSentence(index: 7)
@@ -302,9 +293,7 @@ struct AppModelRetranslateAppleLaneTests {
     @Test("a cancelled probe deferral retires the markers without reporting")
     func cancelledProbeDeferralRetiresMarkersSilently() async throws {
         // Below 26.4 the Apple-kind click has no probe gate to defer on.
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the probe-deferred fast lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the probe-deferred fast lane requires macOS 26.4")
         let model = await harness.makeModel()
         // The probe stays unlanded: an Apple-kind retry has no live
         // identity to route on, so it defers at the probe gate.
@@ -337,11 +326,9 @@ struct AppModelRetranslateAppleLaneTests {
 
     @Test("a stop cancels a parked arm wait without reporting")
     func stopCancelsParkedArmWaitSilently() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the armed fast lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the armed fast lane requires macOS 26.4")
         let model = await harness.makeModel()
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         model.translationSettings.selectRetranslate(.appleFast)
         model.phase = .running
         let worker = await harness.attachWorker(model)
@@ -392,7 +379,7 @@ struct AppModelRetranslateAppleLaneTests {
         // The probe landed not-installed for this pair: requesting high
         // fidelity anyway would silently return the fast model's text while
         // stamping the row "Apple Intelligence".
-        model.appleHighFidelityProbe = (false, "en")
+        model.translationSession.appleHighFidelityProbe = (false, "en")
         // An external live session, so the degraded fast selection is a
         // genuine alternate (a live fast Apple session would be served by the
         // session engine instead).
@@ -408,14 +395,14 @@ struct AppModelRetranslateAppleLaneTests {
             "the initial session translation is delivered before the retry"
         )
 
-        let plan = model.retranslatePlan(
+        let plan = model.retranslate.plan(
             surface: .live, target: model.translationSettings.targetLanguage
         )
         #expect(plan.context.effectiveSelection == .appleFast)
         #expect(plan.route == .lane(.appleFast), "the degrade routes through the fast lane")
 
         model.retranslate.retranslateSentence(sentence)
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
 
         #expect(
             await pollUntil(timeout: resultTimeout) {

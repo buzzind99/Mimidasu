@@ -16,7 +16,7 @@ struct RetranslatePlanContextTests {
         model.translationSettings.selectRetranslate(.deepl)
         model.translationSettings.select(TargetLanguage(code: "de"))
 
-        let plan = model.retranslatePlan(
+        let plan = model.retranslate.plan(
             surface: .live,
             target: model.translationSettings.targetLanguage
         )
@@ -31,7 +31,7 @@ struct RetranslatePlanContextTests {
         let model = await makeModel()
         model.translationSettings.selectRetranslate(.session)
 
-        let plan = model.retranslatePlan(surface: .archive, target: .english, selection: .google)
+        let plan = model.retranslate.plan(surface: .archive, target: .english, selection: .google)
 
         #expect(plan.context.selection == .google)
         #expect(plan.context.effectiveSelection == .google)
@@ -41,9 +41,9 @@ struct RetranslatePlanContextTests {
     func rowFacadeMatchesPlan() async {
         let model = await makeModel()
         let entry = SessionEntry(sentence: makeSentence(index: 2))
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
-        let row = model.retranslateRowPlan(for: entry, surface: .live, target: .english)
+        let row = model.retranslate.rowPlan(for: entry, surface: .live, target: .english)
 
         #expect(row == plan.row(for: entry))
     }
@@ -51,9 +51,9 @@ struct RetranslatePlanContextTests {
     @Test("copies the target's probe evidence")
     func copiesTierFacts() async {
         let model = await makeModel()
-        model.appleHighFidelityProbe = (installed: false, targetCode: "en")
+        model.translationSession.appleHighFidelityProbe = (installed: false, targetCode: "en")
 
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(plan.context.tier.highFidelityKnownUnavailable)
         #expect(!plan.context.tier.highFidelityOffered)
@@ -63,7 +63,7 @@ struct RetranslatePlanContextTests {
     func copiesAppleIdentity() async {
         let model = await makeModel()
 
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(plan.context.live.activeEngineKind == .appleFast)
         #expect(plan.context.live.attachedProvider == nil)
@@ -77,7 +77,7 @@ struct RetranslatePlanContextTests {
         model.translationSession.activeTranslationEngine = .external
         model.translationSession.activeExternalProvider = .deepl
 
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(plan.context.live.activeEngineKind == .deepl)
         #expect(plan.context.live.attachedProvider == .deepl)
@@ -90,15 +90,15 @@ struct RetranslatePlanContextTests {
         let model = await makeModel()
         model.translationSession.handleStatus(.unavailable("boom", .permanent))
 
-        #expect(model.retranslatePlan(surface: .live, target: .english).context.live.queueUnavailable)
+        #expect(model.retranslate.plan(surface: .live, target: .english).context.live.queueUnavailable)
 
         model.translationSession.handleStatus(.ready)
-        #expect(!model.retranslatePlan(surface: .live, target: .english).context.live.queueUnavailable)
+        #expect(!model.retranslate.plan(surface: .live, target: .english).context.live.queueUnavailable)
 
         model.translationSession.handleStatus(.unavailable("boom", .permanent))
         model.translationSession.sessionDidEnd()
         #expect(
-            !model.retranslatePlan(surface: .live, target: .english).context.live.queueUnavailable,
+            !model.retranslate.plan(surface: .live, target: .english).context.live.queueUnavailable,
             "a session boundary leaves the gate open for the next session"
         )
     }
@@ -110,12 +110,12 @@ struct RetranslatePlanContextTests {
         model.translationSettings.selectRetranslate(.session)
         model.translationSession.workerAttached = true
         let entry = SessionEntry(sentence: makeSentence(index: 0))
-        let row = model.retranslatePlan(surface: .live, target: .english).row(for: entry)
+        let row = model.retranslate.plan(surface: .live, target: .english).row(for: entry)
         #expect(row.isEnabled, "precondition: a live row with a worker can be retried")
 
         let gate = ObservedValuesRecorder(read: { model.translationSession.queueUnavailable })
         let rowEnabled = ObservedValuesRecorder(read: {
-            model.retranslatePlan(surface: .live, target: .english).row(for: entry).isEnabled
+            model.retranslate.plan(surface: .live, target: .english).row(for: entry).isEnabled
         })
 
         // The queue's per-batch churn: neither reader may wake.
@@ -140,19 +140,19 @@ struct RetranslatePlanContextTests {
     @Test("reads the observable worker mirror the queue's callback keeps in sync")
     func copiesWorkerMirror() async {
         let model = await makeModel()
-        let idle = model.retranslatePlan(surface: .live, target: .english)
+        let idle = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(!idle.context.live.workerAttached)
 
         model.translationSession.workerAttached = true
-        let mirrorOnly = model.retranslatePlan(surface: .live, target: .english)
+        let mirrorOnly = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(mirrorOnly.context.live.workerAttached)
 
         let worker = await harness.attachWorker(model)
         defer { worker.cancel() }
 
-        let attached = model.retranslatePlan(surface: .live, target: .english)
+        let attached = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(attached.context.live.workerAttached)
     }
@@ -164,7 +164,7 @@ struct RetranslatePlanContextTests {
         try? model.translationSettings.saveKey("sk-deepl", for: .deepl)
         model.translationSettings.setTestResult(.success, for: .google)
 
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(plan.context.keys.keyed == [.google, .deepl])
         #expect(plan.context.keys.configured == [.google])
@@ -175,12 +175,12 @@ struct RetranslatePlanContextTests {
         let model = await makeModel()
 
         model.phase = .paused
-        let livePlan = model.retranslatePlan(surface: .live, target: .english)
+        let livePlan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(livePlan.context.live.phaseIsLive)
 
         model.phase = .idle
-        let idlePlan = model.retranslatePlan(surface: .live, target: .english)
+        let idlePlan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(!idlePlan.context.live.phaseIsLive)
     }
@@ -188,12 +188,12 @@ struct RetranslatePlanContextTests {
     @Test("copies the archive job's running flag")
     func copiesArchiveJobFlag() async {
         let model = await makeModel()
-        let idlePlan = model.retranslatePlan(surface: .archive, target: .english)
+        let idlePlan = model.retranslate.plan(surface: .archive, target: .english)
 
         #expect(!idlePlan.context.row.archiveJobRunning)
 
         let claimed = model.archiveTranslationJob.claim(ArchiveTranslationJobFixtures.makeRequest())
-        let runningPlan = model.retranslatePlan(surface: .archive, target: .english)
+        let runningPlan = model.retranslate.plan(surface: .archive, target: .english)
 
         #expect(claimed)
         #expect(runningPlan.context.row.archiveJobRunning)
@@ -223,9 +223,9 @@ struct RetranslatePlanContextTests {
             "both parked retries own their markers"
         )
         model.translationSettings.showsRetranslateMarker = false
-        model.appleHighFidelityProbe = (installed: true, targetCode: "de")
+        model.translationSession.appleHighFidelityProbe = (installed: true, targetCode: "de")
 
-        let plan = model.retranslatePlan(surface: .live, target: .english)
+        let plan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(plan.context.row.pendingIndexes == [3, 5])
         #expect(!plan.context.row.showsMarker)
@@ -234,20 +234,18 @@ struct RetranslatePlanContextTests {
 
     @Test("a probe landing re-routes the live plan and refreshes its options")
     func probeLandingChangesLivePlan() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the strategy probe requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the strategy probe requires macOS 26.4")
         let model = await makeModel()
         model.phase = .running
         model.translationSettings.selectRetranslate(.appleFast)
 
-        let before = model.retranslatePlan(surface: .live, target: .english)
+        let before = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(before.route == .lane(.appleFast))
         #expect(before.options.contains(where: { option in option.engine == .appleHighFidelity }))
 
-        model.appleHighFidelityProbe = (installed: false, targetCode: "en")
-        let after = model.retranslatePlan(surface: .live, target: .english)
+        model.translationSession.appleHighFidelityProbe = (installed: false, targetCode: "en")
+        let after = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(after.route == .session)
         #expect(!after.options.contains(where: { option in option.engine == .appleFast }))
@@ -259,12 +257,12 @@ struct RetranslatePlanContextTests {
         let model = await makeModel()
         model.translationSettings.selectRetranslate(.appleFast)
 
-        let clickTime = model.retranslatePlan(
+        let clickTime = model.retranslate.plan(
             surface: .live, target: .english, selection: .google
         )
 
         model.translationSettings.selectRetranslate(.deepl)
-        let later = model.retranslatePlan(
+        let later = model.retranslate.plan(
             surface: .live, target: .english, selection: .google
         )
 
@@ -274,16 +272,14 @@ struct RetranslatePlanContextTests {
 
     @Test("high-fidelity evidence is scoped to the plan's target")
     func targetScopesHighFidelityEvidence() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the strategy probe requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the strategy probe requires macOS 26.4")
         let model = await makeModel()
         model.translationSettings.select(TargetLanguage.english)
-        model.appleHighFidelityProbe = (installed: false, targetCode: "en")
+        model.translationSession.appleHighFidelityProbe = (installed: false, targetCode: "en")
         model.translationSettings.select(TargetLanguage(code: "de"))
 
-        let english = model.retranslatePlan(surface: .archive, target: .english)
-        let german = model.retranslatePlan(surface: .archive, target: TargetLanguage(code: "de"))
+        let english = model.retranslate.plan(surface: .archive, target: .english)
+        let german = model.retranslate.plan(surface: .archive, target: TargetLanguage(code: "de"))
 
         #expect(english.context.tier.highFidelityKnownUnavailable)
         #expect(!german.context.tier.highFidelityKnownUnavailable)

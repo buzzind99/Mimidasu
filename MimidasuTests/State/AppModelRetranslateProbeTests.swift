@@ -11,12 +11,11 @@ import Testing
 struct AppModelRetranslateProbeTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateProbe")
-    private let resultTimeout: TimeInterval = 5
 
     /// The live plan's route for the current settings target — the decision
     /// the click executes and the probe landing re-plans.
     private func liveRoute(_ model: AppModel) -> RetranslateRoute {
-        model.retranslatePlan(
+        model.retranslate.plan(
             surface: .live, target: model.translationSettings.targetLanguage
         ).route
     }
@@ -25,9 +24,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a fast retry during a pending probe flies the dedicated fast session, not the live one")
     func pendingProbeFastRetryFliesDedicatedSession() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         // Live Apple, probe UNLANDED: the identity is unknown. The retry
         // must not take the session path on the provisional `.appleFast`
@@ -53,12 +50,12 @@ struct AppModelRetranslateProbeTests {
         // The probe lands installed — the live session turns out to run the
         // Intelligence model. The dedicated fast lane flies anyway: a
         // genuine alternate, stamped so.
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         #expect(
             liveRoute(model) == .lane(.appleFast),
             "the landed hifi identity leaves the fast lane a genuine alternate"
         )
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -72,9 +69,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a fast retry during a pending probe is served by the session once the probe rules the live session fast")
     func pendingProbeFastRetryServedBySessionWhenProbeSaysFast() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         model.translationSettings.selectRetranslate(.appleFast)
         #expect(
@@ -96,7 +91,7 @@ struct AppModelRetranslateProbeTests {
         // The probe lands NOT installed — the live session runs the fast
         // model, i.e. the engine the retry asked for. The lane hands the
         // retry to the session path instead of flying a duplicate.
-        model.appleHighFidelityProbe = (false, "en")
+        model.translationSession.appleHighFidelityProbe = (false, "en")
         #expect(
             liveRoute(model) == .session,
             "the landed fast identity makes the session the same-engine route"
@@ -120,9 +115,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a deferred intelligence retry on a live Apple session is served by the session once the probe confirms hifi")
     func deferredHifiRetryOnLiveAppleServedBySession() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         model.translationSettings.selectRetranslate(.appleHighFidelity)
         #expect(
@@ -146,7 +139,7 @@ struct AppModelRetranslateProbeTests {
         // already is. Flying a second hifi session would return
         // byte-identical text with the marker suppressed; the queue serves
         // instead.
-        model.appleHighFidelityProbe = (true, "en")
+        model.translationSession.appleHighFidelityProbe = (true, "en")
         #expect(
             liveRoute(model) == .session,
             "the landed hifi identity makes the session the same-engine route"
@@ -167,9 +160,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a landing that degrades the selection arms and flies the fast lane")
     func probeLandingDegradesToFastLane() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         // External live session: both Apple models are genuine alternates.
         model.translationSession.activeTranslationEngine = .external
@@ -196,13 +187,13 @@ struct AppModelRetranslateProbeTests {
         // high-fidelity generation. The landing re-reads the (newly armed)
         // fast lane's own storage instead.
         let staleHifiEngine = LaneEchoEngine()
-        model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: staleHifiEngine)
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: staleHifiEngine)
         // The probe lands NOT installed: the selection degrades to the fast
         // model. The lane arms the fast lane and flies IT — stamping the
         // model that actually ran, never hifi over fallback-fast text. The
         // engine arrives only after the arming is observable, mirroring the
         // `.translationTask` host, which fires on the config's appearance.
-        model.appleHighFidelityProbe = (false, "en")
+        model.translationSession.appleHighFidelityProbe = (false, "en")
         #expect(
             liveRoute(model) == .lane(.appleFast),
             "the landed degrade re-plans the click to the fast lane"
@@ -211,7 +202,7 @@ struct AppModelRetranslateProbeTests {
             await pollUntil(timeout: resultTimeout) { model.retranslate.fastSessionConfig != nil },
             "the degrade armed the fast lane"
         )
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -233,9 +224,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a mid-session teardown cancels a parked probe wait without reporting")
     func teardownDuringPendingProbeRetiresSilently() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         model.translationSession.activeTranslationEngine = .external
         model.translationSession.activeExternalProvider = .google
@@ -278,9 +267,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a hand-over to the session without a worker posts the unavailable toast")
     func handoffWithoutWorkerPostsUnavailableToast() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         model.translationSettings.selectRetranslate(.appleFast)
         #expect(
@@ -300,7 +287,7 @@ struct AppModelRetranslateProbeTests {
             await pollUntil(timeout: resultTimeout) { model.retranslate.pendingRetranslations.count == 1 },
             "the deferred lane owns the marker"
         )
-        model.appleHighFidelityProbe = (false, "en")
+        model.translationSession.appleHighFidelityProbe = (false, "en")
         #expect(
             liveRoute(model) == .session,
             "the landed fast identity hands the retry to the session path"
@@ -323,9 +310,7 @@ struct AppModelRetranslateProbeTests {
 
     @Test("a probe that never lands within the bound retires the markers and reports the check")
     func pendingProbeTimeoutPostsCheckingToast() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the provisional-identity defer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the provisional-identity defer requires macOS 26.4")
         let model = await harness.makeModel()
         model.translationSession.activeTranslationEngine = .external
         model.translationSession.activeExternalProvider = .google

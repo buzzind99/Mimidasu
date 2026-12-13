@@ -55,7 +55,6 @@ struct AppModelRetranslateLaneTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateLane")
     private let sentenceText = "テスト"
-    private let resultTimeout: TimeInterval = 5
 
     /// The plan routes externals by the stored key, so a lane-flight fixture
     /// that injects an engine must also store the key the click checks.
@@ -287,7 +286,7 @@ struct AppModelRetranslateLaneTests {
         // what has to refuse the flight and retire the marker. The markers
         // are retired by the lane task itself, so poll for them instead of
         // sleeping past it.
-        model.retranslate.retranslateSessionArrived(.appleFast, engine: LaneEchoEngine())
+        model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
         model.phase = .starting
 
         #expect(
@@ -494,7 +493,6 @@ struct AppModelRetranslateLaneTests {
 struct AppModelRetranslateChainWaitTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateChainWait")
-    private let resultTimeout: TimeInterval = 5
 
     @Test("a cancelled chain-idle wait reports an abandoned wait")
     func cancelledChainIdleWaitReportsAbandoned() async {
