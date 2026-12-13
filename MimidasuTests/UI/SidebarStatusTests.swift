@@ -11,50 +11,63 @@ struct SidebarStatusTests {
 
     // MARK: - Session capsule
 
-    @Test("idle-family phases offer Start and are enabled once the model check settles")
-    func startPhases() {
-        for phase in [SessionPhase.idle, .needsModel, .failed("boom")] {
-            let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
+    @Test(
+        "idle-family phases offer Start and are enabled once the model check settles",
+        arguments: [SessionPhase.idle, .needsModel, .failed("boom")]
+    )
+    func startPhases(phase: SessionPhase) {
+        let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
 
-            #expect(!status.isLiveSession)
-            #expect(status.sessionTitle == "Start session")
-            #expect(status.sessionIcon == "play.fill")
-            #expect(!status.isSessionDisabled)
-        }
+        #expect(!status.isLiveSession)
+        #expect(status.sessionTitle == "Start session")
+        #expect(status.sessionIcon == "play.fill")
+        #expect(!status.isSessionDisabled)
     }
 
-    @Test("transition phases offer Start but disable the capsule")
-    func transitionPhases() {
-        for phase in [SessionPhase.starting, .stopping] {
-            let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
+    @Test(
+        "transition phases offer Start but disable the capsule",
+        arguments: [
+            (SessionPhase.starting, "Starting…"),
+            (SessionPhase.stopping, "Stopping…"),
+        ]
+    )
+    func transitionPhases(phase: SessionPhase, expectedTitle: String) {
+        let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
 
-            #expect(!status.isLiveSession)
-            #expect(status.sessionTitle == (phase == .starting ? "Starting…" : "Stopping…"))
-            #expect(status.sessionIcon == "play.fill")
-            #expect(status.isSessionDisabled)
-        }
+        #expect(!status.isLiveSession)
+        #expect(status.sessionTitle == expectedTitle)
+        #expect(status.sessionIcon == "play.fill")
+        #expect(status.isSessionDisabled)
     }
 
-    @Test("live phases offer Stop and stay reachable")
-    func livePhases() {
-        for phase in [SessionPhase.running, .sourceLost, .paused] {
-            let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
+    @Test(
+        "live phases offer Stop and stay reachable",
+        arguments: [SessionPhase.running, .sourceLost, .paused]
+    )
+    func livePhases(phase: SessionPhase) {
+        let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
 
-            #expect(status.isLiveSession)
-            #expect(status.sessionTitle == "Stop session")
-            #expect(status.sessionIcon == "stop.fill")
-            #expect(!status.isSessionDisabled)
-        }
+        #expect(status.isLiveSession)
+        #expect(status.sessionTitle == "Stop session")
+        #expect(status.sessionIcon == "stop.fill")
+        #expect(!status.isSessionDisabled)
     }
 
-    @Test("the pause button shows only while running or paused")
-    func pauseButtonVisibility() {
-        for phase in [SessionPhase.running, .paused] {
-            #expect(SidebarStatus.map(phase: phase, isCheckingModel: false).showsPauseButton)
-        }
-        for phase in [SessionPhase.idle, .needsModel, .starting, .stopping, .sourceLost, .failed("x")] {
-            #expect(!SidebarStatus.map(phase: phase, isCheckingModel: false).showsPauseButton)
-        }
+    @Test(
+        "the pause button shows only while running or paused",
+        arguments: zip(
+            [
+                SessionPhase.running, .paused, .idle, .needsModel,
+                .starting, .stopping, .sourceLost, .failed("x")
+            ],
+            [true, true, false, false, false, false, false, false]
+        )
+    )
+    func pauseButtonVisibility(phase: SessionPhase, expectedShown: Bool) {
+        #expect(
+            SidebarStatus.map(phase: phase, isCheckingModel: false).showsPauseButton
+                == expectedShown
+        )
     }
 
     @Test("paused reads neutral on the ASR dot and keeps Stop reachable")
@@ -82,18 +95,20 @@ struct SidebarStatusTests {
         #expect(!SidebarStatus.map(phase: .idle, isCheckingModel: false).showsCloseArchive)
     }
 
-    @Test("an in-flight model check gates Start but never Stop")
-    func modelCheckGating() {
-        for phase in [SessionPhase.idle, .needsModel, .failed("boom")] {
-            #expect(
-                SidebarStatus.map(phase: phase, isCheckingModel: true).isSessionDisabled
-            )
-        }
-        #expect(
-            SidebarStatus.map(phase: .running, isCheckingModel: true).isSessionDisabled == false
+    @Test(
+        "an in-flight model check gates Start but never Stop",
+        arguments: zip(
+            [
+                SessionPhase.idle, .needsModel, .failed("boom"),
+                .running, .sourceLost
+            ],
+            [true, true, true, false, false]
         )
+    )
+    func modelCheckGating(phase: SessionPhase, expectedDisabled: Bool) {
         #expect(
-            SidebarStatus.map(phase: .sourceLost, isCheckingModel: true).isSessionDisabled == false
+            SidebarStatus.map(phase: phase, isCheckingModel: true).isSessionDisabled
+                == expectedDisabled
         )
     }
 

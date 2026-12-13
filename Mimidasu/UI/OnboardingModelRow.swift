@@ -14,12 +14,12 @@ struct OnboardingModelRow: View {
     let downloader: ModelDownloader
 
     var resolvedURL: URL? {
-        model.modelAvailability[choice]
+        model.resolvedModelURL(for: choice)
     }
 
     /// Whether this choice is the download target.
     var isPicked: Bool {
-        model.asrModelSettings.selected == choice
+        model.isModelSelected(choice)
     }
 
     var body: some View {

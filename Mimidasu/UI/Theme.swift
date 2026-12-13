@@ -83,7 +83,7 @@ enum Theme {
     /// Toast card background.
     static let toastBackground = Color(light: 0xFFFFFF, dark: 0x241522)
     /// Jump-button fill (circular scroll affordances).
-    static let jumpButtonBackground = Color(light: 0xFFFFFF, dark: 0x241522)
+    static let jumpButtonBackground = toastBackground
     /// Jump-button circle stroke: white 12% on dark, black 12% on light.
     static let jumpButtonStroke = Color(
         light: NSColor.black.withAlphaComponent(0.12),
@@ -152,7 +152,7 @@ enum Theme {
     /// Translation text.
     static let translationTeal = Color(light: 0x0E7C74, dark: 0x9FE8DF)
     /// Notice pill fill: solid teal, light deep teal and dark pale mint.
-    static let noticeFill = Color(light: 0x0E7C74, dark: 0x9FE8DF)
+    static let noticeFill = translationTeal
     /// Notice pill text: white on the deep light fill, dark teal ink on the
     /// pale dark fill.
     static let noticeText = Color(light: 0xFFFFFF, dark: 0x0B2E2B)
@@ -203,19 +203,19 @@ enum Theme {
         /// Translation row's 3pt capsule bar (`meterTeal → meterBlue`,
         /// top→bottom).
         static let translationBar = LinearGradient(
-            colors: [Color(light: 0x0D9488, dark: 0x5EEAD4), Color(light: 0x0284C7, dark: 0x38BDF8)],
+            colors: [Theme.meterTeal, Theme.meterBlue],
             startPoint: .top, endPoint: .bottom
         )
         /// "Stop session" capsule (coral `#FF6B5E → #E0483C` on light,
         /// `#FF6E9C → #E05585` on dark, leading→trailing).
         static let stop = LinearGradient(
-            colors: [Color(light: 0xFF6B5E, dark: 0xFF6E9C), Color(light: 0xE0483C, dark: 0xE05585)],
+            colors: [SharedTokens.accent, Color(light: 0xE0483C, dark: 0xE05585)],
             startPoint: .leading, endPoint: .trailing
         )
         /// "Start session" capsule, leading→trailing (light
         /// `#0D9488 → #0284C7`, dark `#2DD4BF → #38BDF8`).
         static let start = LinearGradient(
-            colors: [Color(light: 0x0D9488, dark: 0x2DD4BF), Color(light: 0x0284C7, dark: 0x38BDF8)],
+            colors: [Theme.meterTeal, Theme.meterBlue],
             startPoint: .leading, endPoint: .trailing
         )
     }

@@ -298,23 +298,16 @@ struct ModelChoiceCard: View {
     }
 
     /// The title, with the selection badge on the surfaces that show one.
-    @ViewBuilder
     private var title: some View {
-        if showsSelectionBadge {
-            HStack(spacing: 6) {
-                Text(choice.displayName)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Palette.primaryText)
-                if chrome.showsSelectionBadge {
-                    Label("In use", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Palette.accent)
-                }
-            }
-        } else {
+        HStack(spacing: 6) {
             Text(choice.displayName)
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Palette.primaryText)
+            if chrome.showsSelectionBadge {
+                Label("In use", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Palette.accent)
+            }
         }
     }
 
@@ -357,20 +350,18 @@ private extension ModelChoiceCard {
             SettingsPill(label: "Retry") { downloader.start() }
         default:
             if resolvedURL == nil {
-                Button {
+                circleOverlayButton(
+                    style: CircleOverlayButtonStyle(
+                        icon: "arrow.down.circle",
+                        iconSize: 14,
+                        tint: Palette.accent,
+                        hoverTint: Palette.accent,
+                        hoverOpacity: 0.12,
+                        help: "Download \(choice.displayName) model (\(choice.approximateSize))"
+                    )
+                ) {
                     downloader.start()
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Palette.accent)
-                        .padding(6)
-                        .background(Circle().fill(Palette.pillFill))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .hoverHighlight(Circle(), tint: Palette.accent, opacity: 0.12)
-                .settingsLinkCursor()
-                .help("Download \(choice.displayName) model (\(choice.approximateSize))")
             }
         }
     }
@@ -378,20 +369,56 @@ private extension ModelChoiceCard {
     /// The delete affordance for a downloaded model; like the download
     /// overlay it stays enabled while selection is disabled.
     private var deleteControl: some View {
-        Button {
+        circleOverlayButton(
+            style: CircleOverlayButtonStyle(
+                icon: "trash",
+                iconSize: 13,
+                tint: Palette.secondaryText,
+                hoverTint: Palette.statusRed,
+                hoverOpacity: 0.16,
+                help: "Delete downloaded model",
+                accessibilityLabel: "Delete downloaded \(choice.displayName) model"
+            )
+        ) {
             onDelete()
-        } label: {
-            Image(systemName: "trash")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    /// Appearance and wording of one circular overlay affordance. The
+    /// download and delete controls differ only in these facts.
+    struct CircleOverlayButtonStyle {
+        let icon: String
+        let iconSize: CGFloat
+        let tint: Color
+        let hoverTint: Color
+        let hoverOpacity: Double
+        let help: String
+        var accessibilityLabel: String?
+    }
+
+    /// One circular overlay affordance: a padded glyph on the pill fill,
+    /// plain-styled with its hover wash and link cursor.
+    @ViewBuilder
+    private func circleOverlayButton(
+        style: CircleOverlayButtonStyle,
+        action: @escaping () -> Void
+    ) -> some View {
+        let button = Button(action: action) {
+            Image(systemName: style.icon)
+                .font(.system(size: style.iconSize))
+                .foregroundStyle(style.tint)
                 .padding(6)
                 .background(Circle().fill(Palette.pillFill))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .hoverHighlight(Circle(), tint: Palette.statusRed, opacity: 0.16)
+        .hoverHighlight(Circle(), tint: style.hoverTint, opacity: style.hoverOpacity)
         .settingsLinkCursor()
-        .help("Delete downloaded model")
-        .accessibilityLabel("Delete downloaded \(choice.displayName) model")
+        .help(style.help)
+        if let accessibilityLabel = style.accessibilityLabel {
+            button.accessibilityLabel(accessibilityLabel)
+        } else {
+            button
+        }
     }
 }

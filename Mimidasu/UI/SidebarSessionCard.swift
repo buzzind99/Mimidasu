@@ -56,8 +56,7 @@ struct SidebarSessionCard: View {
     ) -> String {
         guard let start else { return "—" }
         let seconds = max(0, Int((end - start).components.seconds))
-        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        return DurationText.text(seconds: seconds)
     }
 
     private func stat(value: String, label: String) -> some View {

@@ -17,9 +17,9 @@ struct SidebarView: View {
     /// The capsule's Start path (the archive-open close-and-start question
     /// lives in the window's slot).
     let onStartRequest: () -> Void
-    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = ReadingAnnotation.romaji
-    @AppStorage(CursorMode.storageKey) private var cursorMode = CursorMode.none
-    @AppStorage(UIScale.storageKey) private var uiScale = UIScale.default
+    @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = AppStorageDefaults.readingAnnotation
+    @AppStorage(CursorMode.storageKey) private var cursorMode = AppStorageDefaults.cursorMode
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     @State private var isSettingsOpen = false
     /// When the Settings window last closed. A gear click is itself a click
@@ -100,20 +100,15 @@ struct SidebarView: View {
     /// the brand header's trailing edge. Always enabled: a degraded store
     /// still opens the window, which explains itself.
     private var archiveButton: some View {
-        Button {
+        SidebarIconButton(
+            icon: "clock.arrow.circlepath",
+            tint: Theme.primaryText.opacity(0.7),
+            help: "Open the session archive",
+            accessibilityLabel: "Open the session archive",
+            showsLinkCursor: true
+        ) {
             openWindow(id: ArchiveWindow.sceneID)
-        } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .foregroundStyle(Theme.primaryText.opacity(0.7))
-                .frame(width: 34, height: 32)
-                .cardSurface(radius: 9)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hoverHighlight(iconButtonShape)
-        .pointerStyle(.link)
-        .help("Open the session archive")
-        .accessibilityLabel("Open the session archive")
     }
 
     // MARK: - Session capsule
@@ -396,7 +391,7 @@ extension SidebarView {
     /// queue's status is its own value (`translationStatus`), not a field of
     /// this snapshot.
     private var runtime: TranslationRuntime {
-        model.translationRuntime
+        model.translationSession.runtime
     }
 
     /// The latched Apple fallback stays visible after the fresh Apple run
@@ -415,13 +410,13 @@ extension SidebarView {
             activeEngine: runtime.engine,
             externalProvider: runtime.externalProvider,
             selectedProvider: model.translationSettings.selectedProvider,
-            appleHighFidelity: model.appleHighFidelity
+            appleHighFidelity: model.translationSession.appleHighFidelity
         )
     }
 
     private var translationDetail: String {
         SidebarStatus.translationDetail(
-            status: model.translationStatus,
+            status: model.translationSession.translationStatus,
             activeEngine: runtime.engine,
             fallbackActive: translationFallbackLatched
         )
@@ -429,7 +424,7 @@ extension SidebarView {
 
     private var translationDotColor: Color {
         dotColor(TranslationPill.map(
-            status: model.translationStatus,
+            status: model.translationSession.translationStatus,
             activeEngine: runtime.engine,
             fallbackActive: translationFallbackLatched
         ).tone)
@@ -483,43 +478,29 @@ extension SidebarView {
         }
     }
 
+    /// The floating overlays are live-session chrome: forced hidden and
+    /// untogglable while an archived session fills the pane.
     private var overlayToggleButton: some View {
-        Button {
-            model.toggleOverlays()
-        } label: {
-            Image(systemName: "rectangle.on.rectangle")
-                .foregroundStyle(
-                    model.anyOverlayVisible ? Theme.accentPink : Theme.primaryText.opacity(0.7)
-                )
-                .frame(width: 34, height: 32)
-                .cardSurface(radius: 9)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverHighlight(iconButtonShape, isEnabled: model.pane.openSessionID == nil)
-        // The floating overlays are live-session chrome: forced hidden and
-        // untogglable while an archived session fills the pane.
-        .disabled(model.pane.openSessionID != nil)
-        .help(
-            model.pane.openSessionID != nil
+        SidebarIconButton(
+            icon: "rectangle.on.rectangle",
+            tint: model.anyOverlayVisible ? Theme.accentPink : Theme.primaryText.opacity(0.7),
+            help: model.pane.openSessionID != nil
                 ? "Unavailable in archive mode"
-                : "Show or hide the floating overlays (subtitle + translations)"
-        )
+                : "Show or hide the floating overlays (subtitle + translations)",
+            disabled: model.pane.openSessionID != nil
+        ) {
+            model.toggleOverlays()
+        }
     }
 
     private var settingsButton: some View {
-        Button {
+        SidebarIconButton(
+            icon: "gearshape",
+            tint: isSettingsOpen ? Theme.accentPink : Theme.primaryText.opacity(0.7),
+            help: "Settings"
+        ) {
             toggleSettings()
-        } label: {
-            Image(systemName: "gearshape")
-                .foregroundStyle(isSettingsOpen ? Theme.accentPink : Theme.primaryText.opacity(0.7))
-                .frame(width: 34, height: 32)
-                .cardSurface(radius: 9)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hoverHighlight(iconButtonShape)
-        .help("Settings")
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if SettingsWindowController.isSettingsWindow(note.object) {
                 isSettingsOpen = true
@@ -541,10 +522,6 @@ extension SidebarView {
         }
         isSettingsOpen = true
         openSettings()
-    }
-
-    private var iconButtonShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
     }
 
     private var scaleStepper: some View {
@@ -597,5 +574,45 @@ extension SidebarView {
             topTrailingRadius: isLeading ? 0 : 9,
             style: .continuous
         )
+    }
+}
+
+/// One sidebar toolbar icon button: a 34×32 card-surface glyph with the
+/// shared hover wash. Sites differ only in icon, tint, help, and the
+/// optional accessibility label, link cursor, and disabled state (a
+/// disabled button also loses its hover wash).
+private struct SidebarIconButton: View {
+    let icon: String
+    let tint: Color
+    let help: String
+    var accessibilityLabel: String?
+    var showsLinkCursor = false
+    var disabled = false
+    let action: () -> Void
+
+    var body: some View {
+        if let accessibilityLabel {
+            button.accessibilityLabel(accessibilityLabel)
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 32)
+                .cardSurface(radius: 9)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight(
+            RoundedRectangle(cornerRadius: 9, style: .continuous),
+            isEnabled: !disabled
+        )
+        .disabled(disabled)
+        .pointerStyle(showsLinkCursor ? .link : nil)
+        .help(help)
     }
 }

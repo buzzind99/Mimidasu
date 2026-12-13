@@ -89,8 +89,8 @@ struct SettingsView: View {
             cancelVerification()
             // Any selection change — a confirmed switch, or a key removal
             // falling back to Apple — supersedes an in-flight probe's intent.
-            model.noteTranslationProviderIntent()
-            model.translationProviderDidChange()
+            model.translationSession.noteProviderIntent()
+            model.translationSession.providerDidChange()
         }
         // Drafts follow the provider whose card is on screen: switching
         // providers must never carry a pasted key across (and a model typed
@@ -102,19 +102,10 @@ struct SettingsView: View {
             keySaveFailed = false
         }
         // The cloud-provider disclosure, raised whenever an external
-        // activation is held in `providerAwaitingDisclosure` (a provider
+        // activation is held by the translation session (a provider
         // switch or a re-translate engine selection); confirming completes
         // the held intent, dismissing either way clears the bound item.
-        .sheet(item: settingsDisclosure) { disclosure in
-            CloudDisclosureSheet(
-                // The presented intent, not the live slot: if the slot is
-                // clobbered while the sheet is up, confirming this sheet must
-                // not apply the newer intent.
-                intent: disclosure,
-                onConfirm: { model.confirmCloudDisclosure(disclosure) },
-                onDecline: { model.declineCloudDisclosure() }
-            )
-        }
+        .cloudDisclosureSheet(model, presenter: .settings)
         // The Settings scene keeps its window — and this view's @State —
         // cached after close, so transient card state survives a reopen and
         // the key card would come back stuck on the last-clicked pending
@@ -135,7 +126,7 @@ struct SettingsView: View {
             // closed from staging a selection or raising a sheet after it is
             // the willClose decline's job — its bump lands at close and
             // covers completions that arrive while the window is shut.
-            model.noteTranslationProviderIntent()
+            model.translationSession.noteProviderIntent()
             keyDraft = ""
             keySaveFailed = false
             modelDraft = settings.model(for: settings.selectedProvider)
@@ -161,29 +152,8 @@ struct SettingsView: View {
                   SettingsWindowController.isSettingsWindow(window)
             else { return }
             carouselResetPending = true
-            model.declineCloudDisclosure()
+            model.translationSession.declineDisclosure()
         }
-    }
-
-    /// The shared disclosure slot, filtered to the settings intents: an
-    /// archive bulk run's intent belongs to the main window's sheet and must
-    /// never present here. Writing nil — the sheet's dismissal — declines the
-    /// held slot; decline is idempotent.
-    private var settingsDisclosure: Binding<PendingCloudDisclosure?> {
-        Binding(
-            get: {
-                guard let pending = model.providerAwaitingDisclosure else { return nil }
-                switch pending {
-                case .providerSwitch, .retranslateEngine: return pending
-                case .archiveTranslation: return nil
-                }
-            },
-            set: { newValue in
-                if newValue == nil {
-                    model.declineCloudDisclosure()
-                }
-            }
-        )
     }
 
     // MARK: - Header
@@ -460,9 +430,9 @@ struct SettingsView: View {
                 // so it can't describe an engine the queue isn't using.
                 Text(
                     settings.activeEngineDescription(
-                        fallbackActive: model.translationRuntime.isAppleFallbackLatched,
-                        attachedProvider: model.translationRuntime.externalProvider,
-                        appleHighFidelity: model.appleHighFidelity
+                        fallbackActive: model.translationSession.runtime.isAppleFallbackLatched,
+                        attachedProvider: model.translationSession.runtime.externalProvider,
+                        appleHighFidelity: model.translationSession.appleHighFidelity
                     )
                 )
                 .font(.system(size: 11, design: .monospaced))
@@ -531,7 +501,7 @@ private extension SettingsView {
         guard verifyingProvider != provider else { return }
         // Any other click captures its intent now, before the async probe
         // starts, so a later click supersedes it deterministically.
-        let intent = model.noteTranslationProviderIntent()
+        let intent = model.translationSession.noteProviderIntent()
         if provider == .apple || settings.selectedProvider == provider {
             cancelVerification()
             pendingProvider = nil
@@ -561,7 +531,7 @@ private extension SettingsView {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(provider.settingsName(
                         deepLTier: settings.deepLTier,
-                        appleHighFidelity: model.appleHighFidelity
+                        appleHighFidelity: model.translationSession.appleHighFidelity
                     ))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.primaryText)
@@ -611,8 +581,8 @@ private extension SettingsView {
     }
 
     /// Probe-then-select for a configured external provider row: the
-    /// selection moves only if the live probe verifies the key (via
-    /// `AppModel.verifyAndSelectTranslationProvider`); failure opens the key
+    /// selection moves only if the live probe verifies the key (via the
+    /// translation session's verify-and-select); failure opens the key
     /// card, where the recorded failure and Remove/Test actions show.
     func verifyThenSelect(_ provider: TranslationProvider, intent: Int) {
         guard verifyingProvider != provider else { return }
@@ -620,7 +590,7 @@ private extension SettingsView {
         let serial = verificationSerial
         verifyingProvider = provider
         Task {
-            let outcome = await model.verifyAndSelectTranslationProvider(
+            let outcome = await model.translationSession.verifyAndSelect(
                 provider, intent: intent
             )
             guard serial == verificationSerial else { return }

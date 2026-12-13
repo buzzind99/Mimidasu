@@ -24,9 +24,12 @@ struct FavoriteRemovalConfirmation: ViewModifier {
     @Binding var pendingRemoval: String?
 
     func body(content: Content) -> some View {
+        // The presented binding clears the slot on dismissal — Escape, or
+        // the window going away — or the next un-star would flash an
+        // already-populated alert.
         content.alert(
             "Remove from favorites?",
-            isPresented: isPresented,
+            isPresented: .isPresented(clearing: $pendingRemoval),
             presenting: pendingRemoval
         ) { headword in
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
@@ -37,19 +40,6 @@ struct FavoriteRemovalConfirmation: ViewModifier {
         } message: { headword in
             Text("「\(headword)」 will no longer be highlighted in your transcript.")
         }
-    }
-
-    /// Dismissal — Escape, or the window going away — must clear the question
-    /// too, or the next un-star would flash an already-populated alert.
-    private var isPresented: Binding<Bool> {
-        Binding(
-            get: { pendingRemoval != nil },
-            set: { isPresented in
-                if !isPresented {
-                    pendingRemoval = nil
-                }
-            }
-        )
     }
 }
 

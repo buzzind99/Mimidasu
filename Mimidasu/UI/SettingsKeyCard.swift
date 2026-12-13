@@ -48,9 +48,7 @@ struct SettingsKeyCard: View {
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(Palette.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .settingsFieldBackground()
+                .keyFieldChrome()
             SettingsPill(label: "Remove") {
                 settings.removeKey(for: provider)
                 keyDraft = ""
@@ -64,9 +62,34 @@ struct SettingsKeyCard: View {
         HStack(spacing: 6) {
             connectionStatus(provider)
             Spacer()
-            Text("Key is stored securely in the Keychain.")
-                .font(.system(size: 10))
-                .foregroundStyle(Palette.mutedText)
+            keyCaption(size: 10)
+        }
+    }
+
+    /// The stored-key caption both key rows close with.
+    private func keyCaption(size: CGFloat) -> some View {
+        Text("Key is stored securely in the Keychain.")
+            .font(.system(size: size))
+            .foregroundStyle(Palette.mutedText)
+    }
+
+    /// The probe-in-flight indicator: mini spinner beside "Testing…".
+    /// The model field pins the label's size (`fixedSize`); the saved-key
+    /// row does not. Spacing is the host row's own.
+    private func testingIndicator(spacing: CGFloat, fixedSize: Bool) -> some View {
+        HStack(spacing: spacing) {
+            ProgressView()
+                .controlSize(.mini)
+            Group {
+                if fixedSize {
+                    Text("Testing…")
+                        .fixedSize()
+                } else {
+                    Text("Testing…")
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.secondaryText)
         }
     }
 
@@ -79,9 +102,7 @@ struct SettingsKeyCard: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.primaryText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .settingsFieldBackground()
+                .keyFieldChrome()
             SettingsPill(
                 label: "Save", prominent: true,
                 isEnabled: !keyDraft.trimmingCharacters(in: .whitespaces).isEmpty
@@ -96,9 +117,7 @@ struct SettingsKeyCard: View {
         } else {
             HStack(spacing: 6) {
                 Spacer()
-                Text("Key is stored securely in the Keychain.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Palette.mutedText)
+                keyCaption(size: 10.5)
             }
         }
     }
@@ -114,20 +133,13 @@ struct SettingsKeyCard: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(Palette.primaryText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .settingsFieldBackground()
+                    .keyFieldChrome()
                     // The probe commits the draft it started with; editing
                     // mid-flight would leave the field and stored model
                     // describing different values.
                     .disabled(isTestingModel)
                 if isTestingModel {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Testing…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.secondaryText)
-                        .fixedSize()
+                    testingIndicator(spacing: 8, fixedSize: true)
                 }
                 // Save probes the draft through the real request path before
                 // committing it; a failed probe records its result and leaves
@@ -162,7 +174,7 @@ struct SettingsKeyCard: View {
         let draft = trimmedModelDraft
         isTestingModel = true
         Task {
-            let verified = await model.verifyModel(draft, for: provider)
+            let verified = await model.translationSession.verifyModel(draft, for: provider)
             isTestingModel = false
             // A completion must describe the field the user still sees: the
             // key can disappear (or the window can reopen and reset the card)
@@ -179,7 +191,7 @@ struct SettingsKeyCard: View {
             guard provider == settings.selectedProvider,
                   settings.effectiveModel(for: provider) != previousEffective
             else { return }
-            model.translationProviderDidChange()
+            model.translationSession.providerDidChange()
         }
     }
 
@@ -188,11 +200,7 @@ struct SettingsKeyCard: View {
     @ViewBuilder
     private func connectionStatus(_ provider: TranslationProvider) -> some View {
         if isTestingConnection {
-            ProgressView()
-                .controlSize(.mini)
-            Text("Testing…")
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.secondaryText)
+            testingIndicator(spacing: 6, fixedSize: false)
         } else {
             switch settings.testResult(for: provider) {
             case .success:
@@ -221,12 +229,13 @@ struct SettingsKeyCard: View {
         guard !isTestingConnection, !isTestingModel else { return }
         // A test is a later provider action: an airborne row probe for an
         // older intent must not stage its selection afterwards.
-        model.noteTranslationProviderIntent()
+        model.translationSession.noteProviderIntent()
         isTestingConnection = true
         Task {
-            // Probe + result recording + select-on-success live on `AppModel`,
-            // shared with the provider row's verify-before-select flow.
-            _ = await model.verifyAndSelectTranslationProvider(provider)
+            // Probe + result recording + select-on-success live on the
+            // translation session, shared with the provider row's
+            // verify-before-select flow.
+            _ = await model.translationSession.verifyAndSelect(provider)
             isTestingConnection = false
         }
     }
@@ -248,5 +257,16 @@ struct SettingsKeyCard: View {
         } catch {
             keySaveFailed = true
         }
+    }
+}
+
+private extension View {
+    /// The card's shared field chrome: horizontal/vertical padding on
+    /// the settings field background — the saved-key mask, the key
+    /// entry, and the model field all wear it.
+    func keyFieldChrome() -> some View {
+        padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .settingsFieldBackground()
     }
 }

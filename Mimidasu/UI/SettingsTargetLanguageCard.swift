@@ -201,27 +201,16 @@ struct DictionaryEnglishNoticeSheet: View {
     let onUnderstood: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            KickerLabel("DICTIONARY", color: Palette.label)
-            Text("Dictionary is English-only")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Palette.primaryText)
-            Text(
-                "Word lookups in the transcript are explained in English only — "
-                    + "they aren't translated to the selected target language. "
-                    + "Only the transcribed text itself is translated."
-            )
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.secondaryText)
-            HStack {
-                Spacer()
-                SettingsPill(label: "Understood", prominent: true) {
-                    onUnderstood()
-                }
+        SettingsNoticeSheet(
+            kicker: "DICTIONARY",
+            title: "Dictionary is English-only",
+            bodyText: "Word lookups in the transcript are explained in English only — "
+                + "they aren't translated to the selected target language. "
+                + "Only the transcribed text itself is translated."
+        ) {
+            SettingsPill(label: "Understood", prominent: true) {
+                onUnderstood()
             }
         }
-        .padding(24)
-        .frame(width: 360)
-        .background(Palette.window)
     }
 }

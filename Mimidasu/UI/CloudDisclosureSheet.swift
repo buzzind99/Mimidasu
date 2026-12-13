@@ -1,8 +1,106 @@
 import SwiftUI
 
+/// Which window presents a held cloud-disclosure intent: the main
+/// window and the archive window each present only the bulk-run intents
+/// their own rows raised; Settings presents the provider-switch and
+/// re-translate intents. The slot is shared, so the filter is what keeps
+/// one window's sheet from rising in another.
+enum CloudDisclosurePresenter {
+    case mainWindow
+    case archiveWindow
+    case settings
+
+    /// Whether this presenter owns `pending`.
+    func presents(_ pending: PendingCloudDisclosure) -> Bool {
+        switch pending {
+        case .providerSwitch, .retranslateEngine:
+            self == .settings
+        case let .archiveTranslation(_, _, _, archivePresenter):
+            (self == .mainWindow && archivePresenter == .mainWindow)
+                || (self == .archiveWindow && archivePresenter == .archiveWindow)
+        }
+    }
+}
+
+/// The cloud-disclosure sheet for one window: the filtered binding over
+/// the shared held intent, the sheet itself, and the sentence-count
+/// lookup. Writing nil — the sheet's dismissal — declines the held
+/// slot; decline is idempotent, so a dismissal after an explicit
+/// Decline changes nothing. Confirming applies the presented intent,
+/// not whatever the slot holds by then.
+struct CloudDisclosureSheetModifier: ViewModifier {
+    let model: AppModel
+    let presenter: CloudDisclosurePresenter
+
+    func body(content: Content) -> some View {
+        content.sheet(item: disclosureBinding) { disclosure in
+            CloudDisclosureSheet(
+                intent: disclosure,
+                sentenceCount: model.cloudDisclosureSentenceCount(disclosure),
+                onConfirm: { model.translationSession.confirmDisclosure(disclosure) },
+                onDecline: { model.translationSession.declineDisclosure() }
+            )
+        }
+    }
+
+    private var disclosureBinding: Binding<PendingCloudDisclosure?> {
+        Binding(
+            get: {
+                guard let pending = model.translationSession.providerAwaitingDisclosure,
+                      presenter.presents(pending)
+                else { return nil }
+                return pending
+            },
+            set: { newValue in
+                if newValue == nil {
+                    model.translationSession.declineDisclosure()
+                }
+            }
+        )
+    }
+}
+
+extension View {
+    /// Attaches the cloud-disclosure sheet for `presenter`'s window.
+    func cloudDisclosureSheet(
+        _ model: AppModel, presenter: CloudDisclosurePresenter
+    ) -> some View {
+        modifier(CloudDisclosureSheetModifier(model: model, presenter: presenter))
+    }
+}
+
+/// The settings sheets' shared scaffold: kicker, bold title, body copy,
+/// and a trailing actions row on the window surface. The two sheets
+/// that wear it supply only their words and their buttons.
+struct SettingsNoticeSheet<Actions: View>: View {
+    let kicker: String
+    let title: String
+    let bodyText: String
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            KickerLabel(kicker, color: Palette.label)
+            Text(title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Palette.primaryText)
+            Text(bodyText)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondaryText)
+            HStack {
+                Spacer()
+                actions()
+            }
+        }
+        .padding(24)
+        .frame(width: 360)
+        .background(Palette.window)
+    }
+}
+
 /// Confirmation shown whenever a cloud translation provider is about to
 /// become active — as the live session engine (provider switch) or as the
-/// re-translate engine (held intent in `AppModel.providerAwaitingDisclosure`):
+/// re-translate engine (held intent on the translation session):
 /// states plainly what will be sent to the chosen provider over the
 /// internet, so the app's local-processing claim stays accurate about its
 /// behavior. The copy is intent-aware — a re-translate intent sends only
@@ -23,16 +121,8 @@ struct CloudDisclosureSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            KickerLabel("PRIVACY", color: Palette.label)
-            Text(title)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Palette.primaryText)
-            Text(bodyText)
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.secondaryText)
+        SettingsNoticeSheet(kicker: "PRIVACY", title: title, bodyText: bodyText) {
             HStack(spacing: 10) {
-                Spacer()
                 SettingsPill(label: "Cancel") {
                     onDecline()
                 }
@@ -41,9 +131,6 @@ struct CloudDisclosureSheet: View {
                 }
             }
         }
-        .padding(24)
-        .frame(width: 360)
-        .background(Palette.window)
     }
 
     private var title: String {

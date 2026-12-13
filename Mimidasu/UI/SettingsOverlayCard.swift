@@ -396,6 +396,7 @@ struct SettingsOverlayCard: View {
                 .foregroundStyle(Palette.secondaryText)
         }
         .toggleStyle(AccentCheckboxStyle())
+        .settingsLinkCursor()
     }
 
     private func pointsText(_ value: Double) -> String {
@@ -404,40 +405,5 @@ struct SettingsOverlayCard: View {
 
     private func percentText(_ value: Double) -> String {
         "\(Int((value * 100).rounded()))%"
-    }
-}
-
-/// Checkbox toggle style in the settings palette: an accent-filled box
-/// with a white checkmark when on, a card-fill box with a hairline stroke
-/// when off. The whole row is the hit target.
-private struct AccentCheckboxStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                box(checked: configuration.isOn)
-                configuration.label
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsLinkCursor()
-    }
-
-    private func box(checked: Bool) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(checked ? Palette.accent : Palette.cardFill)
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .stroke(checked ? Palette.accent : Palette.cardStroke)
-            if checked {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-        }
-        .frame(width: 15, height: 15)
     }
 }

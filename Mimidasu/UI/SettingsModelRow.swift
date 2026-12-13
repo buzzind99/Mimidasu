@@ -18,12 +18,12 @@ struct SettingsModelRow: View {
     }
 
     var resolvedURL: URL? {
-        model.modelAvailability[choice]
+        model.resolvedModelURL(for: choice)
     }
 
     /// Whether this choice is the model in use.
     var isInUse: Bool {
-        model.asrModelSettings.selected == choice
+        model.isModelSelected(choice)
     }
 
     /// A selection change applies at the next session start; while a session
@@ -42,14 +42,7 @@ struct SettingsModelRow: View {
                     Task { await model.adoptDownloadedModel(choice) }
                 }
             }
-            .alert("Delete \(choice.displayName)?", isPresented: $isConfirmingDeletion) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
-                    Task { await model.deleteDownloadedModel(choice) }
-                }
-            } message: {
-                Text("Are you sure you want to delete \(choice.displayName)? You can download it again later.")
-            }
+            .modelDeleteConfirmation(choice, model: model, isPresented: $isConfirmingDeletion)
     }
 
     /// The card this row renders. Exposed so the row's wiring to the shared
@@ -83,4 +76,31 @@ extension SettingsModelRow {
     /// The Settings card's resting footer line reads the size and the
     /// downloaded state.
     static let footerStyle: ModelChoiceCard.FooterStyle = .sizeAndStatus
+}
+
+/// The delete-downloaded-model question, attached to the Settings model
+/// row whose delete control raised it.
+struct ModelDeleteConfirmation: ViewModifier {
+    let choice: ASRModelChoice
+    let model: AppModel
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        content.alert("Delete \(choice.displayName)?", isPresented: $isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                Task { await model.deleteDownloadedModel(choice) }
+            }
+        } message: {
+            Text("Are you sure you want to delete \(choice.displayName)? You can download it again later.")
+        }
+    }
+}
+
+extension View {
+    func modelDeleteConfirmation(
+        _ choice: ASRModelChoice, model: AppModel, isPresented: Binding<Bool>
+    ) -> some View {
+        modifier(ModelDeleteConfirmation(choice: choice, model: model, isPresented: isPresented))
+    }
 }

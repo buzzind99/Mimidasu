@@ -110,17 +110,9 @@ struct FavoritesView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.secondaryText)
-            TextField("Search favorites", text: query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused(searchFocus, equals: true)
-        }
-        .padding(9)
-        .cardSurface(radius: 9)
+        DictionarySearchFieldCard(
+            placeholder: "Search favorites", text: query, focus: searchFocus
+        )
     }
 
     private var query: Binding<String> {
@@ -139,11 +131,7 @@ struct FavoritesView: View {
         let message = trimmed.isEmpty
             ? "No favorites yet. Star a word from the dictionary popover."
             : "No favorites match “\(trimmed)”."
-        return Text(message)
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.secondaryText)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 24)
+        return StateMessageCard(text: message)
     }
 
     /// A store whose database failed to open. The read paths answer from
@@ -153,12 +141,10 @@ struct FavoritesView: View {
     /// search field is hidden for — querying a stub could only ever answer
     /// empty.
     private var degradedState: some View {
-        Text("Favorites are unavailable — the store couldn't be opened. Your "
-            + "starred words are untouched; restarting Mimidasu may help.")
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.secondaryText)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 24)
+        StateMessageCard(
+            text: "Favorites are unavailable — the store couldn't be opened. Your "
+                + "starred words are untouched; restarting Mimidasu may help."
+        )
     }
 
     // MARK: - Rows
@@ -258,15 +244,7 @@ func favoritesWordRow<Extras: View, ResolvedContent: View>(
         readingHighlightRange: nil,
         labelSpacing: DictionaryWordRowLayout.favoritesLabelSpacing,
         accessibilityHeadword: word.headword,
-        isExpanded: bindings.isExpanded,
-        onToggle: bindings.onToggle,
-        trailingHeadword: bindings.trailingHeadword,
-        // Every row in this list is starred by construction, and the
-        // bindings say so.
-        isFavorite: bindings.isFavorite,
-        onToggleFavorite: bindings.onToggleFavorite,
-        onCopy: bindings.onCopy,
-        phase: bindings.phase,
+        bindings: bindings,
         surface: word.headword,
         extras: extras,
         resolvedContent: resolvedContent

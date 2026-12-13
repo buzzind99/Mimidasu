@@ -6,7 +6,7 @@ import SwiftUI
 enum Palette {
     // Surfaces
     static let window = SharedTokens.window
-    static let headerBar = Color(light: 0xFAF7F2, dark: 0x171320)
+    static let headerBar = Theme.sidebar
     static let divider = SharedTokens.divider
     static let cardFill = SharedTokens.cardFill
     static let cardStroke = SharedTokens.cardStroke
@@ -31,9 +31,7 @@ enum Palette {
     static let segmentTrack = Color(
         light: NSColor(hex: 0xF0EAE1), dark: NSColor.white.withAlphaComponent(0.07)
     )
-    static let segmentFill = Color(
-        light: NSColor(hex: 0xFF6B5E), dark: NSColor(hex: 0xFF6E9C)
-    )
+    static let segmentFill = SharedTokens.accent
 
     /// Text
     static let primaryText = SharedTokens.primaryText
@@ -128,5 +126,40 @@ extension View {
     /// `isEnabled`; plain content (the normal cursor) when not.
     func settingsLinkCursor(isEnabled: Bool = true) -> some View {
         modifier(SettingsLinkCursorModifier(isEnabled: isEnabled))
+    }
+}
+
+/// Checkbox toggle style in the settings palette: an accent-filled box
+/// with a white checkmark when on, a card-fill box with a hairline stroke
+/// when off. The whole row is the hit target. Call sites add
+/// `settingsLinkCursor()` where the row gets a pointing hand.
+struct AccentCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                box(checked: configuration.isOn)
+                configuration.label
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func box(checked: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(checked ? Palette.accent : Palette.cardFill)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(checked ? Palette.accent : Palette.cardStroke)
+            if checked {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 15, height: 15)
     }
 }
