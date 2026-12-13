@@ -20,15 +20,13 @@ enum TimerPump {
     /// timer-fire scheduling under load. Returns false on timeout.
     static func pumpTimers(
         timeout: TimeInterval = 2,
-        until condition: @autoclosure () -> Bool
+        until condition: @autoclosure @MainActor () -> Bool
     ) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            guard Date() < deadline else { return false }
-            pumpRunLoop(seconds: 0.05)
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return true
+        await pollCore(
+            timeout: timeout,
+            betweenPolls: { pumpRunLoop(seconds: 0.05) },
+            { await condition() }
+        )
     }
 
     /// Sync wrapper around the noasync-annotated `RunLoop.run(until:)`:

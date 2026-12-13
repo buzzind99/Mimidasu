@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Testing
 @preconcurrency import Translation
 
 /// Machine-environment availability probes shared by suites that gate tests
@@ -9,6 +10,24 @@ import Foundation
 /// `try Test.cancel("…")` so every skip is written once with a canonical
 /// reason instead of each suite re-deriving the check.
 enum TestEnvironment {
+
+    /// Cancels the calling test when macOS 26.4 is unavailable — the
+    /// availability guard suites repeat before driving strategy-API-only
+    /// paths. Call as a statement in a throwing test:
+    /// `try TestEnvironment.requireMacOS26_4("…")`.
+    static func requireMacOS26_4(_ comment: Comment? = nil) throws {
+        guard #available(macOS 26.4, *) else {
+            try Test.cancel(comment)
+        }
+    }
+
+    /// Cancels the calling test when macOS 26.0 is unavailable. See
+    /// `requireMacOS26_4(_:)`.
+    static func requireMacOS26_0(_ comment: Comment? = nil) throws {
+        guard #available(macOS 26.0, *) else {
+            try Test.cancel(comment)
+        }
+    }
 
     /// True when the OS ja→en translation pack is installed (implies macOS
     /// 26+). Async — the availability query can consult the on-demand

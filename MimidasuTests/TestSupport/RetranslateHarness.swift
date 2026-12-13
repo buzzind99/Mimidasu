@@ -19,7 +19,7 @@ struct RetranslateHarness {
         return model
     }
 
-    /// Attaches a queue worker the way `activateTranslation` does. Besides
+    /// Attaches a queue worker the way `translationSession.activate()` does. Besides
     /// serving initial deliveries it keeps a stop's translation-tail drain
     /// instant: an unserved backlog spins the drain's whole bounded timeout.
     @discardableResult

@@ -12,7 +12,7 @@ import Foundation
 enum ModelTestFixtures {
 
     /// The repo checkout's dev GGUF, whose SHA-256 equals the Lite choice's
-    /// pin (`ModelVerifier.expectedSHA256(for: .lite)`). `nil` when the file
+    /// pin (`ASRModelChoice.lite.pinnedSHA256`). `nil` when the file
     /// is absent.
     static let repoModelURL: URL? = {
         let root = URL(fileURLWithPath: #filePath)

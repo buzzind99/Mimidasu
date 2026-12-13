@@ -16,17 +16,11 @@ final class LoadRecorder {
 @MainActor
 enum ArchiveProjectionFixtures {
     static func metadata(startedAt: TimeInterval = 1_000_000) -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: startedAt),
-            sourceLang: "ja",
-            targetLang: "en",
-            model: "test-model",
-            chunkMS: 160
-        )
+        testMetadata(startedAt: startedAt)
     }
 
     static func sentence(_ index: Int, text: String = "こんにちは") -> Sentence {
-        Sentence(index: index, startS: 0, endS: 1.5, lang: "ja", text: text)
+        testSentence(index, text: text)
     }
 
     /// A finalized recent with one sentence, dated `startedAt`.

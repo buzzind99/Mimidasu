@@ -1,6 +1,7 @@
 import Foundation
 @testable import Mimidasu
 import Synchronization
+import Testing
 
 /// Shared fixtures for the archive-translation suites: the
 /// `AppModelArchiveTranslation` harness (a finalized three-sentence archive
@@ -16,21 +17,24 @@ struct ArchiveTranslationSUT {
 
 /// Session metadata for a seeded archive whose stored target is `target`.
 func archiveMetadata(target: String = "fr", startedAt: TimeInterval = 1_000_000) -> SessionMetadata {
-    SessionMetadata(
-        startedAt: Date(timeIntervalSince1970: startedAt),
-        sourceLang: "ja", targetLang: target, model: "test-model", chunkMS: 160
-    )
+    testMetadata(target: target, startedAt: startedAt)
 }
 
 /// A stored sentence whose span follows its index.
 func archiveSentence(_ index: Int, text: String) -> Sentence {
-    Sentence(index: index, startS: Double(index), endS: Double(index) + 1, lang: "ja", text: text)
+    testSentence(index, text: text, startS: Double(index), span: 1)
 }
 
-/// The open archive's row for `index`.
+/// The open archive's row for `index`. A missing row is a test bug: record
+/// the failure instead of crashing the suite, and hand back an empty
+/// sentence so the test can finish reporting.
 @MainActor
 func entrySentence(in model: AppModel, at index: Int) -> Sentence {
-    model.pane.entries.first { entry in entry.sentence.index == index }!.sentence
+    if let entry = model.pane.entries.first(where: { entry in entry.sentence.index == index }) {
+        return entry.sentence
+    }
+    Issue.record("no transcript entry at sentence index \(index)")
+    return Sentence(index: index, startS: 0, endS: 0, lang: "ja", text: "")
 }
 
 /// The three rows a full `fr` run of the default fixture lands, in sentence
@@ -119,89 +123,6 @@ func runFinished(_ model: AppModel, translated: Int) -> Bool {
         && !model.archiveTranslationRunning
 }
 
-/// A per-call parking gate: `acquire` parks until a matching `release`, so a
-/// run can be held mid-sentence without sleeps. A release with no parked
-/// call pre-authorizes the next one.
-final class PermitGate: @unchecked Sendable {
-    private struct State {
-        var permits = 0
-        var waiters: [CheckedContinuation<Void, Never>] = []
-    }
-
-    private let state = Mutex(State())
-
-    func release() {
-        let waiter = state.withLock { current -> CheckedContinuation<Void, Never>? in
-            guard !current.waiters.isEmpty else {
-                current.permits += 1
-                return nil
-            }
-            return current.waiters.removeFirst()
-        }
-        waiter?.resume()
-    }
-
-    func acquire() async {
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { current -> CheckedContinuation<Void, Never>? in
-                guard current.permits == 0 else {
-                    current.permits -= 1
-                    return continuation
-                }
-                current.waiters.append(continuation)
-                return nil
-            }
-            immediate?.resume()
-        }
-    }
-}
-
-/// Deterministic engine double: translates `text` to `"T:\(text)"`, records
-/// every batch (the job sends one sentence per call), fails on scripted
-/// texts, and can park every call on a permit gate.
-final class ScriptedArchiveEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 1
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private struct State {
-        var batches: [[String]] = []
-        var failing: Set<String> = []
-    }
-
-    private let state = Mutex(State())
-    private let gate: PermitGate?
-
-    init(gate: PermitGate? = nil) {
-        self.gate = gate
-    }
-
-    var recordedBatches: [[String]] {
-        state.withLock { current in current.batches }
-    }
-
-    /// Inputs that throw instead of translating.
-    func fail(on texts: Set<String>) {
-        state.withLock { current in current.failing.formUnion(texts) }
-    }
-
-    func clearFailures() {
-        state.withLock { current in current.failing.removeAll() }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { current in current.batches.append(texts) }
-        if let gate {
-            await gate.acquire()
-        }
-        try Task.checkCancellation()
-        let failing = state.withLock { current in current.failing }
-        if texts.contains(where: { text in failing.contains(text) }) {
-            throw TranslationEngineError.serverError(500)
-        }
-        return texts.map { text in "T:\(text)" }
-    }
-}
-
 // MARK: - Fixtures
 
 /// The job suites' seeds: `count` sentences with indexes 0..<count and texts
@@ -287,108 +208,5 @@ final class Recorder {
             cancel?()
         }
         return unlandedIndexes.contains(index) ? .lostWrite : .stored(displayed: true)
-    }
-}
-
-/// A one-shot gate: `wait()` parks until `open()` releases every waiter, and
-/// later calls pass straight through. The entered count is the deterministic
-/// "the run reached this point" observable.
-final class AsyncGate: @unchecked Sendable {
-    private struct State {
-        var open = false
-        var entered = 0
-        var waiters: [CheckedContinuation<Void, Never>] = []
-    }
-
-    private let state = Mutex(State())
-
-    var enteredCount: Int {
-        state.withLock { current in current.entered }
-    }
-
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { current -> CheckedContinuation<Void, Never>? in
-                current.entered += 1
-                guard !current.open else { return continuation }
-                current.waiters.append(continuation)
-                return nil
-            }
-            immediate?.resume()
-        }
-    }
-
-    func open() {
-        let parked = state.withLock { current -> [CheckedContinuation<Void, Never>] in
-            current.open = true
-            let waiters = current.waiters
-            current.waiters.removeAll()
-            return waiters
-        }
-        for waiter in parked {
-            waiter.resume()
-        }
-    }
-}
-
-/// Deterministic engine double: translates `text` to `"T:\(text)"`, records
-/// every batch (one sentence per call, the job's contract), fails or
-/// engine-cancels on scripted inputs, and can park each call on a gate until
-/// released.
-final class ScriptedEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 1
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private struct State {
-        var batches: [[String]] = []
-        var failing: Set<String> = []
-        var cancelling: Set<String> = []
-        let gate: AsyncGate?
-    }
-
-    private let state: Mutex<State>
-
-    init(gate: AsyncGate? = nil) {
-        state = Mutex(State(gate: gate))
-    }
-
-    var recordedBatches: [[String]] {
-        state.withLock { current in current.batches }
-    }
-
-    /// Inputs that throw instead of translating.
-    func fail(on texts: Set<String>) {
-        state.withLock { current in current.failing.formUnion(texts) }
-    }
-
-    /// Inputs whose call throws `CancellationError` without the task being
-    /// cancelled.
-    func cancel(on texts: Set<String>) {
-        state.withLock { current in current.cancelling.formUnion(texts) }
-    }
-
-    func clearFailures() {
-        state.withLock { current in current.failing.removeAll() }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        let gate = state.withLock { current -> AsyncGate? in
-            current.batches.append(texts)
-            return current.gate
-        }
-        if let gate {
-            await gate.wait()
-        }
-        try Task.checkCancellation()
-        let (failing, cancelling) = state.withLock { current in
-            (current.failing, current.cancelling)
-        }
-        if texts.contains(where: { text in cancelling.contains(text) }) {
-            throw CancellationError()
-        }
-        if texts.contains(where: { text in failing.contains(text) }) {
-            throw TranslationEngineError.serverError(500)
-        }
-        return texts.map { text in "T:\(text)" }
     }
 }

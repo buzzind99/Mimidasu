@@ -1,94 +1,225 @@
 @testable import Mimidasu
 import Synchronization
 
-/// Session-engine fixture: prefixes with "EN:", recording each batch so a
-/// test can pin exactly which sentences the queue served.
-final class QueueEchoEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 16
+/// The one echo `TranslationEngine` for the test suites: prefixes every
+/// input (or transforms it through the handler), records each batch, fails
+/// or engine-cancels on scripted inputs, and can park every call on a gate
+/// closure. Defaults reproduce the queue suites' fixture (`EN:`, batch 16).
+class EchoTranslationEngine: TranslationEngine, @unchecked Sendable {
+    let preferredBatchSize: Int
     var onRetry: (@Sendable (RetryProgress) -> Void)?
 
-    private let state = Mutex([[String]]())
+    private struct State {
+        var batches: [[String]] = []
+        var failing: Set<String> = []
+        var cancelling: Set<String> = []
+    }
+
+    private let state = Mutex(State())
+    private let prefix: String
+    private let handler: (@Sendable ([String]) async throws -> [String])?
+    private let transform: (@Sendable (String) async throws -> String)?
+    private let park: (@Sendable () async -> Void)?
+
+    init(
+        prefix: String = "EN:",
+        batchSize: Int = 16,
+        failing: Set<String> = [],
+        cancelling: Set<String> = [],
+        handler: (@Sendable ([String]) async throws -> [String])? = nil,
+        transform: (@Sendable (String) async throws -> String)? = nil,
+        park: (@Sendable () async -> Void)? = nil
+    ) {
+        preferredBatchSize = batchSize
+        self.prefix = prefix
+        self.handler = handler
+        self.transform = transform
+        self.park = park
+        state.withLock { current in
+            current.failing = failing
+            current.cancelling = cancelling
+        }
+    }
 
     var recordedBatches: [[String]] {
-        state.withLock { batches in batches }
+        state.withLock { current in current.batches }
+    }
+
+    /// Inputs that throw instead of translating.
+    func fail(on texts: Set<String>) {
+        state.withLock { current in current.failing.formUnion(texts) }
+    }
+
+    /// Inputs whose call throws `CancellationError` without the task being
+    /// cancelled.
+    func cancel(on texts: Set<String>) {
+        state.withLock { current in current.cancelling.formUnion(texts) }
+    }
+
+    func clearFailures() {
+        state.withLock { current in
+            current.failing.removeAll()
+            current.cancelling.removeAll()
+        }
     }
 
     func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { batches in batches.append(texts) }
-        return texts.map { text in "EN:\(text)" }
+        state.withLock { current in current.batches.append(texts) }
+        if let park {
+            await park()
+        }
+        try Task.checkCancellation()
+        let (failing, cancelling) = state.withLock { current in
+            (current.failing, current.cancelling)
+        }
+        if texts.contains(where: { text in cancelling.contains(text) }) {
+            throw CancellationError()
+        }
+        if texts.contains(where: { text in failing.contains(text) }) {
+            throw TranslationEngineError.serverError(500)
+        }
+        if let handler {
+            return try await handler(texts)
+        }
+        if let transform {
+            var output: [String] = []
+            for text in texts {
+                try await output.append(transform(text))
+            }
+            return output
+        }
+        return texts.map { text in "\(prefix)\(text)" }
     }
 }
 
-/// Lane fixture: prefixes every input with "JA:", recording each batch.
-final class LaneEchoEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 4
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
+/// The queue suites' echo fixture under its established name.
+typealias QueueEchoEngine = EchoTranslationEngine
 
-    private let state = Mutex([[String]]())
-
-    var recordedBatches: [[String]] {
-        state.withLock { batches in batches }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { batches in batches.append(texts) }
-        return texts.map { text in "JA:\(text)" }
+/// Lane fixture: prefixes every input with "JA:", batch 4.
+final class LaneEchoEngine: EchoTranslationEngine {
+    init() {
+        super.init(prefix: "JA:", batchSize: 4)
     }
 }
 
-/// Lane fixture whose `translate` parks until the gate opens, so a test can
-/// hold a flight mid-air and prove a second click does not start a competing
-/// one and that a late landing is dropped. Completed flights are counted so
-/// a negative assertion can wait on the flight it concerns instead of
-/// sleeping past it.
-final class LaneGatedEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize = 4
+/// Archive-job fixture: `"T:<text>"`, one sentence per call, parking each
+/// call on a counting-permit gate until released.
+final class ScriptedArchiveEngine: EchoTranslationEngine {
+    init(gate: CountingGate? = nil) {
+        if let gate {
+            super.init(prefix: "T:", batchSize: 1, park: { await gate.acquire() })
+        } else {
+            super.init(prefix: "T:", batchSize: 1, park: nil)
+        }
+    }
+}
+
+/// Archive-job fixture: `"T:<text>"`, one sentence per call, parking each
+/// call on a one-shot async gate until released.
+final class ScriptedEngine: EchoTranslationEngine {
+    init(gate: AsyncGate? = nil) {
+        if let gate {
+            super.init(prefix: "T:", batchSize: 1, park: { await gate.wait() })
+        } else {
+            super.init(prefix: "T:", batchSize: 1, park: nil)
+        }
+    }
+}
+
+/// The one gated `TranslationEngine`: `translate` parks on an async gate
+/// until released, so a test can hold a flight mid-air and prove a second
+/// click does not start a competing one and that a late landing is dropped.
+/// `closeGate()` re-arms the gate so the next flight parks again. A released
+/// flight can throw instead of translating: `failsOnRelease` for the network
+/// failure, `releaseError` for an injected error of the test's choosing;
+/// `firesRetryOnEntry` reports one retry progress on entry, before parking.
+class GatedTranslationEngine: TranslationEngine, @unchecked Sendable {
+    let preferredBatchSize: Int
     var onRetry: (@Sendable (RetryProgress) -> Void)?
 
-    private let state = Mutex(LaneGateState())
+    private let prefix: String
+    private let failsOnRelease: Bool
+    private let releaseError: (any Error)?
+    private let firesRetryOnEntry: Bool
+    private let gate = AsyncGate()
+    private let state = Mutex(GatedState())
 
-    var recordedBatches: [[String]] {
-        state.withLock { gateState in gateState.batches }
+    private struct GatedState {
+        var batches: [[String]] = []
+        var completions = 0
+        var entered = 0
     }
 
-    /// Flights that entered, parked, and returned — the deterministic
-    /// "this flight finished" observable.
+    init(
+        prefix: String = "EN:",
+        batchSize: Int = 16,
+        failsOnRelease: Bool = false,
+        releaseError: (any Error)? = nil,
+        firesRetryOnEntry: Bool = false
+    ) {
+        preferredBatchSize = batchSize
+        self.prefix = prefix
+        self.failsOnRelease = failsOnRelease
+        self.releaseError = releaseError
+        self.firesRetryOnEntry = firesRetryOnEntry
+    }
+
+    var recordedBatches: [[String]] {
+        state.withLock { current in current.batches }
+    }
+
+    /// Flights that entered `translate`, lifetime — the deterministic
+    /// "the flight started" observable. Counted here rather than read
+    /// from the gate, whose entered count resets on re-arm; lifetime
+    /// reads stay comparable with `completions`/`recordedBatches`.
+    var enteredCount: Int {
+        state.withLock { current in current.entered }
+    }
+
+    var isEntered: Bool {
+        enteredCount > 0
+    }
+
+    /// Flights that entered, parked, and returned.
     var completions: Int {
-        state.withLock { gateState in gateState.completions }
+        state.withLock { current in current.completions }
     }
 
     /// Releases every parked `translate`, and lets any that arrives later
     /// through.
     func openGate() {
-        let parked = state.withLock { gateState -> [CheckedContinuation<Void, Never>] in
-            gateState.open = true
-            let parked = gateState.waiters
-            gateState.waiters.removeAll()
-            return parked
-        }
-        for waiter in parked {
-            waiter.resume()
-        }
+        gate.open()
+    }
+
+    /// Re-arms the gate so the *next* `translate` parks again — lets a test
+    /// release one flight and then hold the next one.
+    func closeGate() {
+        gate.close()
     }
 
     func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { gateState in gateState.batches.append(texts) }
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { gateState -> CheckedContinuation<Void, Never>? in
-                guard !gateState.open else { return continuation }
-                gateState.waiters.append(continuation)
-                return nil
-            }
-            immediate?.resume()
+        state.withLock { current in
+            current.batches.append(texts)
+            current.entered += 1
         }
-        state.withLock { gateState in gateState.completions += 1 }
-        return texts.map { text in "JA:\(text)" }
+        if firesRetryOnEntry {
+            onRetry?(RetryProgress(stage: .batchRetry, attemptsLeft: 2))
+        }
+        await gate.wait()
+        state.withLock { current in current.completions += 1 }
+        if let releaseError {
+            throw releaseError
+        }
+        if failsOnRelease {
+            throw TranslationEngineError.network
+        }
+        return texts.map { text in "\(prefix)\(text)" }
     }
 }
 
-private struct LaneGateState {
-    var open = false
-    var batches: [[String]] = []
-    var waiters: [CheckedContinuation<Void, Never>] = []
-    var completions = 0
+/// Lane fixture under its established name: `"JA:"`, batch 4.
+final class LaneGatedEngine: GatedTranslationEngine {
+    init() {
+        super.init(prefix: "JA:", batchSize: 4)
+    }
 }
