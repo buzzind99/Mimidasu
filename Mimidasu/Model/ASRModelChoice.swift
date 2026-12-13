@@ -67,7 +67,11 @@ enum ASRModelChoice: String, CaseIterable, Identifiable {
 
     /// Hugging Face resolve URL for the pinned GGUF file.
     var downloadURL: URL {
-        URL(string: "https://huggingface.co/cstr/\(modelID)/resolve/\(revision)/\(ggufFileName)")!
+        let string = "https://huggingface.co/cstr/\(modelID)/resolve/\(revision)/\(ggufFileName)"
+        guard let url = URL(string: string) else {
+            preconditionFailure("malformed model download URL: \(string)")
+        }
+        return url
     }
 
     /// Pinned SHA-256 (release-time integrity check) — the Hugging Face LFS

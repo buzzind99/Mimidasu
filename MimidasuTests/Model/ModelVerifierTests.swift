@@ -17,11 +17,6 @@ struct ModelVerifierTests {
         temporary = try TemporaryDirectory(prefix: "mimidasu-verify")
     }
 
-    /// A fresh verdict store at a temporary URL (never the shared one).
-    private func makeStore(_ name: String = "verdicts.json") -> ModelVerifier.VerdictStore {
-        ModelVerifier.VerdictStore(url: temporary.fileURL(name))
-    }
-
     /// The cache key for a file at its current size and modification date.
     private func cacheKey(for file: URL) throws -> ModelVerifier.CacheKey {
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
@@ -38,7 +33,7 @@ struct ModelVerifierTests {
     func missingFileIsUnverified() {
         let url = temporary.fileURL("missing-\(UUID().uuidString).gguf")
 
-        #expect(!ModelVerifier.isVerified(url, for: .lite, store: makeStore()))
+        #expect(!makeVerdictStore(in: temporary).isVerified(url, for: .lite))
     }
 
     @Test("verify on a missing file reports a read failure with the cause")
@@ -56,15 +51,15 @@ struct ModelVerifierTests {
     func mismatchedDigestIsUnverified() throws {
         let file = try temporary.write(Data([0x00, 0x01, 0x02]), named: "mismatch.gguf")
 
-        #expect(!ModelVerifier.isVerified(file, for: .lite, store: makeStore()))
+        #expect(!makeVerdictStore(in: temporary).isVerified(file, for: .lite))
     }
 
     @Test("a mismatching file records no persisted verdict")
     func mismatchRecordsNoVerdict() throws {
         let file = try temporary.write(Data([0x00, 0x01, 0x02]), named: "mismatch-persist.gguf")
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
 
-        #expect(!ModelVerifier.isVerified(file, for: .lite, store: store))
+        #expect(!store.isVerified(file, for: .lite))
 
         // Only positive verdicts are recorded: the store file is never created.
         #expect(!FileManager.default.fileExists(atPath: store.url.path))
@@ -72,17 +67,8 @@ struct ModelVerifierTests {
 
     @Test("each choice pins its own digest")
     func perChoicePins() {
-        #expect(
-            ModelVerifier.expectedSHA256(for: .lite) == ASRModelChoice.lite.pinnedSHA256
-        )
-        #expect(
-            ModelVerifier.expectedSHA256(for: .haas) == ASRModelChoice.haas.pinnedSHA256
-        )
-        #expect(
-            ModelVerifier.expectedSHA256(for: .full) == ASRModelChoice.full.pinnedSHA256
-        )
         let pins = Set(
-            ASRModelChoice.allCases.map { choice in ModelVerifier.expectedSHA256(for: choice) }
+            ASRModelChoice.allCases.map { choice in choice.pinnedSHA256 }
         )
         #expect(
             pins.count == ASRModelChoice.allCases.count,
@@ -104,9 +90,9 @@ struct ModelVerifierTests {
     )
     func sizeOrMtimeChangeForcesRehash() throws {
         let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         #expect(
-            ModelVerifier.isVerified(file, for: .lite, store: store),
+            store.isVerified(file, for: .lite),
             "first call hashes and caches the verdict"
         )
 
@@ -115,7 +101,7 @@ struct ModelVerifierTests {
         try handle.write(contentsOf: Data([0x5A])) // mutate content, same size — mtime changes
 
         #expect(
-            !ModelVerifier.isVerified(file, for: .lite, store: store),
+            !store.isVerified(file, for: .lite),
             "same-size mutation changes the mtime, forcing a re-hash"
         )
     }
@@ -130,8 +116,8 @@ struct ModelVerifierTests {
     )
     func persistedVerdictSurvivesRelaunch() throws {
         let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let store = makeStore()
-        #expect(ModelVerifier.isVerified(file, for: .lite, store: store), "first launch hashes and records")
+        let store = makeVerdictStore(in: temporary)
+        #expect(store.isVerified(file, for: .lite), "first launch hashes and records")
 
         let recordedMtime = try #require(
             try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
@@ -145,7 +131,7 @@ struct ModelVerifierTests {
 
         let relaunched = ModelVerifier.VerdictStore(url: store.url)
         #expect(
-            ModelVerifier.isVerified(file, for: .lite, store: relaunched),
+            relaunched.isVerified(file, for: .lite),
             "fresh store (relaunch) trusts the persisted verdict"
         )
     }
@@ -164,7 +150,7 @@ struct ModelVerifierTests {
             size: #require(attrs[.size] as? Int64),
             modified: #require(attrs[.modificationDate] as? Date)
         )
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         #expect(!store.contains(key), "nothing recorded yet")
 
         store.record(key)
@@ -186,7 +172,7 @@ struct ModelVerifierTests {
             modified: #require(attrs[.modificationDate] as? Date)
         )
 
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
 
         #expect(!store.contains(ModelVerifier.CacheKey(
@@ -208,11 +194,10 @@ struct ModelVerifierTests {
             size: #require(attrs[.size] as? Int64),
             modified: #require(attrs[.modificationDate] as? Date)
         )
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
 
         #expect(store.isVerified(file, for: .lite), "the persisted record is trusted without a re-hash")
-        #expect(store.hotContains(key), "the persisted hit was promoted to the hot set")
         #expect(store.isVerified(file, for: .lite), "the promoted hot set answers the repeat call")
     }
 
@@ -253,19 +238,19 @@ struct ModelVerifierTests {
         let keptFile = try temporary.write(Data([0x01, 0x02, 0x03]), named: "kept.gguf")
         let forgottenKey = try cacheKey(for: forgottenFile)
         let keptKey = try cacheKey(for: keptFile)
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(forgottenKey)
         store.record(keptKey)
         #expect(store.isVerified(forgottenFile, for: .lite), "the persisted verdict answers without a re-hash")
         #expect(store.isVerified(keptFile, for: .lite), "the persisted verdict answers without a re-hash")
-        #expect(store.hotContains(forgottenKey), "the persisted hit promoted the forgotten key")
-        #expect(store.hotContains(keptKey), "the persisted hit promoted the kept key")
-
         store.forget(path: forgottenKey.path)
 
-        #expect(!store.hotContains(forgottenKey), "the hot tier dropped the forgotten path")
+        #expect(
+            !store.isVerified(forgottenFile, for: .lite),
+            "the forgotten path no longer verifies from either tier"
+        )
         #expect(!store.contains(forgottenKey), "the persisted tier dropped the forgotten path")
-        #expect(store.hotContains(keptKey), "the hot tier keeps the unrelated path")
+        #expect(store.isVerified(keptFile, for: .lite), "the unrelated path still verifies from cache")
         #expect(store.contains(keptKey), "the persisted tier keeps the unrelated path")
 
         let reloaded = ModelVerifier.VerdictStore(url: store.url)
@@ -277,13 +262,13 @@ struct ModelVerifierTests {
     func forgetOnUnknownPathChangesNothing() throws {
         let file = try temporary.write(Data([0x04, 0x05, 0x06, 0x07]), named: "recorded.gguf")
         let key = try cacheKey(for: file)
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
         #expect(store.isVerified(file, for: .lite), "the persisted verdict answers without a re-hash")
 
         store.forget(path: "~/Mimidasu/models/never-recorded.gguf")
 
-        #expect(store.hotContains(key), "the hot tier still holds the recorded key")
+        #expect(store.isVerified(file, for: .lite), "the recorded key still verifies without a re-hash")
         #expect(store.contains(key), "the persisted tier still holds the recorded key")
         #expect(
             ModelVerifier.VerdictStore(url: store.url).contains(key),
@@ -295,7 +280,7 @@ struct ModelVerifierTests {
     func readOnlyStoreNeverWrites() throws {
         let file = try temporary.write(Data([0x08]), named: "read-only.gguf")
         let key = try cacheKey(for: file)
-        let writable = makeStore()
+        let writable = makeVerdictStore(in: temporary)
         writable.record(key)
 
         let readOnly = ModelVerifier.VerdictStore(url: writable.url, recordsVerdicts: false)
@@ -310,7 +295,7 @@ struct ModelVerifierTests {
         let reloaded = ModelVerifier.VerdictStore(url: writable.url)
         #expect(!reloaded.contains(unreported), "a read-only store never records")
         #expect(reloaded.contains(key), "a read-only store never forgets")
-        #expect(!readOnly.hotContains(unreported), "a read-only store does not seed its hot tier")
+        #expect(!readOnly.contains(unreported), "a read-only store does not hold the unreported key")
     }
 
     // MARK: - verify

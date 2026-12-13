@@ -31,11 +31,6 @@ struct ModelDownloaderTests {
         return URLSession.shared.downloadTask(with: url)
     }
 
-    /// A fresh verdict store at a temporary URL (never the shared one).
-    private func makeStore(_ name: String = "verdicts.json") -> ModelVerifier.VerdictStore {
-        ModelVerifier.VerdictStore(url: temporary.fileURL(name))
-    }
-
     /// A transport whose task factory never starts network work: `begin()`
     /// runs its file-side effects and stops before any transfer.
     private func makeOfflineTransport(
@@ -67,16 +62,15 @@ struct ModelDownloaderTests {
 
     // MARK: - start
 
-    /// The downloader derives its destination and download URL from the
-    /// choice it was constructed with, and an injected destination overrides
-    /// the choice-derived one.
-    @Test("destination and download URL derive from the choice")
+    /// The downloader derives its destination from the choice it was
+    /// constructed with, and an injected destination overrides the
+    /// choice-derived one.
+    @Test("destination derives from the choice")
     func perChoiceURLDerivation() {
         for choice in ASRModelChoice.allCases {
             let downloader = ModelDownloader(choice: choice)
 
             #expect(downloader.destination == ModelLocator.downloadedURL(for: choice))
-            #expect(ModelDownloader.downloadURL(for: choice) == choice.downloadURL)
         }
         // An injected destination (test seam) overrides the choice-derived one.
         let injected = URL(fileURLWithPath: "/tmp/injected.gguf")
@@ -90,8 +84,8 @@ struct ModelDownloaderTests {
 
     @Test(
         "start re-checks the disk and keeps done for an already-verified model",
-        .enabled(if: ModelVerifier.isVerified(
-            ModelLocator.downloadedURL(for: .lite), for: .lite, store: .sharedReadOnly
+        .enabled(if: ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
+            ModelLocator.downloadedURL(for: .lite), for: .lite
         ))
     )
     func startRechecksDiskForVerifiedModel() async {
@@ -127,7 +121,7 @@ struct ModelDownloaderTests {
     )
     func startWithVerifiedDestinationFinishesDone() async throws {
         let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeStore())
+        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary))
 
         downloader.start()
         #expect(
@@ -154,7 +148,7 @@ struct ModelDownloaderTests {
             size: #require(attrs[.size] as? Int64),
             modified: #require(attrs[.modificationDate] as? Date)
         )
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
 
         let downloader = makeOfflineTransport(destination: file, verdictStore: store)
@@ -189,7 +183,7 @@ struct ModelDownloaderTests {
             size: #require(attrs[.size] as? Int64),
             modified: #require(attrs[.modificationDate] as? Date)
         )
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
         let downloader = makeOfflineTransport(destination: file, verdictStore: store)
 
@@ -219,7 +213,7 @@ struct ModelDownloaderTests {
     )
     func startAfterVanishedDoneDownloadsAgain() async throws {
         let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeStore())
+        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary))
 
         downloader.start()
         #expect(
@@ -248,7 +242,7 @@ struct ModelDownloaderTests {
     func defaultSessionFactoryRunsBeginWithoutNetwork() async {
         let downloader = ModelDownloader(
             destination: temporary.fileURL("default-session.gguf"),
-            verdictStore: makeStore(),
+            verdictStore: makeVerdictStore(in: temporary),
             makeTask: { _ in nil }
         )
 
@@ -275,7 +269,7 @@ struct ModelDownloaderTests {
     func startRemovesUnverifiedDestination() async throws {
         let file = try temporary.write(Data([0x00, 0x01, 0x02]), named: ASRModelChoice.lite.ggufFileName)
         let createdTasks = Mutex(0)
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeStore()) { _ in
+        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary)) { _ in
             createdTasks.withLock { count in count += 1 }
             return nil
         }
@@ -349,7 +343,7 @@ struct ModelDownloaderTests {
     @Test("a restart republishes the remembered expected total")
     func restartRepublishesRememberedTotal() async throws {
         let downloader = makeOfflineTransport(
-            destination: temporary.fileURL("restart.gguf"), verdictStore: makeStore()
+            destination: temporary.fileURL("restart.gguf"), verdictStore: makeVerdictStore(in: temporary)
         )
         let task = try makeDownloadTask()
 

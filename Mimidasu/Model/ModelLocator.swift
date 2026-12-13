@@ -1,5 +1,14 @@
 import Foundation
 
+/// The app's corner of Application Support: every persisted app file lives
+/// under this one directory.
+enum AppSupport {
+    static var mimidasuDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Mimidasu", isDirectory: true)
+    }
+}
+
 /// Resolves the ASR GGUF for a chosen `ASRModelChoice` in priority order:
 ///   1. Bundled: `Bundle.main` → `models/` (downloader skipped)
 ///   2. Downloaded: `~/Library/Application Support/Mimidasu/models/`
@@ -7,8 +16,7 @@ import Foundation
 /// All choices live side-by-side in the shared models directory.
 enum ModelLocator {
     static var modelsDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Mimidasu/models", isDirectory: true)
+        AppSupport.mimidasuDirectory.appendingPathComponent("models", isDirectory: true)
     }
 
     static func bundledURL(for choice: ASRModelChoice) -> URL? {
@@ -49,7 +57,7 @@ enum ModelLocator {
         dev: (ASRModelChoice) -> URL? = { choice in ModelLocator.devCheckoutURL(for: choice) },
         fileExists: (String) -> Bool = { path in FileManager.default.fileExists(atPath: path) },
         isVerified: (URL, ASRModelChoice) -> Bool = { url, choice in
-            ModelVerifier.isVerified(url, for: choice)
+            ModelVerifier.VerdictStore.shared.isVerified(url, for: choice)
         }
     ) -> URL? {
         if let bundledURL = bundled(choice), isVerified(bundledURL, choice) {

@@ -27,10 +27,6 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         Task { @MainActor in self.state = new }
     }
 
-    nonisolated static func downloadURL(for choice: ASRModelChoice) -> URL {
-        choice.downloadURL
-    }
-
     /// User-facing copy for a downloaded file that failed verification.
     nonisolated static func verificationFailureMessage(_ error: Error) -> String {
         "Verification failed: \(error.localizedDescription)"
@@ -71,7 +67,7 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         self.verdictStore = verdictStore
         self.makeSession = makeSession
         self.makeTask = makeTask ?? { session in
-            session.downloadTask(with: ModelDownloader.downloadURL(for: choice))
+            session.downloadTask(with: choice.downloadURL)
         }
     }
 
@@ -103,7 +99,7 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         try? fm.createDirectory(at: ModelLocator.modelsDirectory, withIntermediateDirectories: true)
 
         if fm.fileExists(atPath: destination.path) {
-            if ModelVerifier.isVerified(destination, for: choice, store: verdictStore) {
+            if verdictStore.isVerified(destination, for: choice) {
                 setState(.done(destination))
                 return
             }
@@ -194,13 +190,15 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         var failure: Error?
         var verdictKey: ModelVerifier.CacheKey?
         do {
-            try Self.verify(location, choice: choice)
+            try ModelVerifier.verify(location, for: choice)
             try? fm.removeItem(at: destination)
             try fm.moveItem(at: location, to: destination)
             // The completed file is verified: record it now, so the
             // post-download resolve does not re-hash the whole model and a
-            // later `start()` re-check in the UI stays cheap.
-            verdictKey = Self.verdictKey(for: destination)
+            // later `start()` re-check in the UI stays cheap. Nil when the
+            // file's attributes cannot be read — the resolve pass then
+            // hashes the file and records the verdict itself.
+            verdictKey = ModelVerifier.CacheKey(file: destination)
         } catch {
             failure = error
         }
@@ -230,22 +228,5 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
             }
             self.state = .failed(Self.downloadFailureMessage(error))
         }
-    }
-
-    private nonisolated static func verify(_ file: URL, choice: ASRModelChoice)
-        throws(ModelVerifier.VerificationError)
-    {
-        try ModelVerifier.verify(file, for: choice)
-    }
-
-    /// The cache key for a freshly downloaded file, from its current
-    /// attributes. Nil when they cannot be read — the resolve pass then hashes
-    /// the file and records the verdict itself.
-    private nonisolated static func verdictKey(for file: URL) -> ModelVerifier.CacheKey? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-              let size = attrs[.size] as? Int64,
-              let modified = attrs[.modificationDate] as? Date
-        else { return nil }
-        return ModelVerifier.CacheKey(path: file.path, size: size, modified: modified)
     }
 }

@@ -54,7 +54,6 @@ struct ModelLocatorTests {
                 choice.downloadURL.absoluteString ==
                     "https://huggingface.co/cstr/\(choice.modelID)/resolve/\(choice.revision)/\(choice.ggufFileName)"
             )
-            #expect(ModelDownloader.downloadURL(for: choice) == choice.downloadURL)
         }
     }
 
@@ -72,8 +71,8 @@ struct ModelLocatorTests {
 
     @Test(
         "resolve returns the downloaded Lite model when it is verified",
-        .enabled(if: ModelVerifier.isVerified(
-            ModelLocator.downloadedURL(for: .lite), for: .lite, store: .sharedReadOnly
+        .enabled(if: ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
+            ModelLocator.downloadedURL(for: .lite), for: .lite
         ))
     )
     func resolveReturnsVerifiedDownloaded() {
@@ -87,7 +86,7 @@ struct ModelLocatorTests {
 
             if let resolved {
                 #expect(FileManager.default.fileExists(atPath: resolved.path))
-                #expect(ModelVerifier.isVerified(resolved, for: choice, store: .sharedReadOnly))
+                #expect(ModelVerifier.VerdictStore.sharedReadOnly.isVerified(resolved, for: choice))
             }
         }
     }
@@ -197,8 +196,8 @@ struct ModelLocatorTests {
     /// there the downloaded arm legitimately wins.
     @Test(
         "the default verification gate consults the real verifier",
-        .enabled(if: !ModelVerifier.isVerified(
-            ModelLocator.downloadedURL(for: .full), for: .full, store: .sharedReadOnly
+        .enabled(if: !ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
+            ModelLocator.downloadedURL(for: .full), for: .full
         ))
     )
     func defaultIsVerifiedGateConsultsRealVerifier() {

@@ -18,11 +18,6 @@ enum ModelVerifier {
         "model file does not match Mimidasu's pinned checksum — "
             + "delete it and re-download, or replace it with an authentic copy"
 
-    /// Pinned SHA-256 for the choice's GGUF (release-time integrity check).
-    static func expectedSHA256(for choice: ASRModelChoice) -> String {
-        choice.pinnedSHA256
-    }
-
     struct VerificationError: LocalizedError {
         let message: String
         var errorDescription: String? {
@@ -45,6 +40,17 @@ enum ModelVerifier {
             self.size = size
             let microseconds = (modified.timeIntervalSinceReferenceDate * 1_000_000).rounded()
             self.modified = Date(timeIntervalSinceReferenceDate: microseconds / 1_000_000)
+        }
+
+        /// The key for the file currently at `file`, read from its live
+        /// attributes. Nil when they cannot be read.
+        init?(file: URL) {
+            let fm = FileManager.default
+            guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+                  let size = attrs[.size] as? Int64,
+                  let modified = attrs[.modificationDate] as? Date
+            else { return nil }
+            self.init(path: file.path, size: size, modified: modified)
         }
     }
 
@@ -75,10 +81,8 @@ enum ModelVerifier {
     final class VerdictStore: Sendable {
         /// Production location: `~/Library/Application Support/Mimidasu/
         /// verification-cache.json` (sibling of the models directory).
-        static let sharedURL: URL = {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            return base.appendingPathComponent("Mimidasu/verification-cache.json")
-        }()
+        static let sharedURL: URL =
+            AppSupport.mimidasuDirectory.appendingPathComponent("verification-cache.json")
 
         /// Production store: reads persisted verdicts and records new ones.
         static let shared = VerdictStore(url: sharedURL)
@@ -101,12 +105,7 @@ enum ModelVerifier {
         /// the hot set and the persisted entries before hashing. Only positive
         /// verdicts are cached.
         func isVerified(_ file: URL, for choice: ASRModelChoice) -> Bool {
-            let fm = FileManager.default
-            guard let attrs = try? fm.attributesOfItem(atPath: file.path),
-                  let size = attrs[.size] as? Int64,
-                  let modified = attrs[.modificationDate] as? Date
-            else { return false }
-            let key = CacheKey(path: file.path, size: size, modified: modified)
+            guard let key = CacheKey(file: file) else { return false }
             if state.withLock({ state in state.hot.contains(key) }) {
                 return true
             }
@@ -125,14 +124,6 @@ enum ModelVerifier {
                 record(key)
             }
             return true
-        }
-
-        /// True only when the in-process hot set holds the key — the tier
-        /// consulted before the persisted entries. Test observability: the
-        /// hot set is otherwise indistinguishable from a persisted hit,
-        /// since both answer `isVerified` with `true`.
-        func hotContains(_ key: CacheKey) -> Bool {
-            state.withLock { state in state.hot.contains(key) }
         }
 
         /// True when the store holds a verdict for exactly this key
@@ -188,15 +179,6 @@ enum ModelVerifier {
         }
     }
 
-    /// Returns true iff the file matches the choice's pinned SHA-256,
-    /// delegating to the store's two-tier cache. `store` is injectable so
-    /// tests never touch the real Application Support location.
-    static func isVerified(
-        _ file: URL, for choice: ASRModelChoice, store: VerdictStore = .shared
-    ) -> Bool {
-        store.isVerified(file, for: choice)
-    }
-
     static func verify(_ file: URL, for choice: ASRModelChoice) throws(VerificationError) {
         let digest: SHA256Digest
         do {
@@ -209,7 +191,7 @@ enum ModelVerifier {
             )
         }
         let hex = digest.map { byte in String(format: "%02x", byte) }.joined()
-        if hex != expectedSHA256(for: choice).lowercased() {
+        if hex != choice.pinnedSHA256.lowercased() {
             throw VerificationError(message: checksumMismatchMessage)
         }
     }

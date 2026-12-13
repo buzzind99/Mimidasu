@@ -14,10 +14,6 @@ struct ModelRemovalTests {
         temporary = try TemporaryDirectory(prefix: "mimidasu-removal")
     }
 
-    private func makeStore() -> ModelVerifier.VerdictStore {
-        ModelVerifier.VerdictStore(url: temporary.fileURL("verdicts.json"))
-    }
-
     @Test("remove unlinks the file and forgets its verdict")
     func removeUnlinksAndForgets() throws {
         let file = try temporary.write(Data([0x01]), named: "model.gguf")
@@ -27,7 +23,7 @@ struct ModelRemovalTests {
             size: #require(attrs[.size] as? Int64),
             modified: #require(attrs[.modificationDate] as? Date)
         )
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         store.record(key)
         #expect(store.contains(key), "the verdict starts recorded")
 
@@ -40,7 +36,7 @@ struct ModelRemovalTests {
     @Test("a failed unlink leaves the verdict in place")
     func failedUnlinkKeepsVerdict() throws {
         let missing = temporary.fileURL("missing.gguf")
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         let key = ModelVerifier.CacheKey(path: missing.path, size: 1, modified: Date())
         store.record(key)
 

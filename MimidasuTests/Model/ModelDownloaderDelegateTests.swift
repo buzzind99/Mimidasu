@@ -27,11 +27,6 @@ struct ModelDownloaderDelegateTests {
         return URLSession.shared.downloadTask(with: url)
     }
 
-    /// A fresh verdict store at a temporary URL (never the shared one).
-    private func makeStore(_ name: String = "verdicts.json") -> ModelVerifier.VerdictStore {
-        ModelVerifier.VerdictStore(url: temporary.fileURL(name))
-    }
-
     // MARK: - didWriteData
 
     @Test("didWriteData publishes zero progress and nil total for an unknown total")
@@ -125,7 +120,7 @@ struct ModelDownloaderDelegateTests {
     func didFinishDownloadingToDigestMatch() async throws {
         let tempFile = try #require(try ModelTestFixtures.cloneRepoModel())
         let destination = temporary.fileURL("installed.gguf")
-        let store = makeStore()
+        let store = makeVerdictStore(in: temporary)
         let downloader = ModelDownloader(destination: destination, verdictStore: store)
         let task = try makeDownloadTask()
 
