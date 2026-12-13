@@ -144,7 +144,7 @@ extension DictionarySearchEngine {
             // POS, so hits carry no name tokens.
             let pos = try sensePosTokens(
                 forEntryIDs: candidates.map(\.entryID).filter { entryID in
-                    entryID < JMDictNameEntries.ingestOffset
+                    !JMDictNameEntries.isName(entSeq: entryID)
                 },
                 db: db
             )
@@ -254,17 +254,8 @@ extension DictionarySearchEngine {
         for entSeqs: [Int], db: SQLiteDatabase
     ) throws -> [Int: Bool] {
         var out: [Int: Bool] = [:]
-        for chunk in chunks(entSeqs, size: entryChunkSize) {
-            // The exact-count path walks the full kana block here with no
-            // bound, so each chunk yields to cancellation like the scan loops
-            // do — a stale filtered keystroke must not hold the engine mutex
-            // through the whole post-join fetch while the next one queues.
-            try checkCancellation()
-            let statement = try db.statement(commonFlagsSQL(count: chunk.count))
-            bind(chunk, to: statement)
-            while try statement.step() {
-                out[statement.requiredInt(0)] = statement.bool(1)
-            }
+        try chunkedFetch(ids: entSeqs, sql: commonFlagsSQL, db: db) { statement in
+            out[statement.requiredInt(0)] = statement.bool(1)
         }
         return out
     }
@@ -276,20 +267,15 @@ extension DictionarySearchEngine {
         for entSeqs: some Sequence<Int>, db: SQLiteDatabase
     ) throws -> [Int: EntryMetadata] {
         var out: [Int: EntryMetadata] = [:]
-        for chunk in chunks(Array(entSeqs), size: entryChunkSize) {
-            try checkCancellation()
-            let statement = try db.statement(entriesSQL(count: chunk.count))
-            bind(chunk, to: statement)
-            while try statement.step() {
-                let entSeq = statement.requiredInt(0)
-                out[entSeq] = EntryMetadata(
-                    entSeq: entSeq,
-                    keb: statement.optionalText(1),
-                    reb: statement.optionalText(2),
-                    common: statement.bool(3),
-                    jlpt: statement.optionalInt(4)
-                )
-            }
+        try chunkedFetch(ids: Array(entSeqs), sql: entriesSQL, db: db) { statement in
+            let entSeq = statement.requiredInt(0)
+            out[entSeq] = EntryMetadata(
+                entSeq: entSeq,
+                keb: statement.optionalText(1),
+                reb: statement.optionalText(2),
+                common: statement.bool(3),
+                jlpt: statement.optionalInt(4)
+            )
         }
         return out
     }
@@ -302,15 +288,10 @@ extension DictionarySearchEngine {
         for entSeqs: [Int], db: SQLiteDatabase
     ) throws -> [Int: [String]] {
         var out: [Int: [String]] = [:]
-        for chunk in chunks(entSeqs, size: entryChunkSize) {
-            try checkCancellation()
-            let statement = try db.statement(firstSenseSQL(count: chunk.count))
-            bind(chunk, to: statement)
-            while try statement.step() {
-                let entryID = statement.requiredInt(0)
-                guard out[entryID] == nil else { continue }
-                out[entryID] = glossList(statement.optionalText(1) ?? "")
-            }
+        try chunkedFetch(ids: entSeqs, sql: firstSenseSQL, db: db) { statement in
+            let entryID = statement.requiredInt(0)
+            guard out[entryID] == nil else { return }
+            out[entryID] = glossList(statement.optionalText(1) ?? "")
         }
         return out
     }
@@ -321,19 +302,11 @@ extension DictionarySearchEngine {
     /// name entry with no tagged sense contributes no key, so the UI renders
     /// no type badges rather than an empty claim.
     static func namePosTokens(
-        for ranked: [RankedRow], db: SQLiteDatabase
-    ) throws -> [Int: [String?]] {
-        try namePosTokens(forEntryIDs: ranked.map(\.metadata.entSeq), db: db)
-    }
-
-    /// The same fetch over bare entry ids, for the post-join filter path that
-    /// has survivors but no joined rows yet.
-    static func namePosTokens(
         forEntryIDs entryIDs: [Int], db: SQLiteDatabase
     ) throws -> [Int: [String?]] {
         try sensePosTokens(
             forEntryIDs: entryIDs.filter { entryID in
-                entryID >= JMDictNameEntries.ingestOffset
+                JMDictNameEntries.isName(entSeq: entryID)
             },
             db: db
         )
@@ -350,13 +323,8 @@ extension DictionarySearchEngine {
     ) throws -> [Int: [String?]] {
         guard !entryIDs.isEmpty else { return [:] }
         var out: [Int: [String?]] = [:]
-        for chunk in chunks(entryIDs, size: entryChunkSize) {
-            try checkCancellation()
-            let statement = try db.statement(namePosSQL(count: chunk.count))
-            bind(chunk, to: statement)
-            while try statement.step() {
-                out[statement.requiredInt(0), default: []].append(statement.optionalText(1))
-            }
+        try chunkedFetch(ids: entryIDs, sql: namePosSQL, db: db) { statement in
+            out[statement.requiredInt(0), default: []].append(statement.optionalText(1))
         }
         return out
     }
@@ -442,6 +410,28 @@ extension DictionarySearchEngine {
     }
 
     // MARK: - Plumbing
+
+    /// One deferred-join fetch: `ids` in `IN`-clause chunks, each chunk's
+    /// statement built by `sql`, bound whole, and drained row by row into
+    /// `row`. The one skeleton behind every post-join fetch in this file.
+    ///
+    /// Each chunk checks cancellation before it runs: the exact-count path
+    /// walks the full kana block here with no bound, so a stale filtered
+    /// keystroke must not hold the engine mutex through the whole post-join
+    /// fetch while the next one queues.
+    static func chunkedFetch(
+        ids: [Int], sql: (Int) -> String, db: SQLiteDatabase,
+        row: (SQLiteDatabase.Statement) -> Void
+    ) throws {
+        for chunk in chunks(ids, size: entryChunkSize) {
+            try checkCancellation()
+            let statement = try db.statement(sql(chunk.count))
+            bind(chunk, to: statement)
+            while try statement.step() {
+                row(statement)
+            }
+        }
+    }
 
     static func chunks<T>(_ items: [T], size: Int) -> [[T]] {
         stride(from: 0, to: items.count, by: size).map { start in

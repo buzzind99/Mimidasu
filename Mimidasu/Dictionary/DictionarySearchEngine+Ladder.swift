@@ -63,6 +63,31 @@ extension DictionarySearchEngine {
             self.matchedGloss = matchedGloss
             self.isUnwrap = isUnwrap
         }
+
+        /// A copy with the given fields replaced — the one spelling of the
+        /// row copy the lemma retry's unwrap stage makes. A nil argument
+        /// keeps the current value; pass `.some(nil)` to clear an optional
+        /// field.
+        func with(
+            matchedField: DictionarySearchHit.MatchedField? = nil,
+            matchKind: DictionarySearchHit.MatchKind? = nil,
+            jlpt: Int?? = nil,
+            matchedLength: Int? = nil,
+            highlightRange: Range<Int>?? = nil,
+            matchedGloss: String?? = nil,
+            isUnwrap: Bool? = nil
+        ) -> CandidateRow {
+            CandidateRow(
+                entryID: entryID,
+                matchedField: matchedField ?? self.matchedField,
+                matchKind: matchKind ?? self.matchKind,
+                jlpt: jlpt ?? self.jlpt,
+                matchedLength: matchedLength ?? self.matchedLength,
+                highlightRange: highlightRange ?? self.highlightRange,
+                matchedGloss: matchedGloss ?? self.matchedGloss,
+                isUnwrap: isUnwrap ?? self.isUnwrap
+            )
+        }
     }
 
     /// One headword stage's rows, and whether one of that stage's own bounds
@@ -231,17 +256,10 @@ extension DictionarySearchEngine {
             // spelling) is dropped rather than badged LEMMA. Exact-only
             // probes are primary-key seeks, so no scan bound is at stake.
             let kept = scanned.rows.filter { row in
-                row.entryID < JMDictNameEntries.ingestOffset
+                !JMDictNameEntries.isName(entSeq: row.entryID)
             }
             if isUnwrap {
-                state.rows += kept.map { row in
-                    CandidateRow(
-                        entryID: row.entryID, matchedField: row.matchedField,
-                        matchKind: row.matchKind, jlpt: row.jlpt,
-                        matchedLength: row.matchedLength, highlightRange: row.highlightRange,
-                        matchedGloss: row.matchedGloss, isUnwrap: true
-                    )
-                }
+                state.rows += kept.map { row in row.with(isUnwrap: true) }
             } else {
                 state.rows += kept
             }
@@ -278,35 +296,29 @@ extension DictionarySearchEngine {
         tokenize: @Sendable (String) -> [DictionaryToken]?,
         unwrapOnly: Bool
     ) -> [HeadwordCandidate] {
-        var out: [HeadwordCandidate] = []
-        var seen: Set<String> = []
-        func add(_ candidates: [HeadwordCandidate]) {
-            for candidate in candidates {
-                let key = "\(candidate.probe.rawValue):\(candidate.text)"
-                guard seen.insert(key).inserted else { continue }
-                out.append(candidate)
-            }
+        var collector = CandidateCollector { candidate in
+            "\(candidate.probe.rawValue):\(candidate.text)"
         }
         if isJapanese {
             if unwrapOnly {
-                add(potentialUnwrapCandidates(for: normalized, tokenize: tokenize))
+                collector.add(contentsOf: potentialUnwrapCandidates(for: normalized, tokenize: tokenize))
             } else {
-                add(lemmaBaseCandidates(for: normalized, tokenize: tokenize))
+                collector.add(contentsOf: lemmaBaseCandidates(for: normalized, tokenize: tokenize))
             }
         }
         if !conversions.isEmpty {
             let probed = romajiProbedPairs(for: conversions)
             if unwrapOnly {
-                add(romajiLemmaCandidates(for: conversions, probed: probed) { kana in
+                collector.add(contentsOf: romajiLemmaCandidates(for: conversions, probed: probed) { kana in
                     potentialUnwrapCandidates(for: kana, tokenize: tokenize)
                 })
             } else {
-                add(romajiLemmaCandidates(for: conversions, probed: probed) { kana in
+                collector.add(contentsOf: romajiLemmaCandidates(for: conversions, probed: probed) { kana in
                     lemmaBaseCandidates(for: kana, tokenize: tokenize)
                 })
             }
         }
-        return out
+        return collector.candidates
     }
 
     /// Whether the requested window is already better than anything a remaining

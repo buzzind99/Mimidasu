@@ -138,7 +138,9 @@ struct DictionarySearchAssembleDiffTests {
         let previews = try DictionarySearchEngine.firstSenseGlosses(
             for: built.map(\.metadata.entSeq), db: db
         )
-        let nameTypes = try DictionarySearchEngine.namePosTokens(for: built, db: db)
+        let nameTypes = try DictionarySearchEngine.namePosTokens(
+            forEntryIDs: built.map { ranked in ranked.metadata.entSeq }, db: db
+        )
         let hits = built.map { ranked in
             DictionarySearchEngine.hit(
                 for: ranked,

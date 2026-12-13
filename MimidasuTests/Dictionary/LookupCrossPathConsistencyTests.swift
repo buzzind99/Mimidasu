@@ -22,20 +22,6 @@ struct LookupCrossPathConsistencyTests {
         headword: "見る", reading: "みる", addedAt: 0
     )
 
-    @MainActor
-    private final class FeedbackSpy: TapLookupFeedbackSink {
-        private(set) var warnings: [String] = []
-        private(set) var faults: [DictionaryError] = []
-
-        func tapLookupDidWarnNoHit(surface: String) {
-            warnings.append(surface)
-        }
-
-        func tapLookupDidFail(_ fault: DictionaryError) {
-            faults.append(fault)
-        }
-    }
-
     /// A resolver that always lands one fixed answer, so the session's
     /// feedback routing runs without a database.
     private struct StubResolver: TapLookupResolving {
@@ -78,7 +64,7 @@ struct LookupCrossPathConsistencyTests {
 
         // Tap path: the stub resolver lands the typed failure; the sink
         // receives exactly that error, and its copy matches the row's.
-        let spy = FeedbackSpy()
+        let spy = TapLookupFeedbackSpy()
         let session = TapLookupSession(
             resolver: StubResolver(answer: .failure(typed))
         )
@@ -102,7 +88,7 @@ struct LookupCrossPathConsistencyTests {
         #expect(failedText(row.phase(for: word)) == nil, "a miss never fails the row")
 
         // Tap path: the empty answer warns and never faults.
-        let spy = FeedbackSpy()
+        let spy = TapLookupFeedbackSpy()
         let session = TapLookupSession(
             resolver: StubResolver(answer: .noHit(surface: "見る"))
         )

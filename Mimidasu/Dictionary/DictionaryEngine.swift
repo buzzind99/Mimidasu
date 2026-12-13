@@ -46,6 +46,26 @@ struct DictionaryToken: Codable, Equatable {
         self.pos = pos
         self.bound = bound
     }
+
+    /// A copy with the given fields replaced — the one spelling of the
+    /// field-by-field token copies the annotator's repair passes make.
+    /// A nil argument keeps the current value; pass `.some(nil)` to clear
+    /// an optional field.
+    func with(
+        text: String? = nil, start: Int? = nil, end: Int? = nil,
+        reading: String?? = nil, base: String?? = nil,
+        pos: String?? = nil, bound: Bool?? = nil
+    ) -> DictionaryToken {
+        DictionaryToken(
+            text: text ?? self.text,
+            start: start ?? self.start,
+            end: end ?? self.end,
+            reading: reading ?? self.reading,
+            base: base ?? self.base,
+            pos: pos ?? self.pos,
+            bound: bound ?? self.bound
+        )
+    }
 }
 
 /// Swift wrapper around the staged dictionary runtime. Opens one

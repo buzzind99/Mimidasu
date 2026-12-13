@@ -90,7 +90,7 @@ struct LookupPresentationTests {
             entry(keb: "雨", reb: "あめ", seq: 4)
         ])
         let content = LookupAnswer.notFound(surface: "雨尾", related: [tapped, sibling])
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("雨")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("雨")])
         let presentation = LookupPresentation(content: content, entryIndex: 0)
 
         let promoted = try #require(presentation.promoting(tapped, favorites: favorites))
@@ -113,7 +113,7 @@ struct LookupPresentationTests {
             entry(keb: "雨", reb: "あめ", seq: 2)
         ])
         let content = LookupAnswer.found(result: joined, also: [], origin: .join)
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("雨")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("雨")])
         let presentation = LookupPresentation(content: content, entryIndex: 1)
 
         let promoted = try #require(presentation.promoting(joined, favorites: favorites))

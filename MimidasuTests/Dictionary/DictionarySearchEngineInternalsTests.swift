@@ -458,7 +458,14 @@ final class DictionarySearchEngineInternalsTests {
         // keeps only the left one; a run buried inside a word on either side
         // is a bare substring. `rice` in "to rice" is a whole word — the whole
         // difference from `ice` in the same string.
-        #expect(DictionarySearchEngine.glossMatchKind(gloss: gloss, range: range) == kind)
+        #expect(
+            DictionarySearchEngine.glossMatchKind(
+                scalars: Array(gloss.lowercased().unicodeScalars),
+                range: range,
+                length: gloss.lowercased().unicodeScalars.count,
+                offset: 0
+            ) == kind
+        )
     }
 
     @Test("ranks the tiers in the order the badge implies")

@@ -2,65 +2,6 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// A lookup resolver that parks every call until the test lands an answer, so
-/// dispatch order, staleness, and feedback routing stay deterministic.
-private actor GatedTapLookupResolver: TapLookupResolving {
-    private struct Pending {
-        let request: TapLookupRequest
-        let continuation: CheckedContinuation<LookupAnswer?, Never>
-    }
-
-    private var pending: [Pending] = []
-    private var isCancelled = false
-
-    var pendingCount: Int {
-        pending.count
-    }
-
-    func resolve(
-        _ request: TapLookupRequest, favorites: FavoriteIdentity
-    ) async -> LookupAnswer? {
-        guard !isCancelled else { return nil }
-        return await withCheckedContinuation { continuation in
-            pending.append(Pending(request: request, continuation: continuation))
-        }
-    }
-
-    /// Lands `answer` on the parked request that tapped `surface`.
-    func land(_ answer: LookupAnswer?, surface: String) {
-        guard let index = pending.firstIndex(where: { entry in
-            entry.request.surface == surface
-        }) else { return }
-        pending.remove(at: index).continuation.resume(returning: answer)
-    }
-
-    /// Releases every parked call as a drop (nil), and any later call too —
-    /// the failure path's cleanup, so a timed-out wait cannot leak a checked
-    /// continuation.
-    func cancelAll() {
-        let parked = pending
-        pending.removeAll()
-        isCancelled = true
-        for entry in parked {
-            entry.continuation.resume(returning: nil)
-        }
-    }
-}
-
-@MainActor
-private final class TapLookupFeedbackSpy: TapLookupFeedbackSink {
-    private(set) var warnings: [String] = []
-    private(set) var faults: [DictionaryError] = []
-
-    func tapLookupDidWarnNoHit(surface: String) {
-        warnings.append(surface)
-    }
-
-    func tapLookupDidFail(_ fault: DictionaryError) {
-        faults.append(fault)
-    }
-}
-
 @MainActor
 private final class TapLookupSessionHarness {
     let resolver = GatedTapLookupResolver()
@@ -77,29 +18,14 @@ private final class TapLookupSessionHarness {
 
 private struct LookupNeverResolved: Error {}
 
-/// Bounded wait for the resolver to park `expected` calls. Yields between
-/// polls so the tap tasks reach the resolver first.
-@MainActor
-private func waitForPending(
-    _ expected: Int, in resolver: GatedTapLookupResolver, timeout: TimeInterval = 2
-) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if await resolver.pendingCount >= expected {
-            return true
-        }
-        await Task.yield()
-    }
-    return await resolver.pendingCount >= expected
-}
-
 /// Bounded wait that cancels every parked call on timeout, so a failed wait
 /// cannot leak a checked continuation or leave a tap task parked.
 @MainActor
 private func waitOrCancel(
     _ expected: Int, in resolver: GatedTapLookupResolver
 ) async throws {
-    guard await waitForPending(expected, in: resolver) else {
+    let parked = await pollCore(timeout: 2) { await resolver.pendingCount >= expected }
+    guard parked else {
         await resolver.cancelAll()
         throw LookupNeverResolved()
     }
@@ -508,7 +434,7 @@ struct TapLookupSessionTests {
         let content = LookupAnswer.found(
             result: display, also: [fallback], origin: .tappedSurface
         )
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("雨")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("雨")])
         let word = LookupAnchor.transcript(sentenceIndex: 2, tokenIndex: 3)
 
         let task = harness.session.tap(request("あめ"), anchor: word, favorites: favorites)

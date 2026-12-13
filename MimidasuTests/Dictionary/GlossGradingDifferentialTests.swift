@@ -86,7 +86,9 @@ struct GlossGradingDifferentialTests {
                 where haystack[start ..< (start + needle.count)].elementsEqual(needle)
             {
                 let range = start ..< (start + needle.count)
-                let kind = DictionarySearchEngine.glossMatchKind(gloss: gloss, range: range)
+                let kind = DictionarySearchEngine.glossMatchKind(
+                    scalars: haystack, range: range, length: haystack.count, offset: 0
+                )
                 let match = DictionarySearchEngine.GlossMatch(
                     gloss: gloss, range: range, kind: kind
                 )

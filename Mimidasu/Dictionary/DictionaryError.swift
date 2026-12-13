@@ -55,6 +55,30 @@ enum DictionaryError: Error, Equatable, Sendable, LocalizedError {
         }
     }
 
+    /// The same translation with the `.unavailable` arm spelled by the
+    /// caller: the open path reports an unopenable handle as a code -1
+    /// SQLite error, never as missing, while the reading/headword-probe
+    /// paths keep `.databaseMissing`.
+    init(sqliteError error: SQLiteDatabase.Error, unavailableAs unavailable: DictionaryError) {
+        switch error {
+        case .unavailable:
+            self = unavailable
+        case let .sqlite(code, message):
+            self = .sqliteError(code: code, message: message)
+        }
+    }
+
+    /// Runs `body`, translating a SQLite failure onto the typed surface
+    /// and letting every other throw — typed faults, cancellation —
+    /// propagate untouched, so the thrown error's identity is preserved.
+    static func catchingSQLite<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let error as SQLiteDatabase.Error {
+            throw DictionaryError(error)
+        }
+    }
+
     /// Maps any lookup-thrown error onto the typed error surface,
     /// preserving the existing toast messages: each database failure
     /// keeps the engine's text. An error that is already typed passes

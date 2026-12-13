@@ -43,18 +43,35 @@ enum JMDictNameEntries {
     /// search row and an expanded entry from labelling the same name
     /// differently.
     static func nameTypeBadges(posTokens: [String?]) -> [String] {
+        nameTypeBadges(tags: Self.posTokens(in: posTokens))
+    }
+
+    /// The same mapping over already-split tags.
+    static func nameTypeBadges(tags: [POSTag]) -> [String] {
         var badges: [String] = []
-        for column in posTokens {
-            for token in column?.components(separatedBy: ",") ?? [] {
-                let tag = token.trimmingCharacters(in: .whitespaces)
-                guard !tag.isEmpty else { continue }
-                let badge = typeLabels[tag] ?? tag
-                if !badges.contains(badge) {
-                    badges.append(badge)
-                }
+        for tag in tags {
+            let badge = typeLabels[tag.rawValue] ?? tag.rawValue
+            if !badges.contains(badge) {
+                badges.append(badge)
             }
         }
         return badges
+    }
+
+    /// Stored `pos` columns → their tags: each comma-split token trimmed,
+    /// empties dropped, order and duplicates kept (callers dedupe or union
+    /// as their consumers need). The one split-and-normalize both the
+    /// name-badge mapping above and the search POS predicate share.
+    static func posTokens(in columns: [String?]) -> [POSTag] {
+        var tags: [POSTag] = []
+        for column in columns {
+            for token in column?.components(separatedBy: ",") ?? [] {
+                let trimmed = token.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { continue }
+                tags.append(POSTag(trimmed))
+            }
+        }
+        return tags
     }
 
     /// The filter row's vocabulary: every type label, alphabetical.

@@ -18,16 +18,19 @@ final class DictionarySearchEngineLemmaGatingTests {
         fixture.url
     }
 
-    @Test("the romaji gate covers its shapes")
-    func hasFullyConsumedRomajiShapes() {
-        #expect(DictionarySearchEngine.hasFullyConsumedRomaji("tabetai"))
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("mak"))
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("tabetai,"))
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("(tabetai)"))
-        #expect(DictionarySearchEngine.hasFullyConsumedRomaji("TABETAI"))
-        #expect(DictionarySearchEngine.hasFullyConsumedRomaji("tabetai "))
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji(""))
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("(mak"))
+    @Test(
+        "the romaji gate covers its shapes",
+        arguments: zip(
+            ["tabetai", "mak", "tabetai,", "(tabetai)", "TABETAI", "tabetai ", "", "(mak"],
+            [true, false, false, false, true, true, false, false]
+        )
+    )
+    func romajiGateCoversItsShapes(query: String, gateOpen: Bool) {
+        // The ladder's inline gate: a fully-consumed conversion of the
+        // leading token opens the romaji lemma arm.
+        let fullyConsumed = DictionarySearchEngine.romajiConversions(for: query)
+            .filter { conversion in conversion.fullyConsumed }
+        #expect(!fullyConsumed.isEmpty == gateOpen)
     }
 
     @Test("the romaji bridge splits base and unwrap")
@@ -41,12 +44,16 @@ final class DictionarySearchEngineLemmaGatingTests {
                 reading: text, base: "たべる", pos: "動詞", bound: false
             )]
         }
+        let tabetaiConversions = DictionarySearchEngine.romajiConversions(for: "tabetai")
         let baseOnly = DictionarySearchEngine.romajiLemmaCandidates(
-            for: "tabetai", tokenize: tabetaiTokenize, includeUnwrap: false
-        )
+            for: tabetaiConversions,
+            probed: DictionarySearchEngine.romajiProbedPairs(for: tabetaiConversions)
+        ) { kana in
+            DictionarySearchEngine.lemmaBaseCandidates(for: kana, tokenize: tabetaiTokenize)
+        }
         #expect(baseOnly.contains { candidate in candidate.text == "たべる" })
         // `tsukureru` converts onto つくれる itself (already probed), so only
-        // the unwrap rides the bridge — and only with `includeUnwrap`.
+        // the unwrap rides the bridge — and only on the unwrap arm.
         let tsukureruTokenize: @Sendable (String) -> [DictionaryToken]? = { text in
             guard text == "つくれる" else { return nil }
             return [DictionaryToken(
@@ -54,13 +61,23 @@ final class DictionarySearchEngineLemmaGatingTests {
                 reading: text, base: "つくれる", pos: "動詞", bound: false
             )]
         }
+        let tsukureruConversions = DictionarySearchEngine.romajiConversions(for: "tsukureru")
+        let probed = DictionarySearchEngine.romajiProbedPairs(for: tsukureruConversions)
         let combined = DictionarySearchEngine.romajiLemmaCandidates(
-            for: "tsukureru", tokenize: tsukureruTokenize
-        )
+            for: tsukureruConversions, probed: probed
+        ) { kana in
+            DictionarySearchEngine.lemmaBaseCandidates(for: kana, tokenize: tsukureruTokenize)
+        } + DictionarySearchEngine.romajiLemmaCandidates(
+            for: tsukureruConversions, probed: probed
+        ) { kana in
+            DictionarySearchEngine.potentialUnwrapCandidates(for: kana, tokenize: tsukureruTokenize)
+        }
         #expect(combined.contains { candidate in candidate.text == "つくる" })
         let baseStage = DictionarySearchEngine.romajiLemmaCandidates(
-            for: "tsukureru", tokenize: tsukureruTokenize, includeUnwrap: false
-        )
+            for: tsukureruConversions, probed: probed
+        ) { kana in
+            DictionarySearchEngine.lemmaBaseCandidates(for: kana, tokenize: tsukureruTokenize)
+        }
         #expect(!baseStage.contains { candidate in candidate.text == "つくる" })
     }
 

@@ -139,7 +139,7 @@ final class LookupDisplayTests {
             sentenceText: "食べた",
             surface: "食べた"
         )
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("食べる")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("食べる")])
 
         let plain = await display.resolve(request, favorites: .empty)
         let favorited = await display.resolve(request, favorites: favorites)
@@ -176,7 +176,7 @@ final class LookupDisplayTests {
             sentenceText: "雨尾",
             surface: "雨尾"
         )
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("雨")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("雨")])
 
         let plain = await display.resolve(request, favorites: .empty)
         let favorited = await display.resolve(request, favorites: favorites)
@@ -217,7 +217,7 @@ final class LookupDisplayTests {
             sentenceText: "前无",
             surface: "前无"
         )
-        let favorites = FavoriteIdentity(keys: [FavoriteIdentity.normalize("先")])
+        let favorites = FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("先")])
         let answer = await harness.makeDisplay().resolve(request, favorites: favorites)
         guard let content = requirePinnable(answer),
               case let .notFound(surface, related) = content
@@ -294,7 +294,7 @@ final class LookupDisplayTests {
         let request = harness.requestAme()
 
         let answer = await display.resolve(
-            request, favorites: FavoriteIdentity(keys: [FavoriteIdentity.normalize("雨")])
+            request, favorites: FavoriteIdentity(keys: [ReadingAlignment.compatibilityComposed("雨")])
         )
 
         guard let content = requirePinnable(answer) else {

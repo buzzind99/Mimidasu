@@ -1,5 +1,18 @@
 import Foundation
 
+/// One part-of-speech tag: a single trimmed token split out of a stored
+/// comma-joined `pos` column. A value type at the split boundary so the
+/// tag predicates and badge mapping speak tags, not raw column strings —
+/// the columns themselves stay `String?` where they are stored (the sense
+/// row, the hit's badge vocabulary).
+struct POSTag: Equatable, Hashable, Sendable {
+    let rawValue: String
+
+    init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
+
 /// What a dictionary search is allowed to return. Pure value types so the
 /// engine can stay free of UI state and a test can pin a filter set without a
 /// window.
@@ -110,6 +123,12 @@ struct DictionarySearchFilters: Equatable, Sendable {
             }
         }
 
+        /// Whether this group claims the split tag `tag` — the `POSTag`
+        /// spelling of `contains(tag:)`.
+        func contains(tag: POSTag) -> Bool {
+            contains(tag: tag.rawValue)
+        }
+
         /// The closed-vocabulary tags and the group each belongs to. The
         /// open-ended families never appear here — no `v*`/`adj*`/`adv*` tag
         /// has a fixed group (`aux-v`/`aux-adj` start with `aux`, so only the
@@ -129,8 +148,8 @@ struct DictionarySearchFilters: Equatable, Sendable {
     func admits(entSeq: Int) -> Bool {
         switch scope {
         case .all: true
-        case .words: entSeq < JMDictNameEntries.ingestOffset
-        case .names: entSeq >= JMDictNameEntries.ingestOffset
+        case .words: !JMDictNameEntries.isName(entSeq: entSeq)
+        case .names: JMDictNameEntries.isName(entSeq: entSeq)
         }
     }
 
@@ -201,19 +220,28 @@ struct DictionarySearchFilters: Equatable, Sendable {
         return !Self.posGroupsPresent(posTokens: tokens).isDisjoint(with: posGroups)
     }
 
+    /// Whether split `tags` pass the POS selection — the `POSTag` spelling
+    /// of `admitsPOS(tokens:)`, for a caller that has already split.
+    func admitsPOS(tags: [POSTag]) -> Bool {
+        guard filtersPOS else { return true }
+        return !Self.posGroupsPresent(tags: tags).isDisjoint(with: posGroups)
+    }
+
     /// Raw stored `pos` columns → POS groups present (any-sense union), for
     /// a host that has the tags rather than a whole entry. Word-side tags
-    /// only; name entity types map to nothing. The single home of the POS
-    /// token-split — `admitsPOS` delegates here.
+    /// only; name entity types map to nothing. The split itself is
+    /// `JMDictNameEntries.posTokens(in:)` — the one token-split both this
+    /// and the name-badge mapping share.
     static func posGroupsPresent(posTokens: [String?]) -> Set<POSGroup> {
+        posGroupsPresent(tags: JMDictNameEntries.posTokens(in: posTokens))
+    }
+
+    /// Split tags → POS groups present (any-sense union).
+    static func posGroupsPresent(tags: [POSTag]) -> Set<POSGroup> {
         var groups = Set<POSGroup>()
-        for column in posTokens {
-            for token in column?.components(separatedBy: ",") ?? [] {
-                let tag = token.trimmingCharacters(in: .whitespaces)
-                guard !tag.isEmpty else { continue }
-                for group in POSGroup.allCases where group.contains(tag: tag) {
-                    groups.insert(group)
-                }
+        for tag in tags {
+            for group in POSGroup.allCases where group.contains(tag: tag) {
+                groups.insert(group)
             }
         }
         return groups

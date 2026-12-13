@@ -24,24 +24,20 @@ struct PreparedJMDict: Sendable {
         )
     }
 
-    /// Injectable core of `resolve()`.
+    /// Injectable core of `resolve()`. Delegates to the store's resolution
+    /// core with this artifact's own env key, default location, and debug
+    /// checkout path.
     static func resolve(
         environment: [String: String],
         destination: URL = DictionaryStore.defaultDestinationDirectory,
         fileExists: (URL) -> Bool
     ) -> PreparedJMDict? {
-        var candidates: [URL] = []
-        #if DEBUG
-            if let override = environment["MIMIDASU_JMDICT"], !override.isEmpty {
-                candidates.append(URL(fileURLWithPath: override))
-            }
-        #endif
-        candidates.append(destination.appendingPathComponent(JMDictPin.preparedFileName))
-        #if DEBUG
-            candidates.append(DictionaryStore.debugRepoURL(JMDictPin.debugCheckoutPath))
-        #endif
-        guard let url = candidates.first(where: fileExists) else { return nil }
-        return PreparedJMDict(url: url)
+        DictionaryStore.resolve(
+            environmentKey: "MIMIDASU_JMDICT",
+            defaultURL: destination.appendingPathComponent(JMDictPin.preparedFileName),
+            debugCheckoutPath: JMDictPin.debugCheckoutPath,
+            environment: environment, fileExists: fileExists
+        ).map(PreparedJMDict.init(url:))
     }
 
     /// Whether a file already at `url` can be adopted as-is.
@@ -69,15 +65,15 @@ struct PreparedJMDict: Sendable {
     static func isAdoptable(
         at url: URL, available: Bool = JMDictFTSIndex.isAvailable
     ) -> Bool {
-        guard let database = try? SQLiteDatabase(path: url.path) else { return false }
-        defer { database.close() }
-        guard let usable = try? JMDictFTSIndex.isUsable(in: database) else { return false }
-        if usable {
-            return true
+        SQLiteDatabase.probe(path: url.path) { database in
+            guard let usable = try? JMDictFTSIndex.isUsable(in: database) else { return false }
+            if usable {
+                return true
+            }
+            guard !available else { return false }
+            guard let baseSchema = try? database.statement(baseSchemaSQL) else { return false }
+            return (try? baseSchema.step()) == true
         }
-        guard !available else { return false }
-        guard let baseSchema = try? database.statement(baseSchemaSQL) else { return false }
-        return (try? baseSchema.step()) == true
     }
 
     /// The core dictionary table the adoption check requires on a host that
@@ -115,11 +111,9 @@ struct PreparedJMDict: Sendable {
     }
 
     private static func dictionaryError(for error: SQLiteDatabase.Error) -> DictionaryError {
-        switch error {
-        case .unavailable:
-            .sqliteError(code: -1, message: "failed to open JMDict database")
-        case let .sqlite(code, message):
-            .sqliteError(code: code, message: message)
-        }
+        DictionaryError(
+            sqliteError: error,
+            unavailableAs: .sqliteError(code: -1, message: "failed to open JMDict database")
+        )
     }
 }

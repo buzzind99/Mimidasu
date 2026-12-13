@@ -13,7 +13,7 @@ import Testing
 
 extension DictionaryStoreTests {
 
-    // MARK: resolveJMDict
+    // MARK: PreparedJMDict resolve
 
     #if DEBUG
         @Test("resolves the MIMIDASU_JMDICT override set on the process")
@@ -25,7 +25,7 @@ extension DictionaryStoreTests {
             setenv("MIMIDASU_JMDICT", overrideURL.path, 1)
             defer { unsetenv("MIMIDASU_JMDICT") }
 
-            let resolved = DictionaryStore.resolveJMDict()
+            let resolved = PreparedJMDict.resolve()?.url
 
             #expect(resolved?.path == overrideURL.path)
         }
@@ -35,7 +35,7 @@ extension DictionaryStoreTests {
     func resolvesJMDictDefaultLocation() {
         let defaultExists: (URL) -> Bool = { url in url.pathComponents.contains("dictionaries") }
 
-        let url = DictionaryStore.resolveJMDict(environment: [:], fileExists: defaultExists)
+        let url = PreparedJMDict.resolve(environment: [:], fileExists: defaultExists)?.url
 
         #expect(url == DictionaryStore.defaultJMDictURL)
     }
@@ -45,9 +45,9 @@ extension DictionaryStoreTests {
         let overridePath = "/custom/jmdict.sqlite"
         let overrideExists: (URL) -> Bool = { url in url.path == overridePath }
 
-        let url = DictionaryStore.resolveJMDict(
+        let url = PreparedJMDict.resolve(
             environment: ["MIMIDASU_JMDICT": overridePath], fileExists: overrideExists
-        )
+        )?.url
 
         #expect(url?.path == overridePath)
     }
@@ -57,9 +57,9 @@ extension DictionaryStoreTests {
         let missingOverride = "/missing/jmdict.sqlite"
         let defaultExists: (URL) -> Bool = { url in url.pathComponents.contains("dictionaries") }
 
-        let url = DictionaryStore.resolveJMDict(
+        let url = PreparedJMDict.resolve(
             environment: ["MIMIDASU_JMDICT": missingOverride], fileExists: defaultExists
-        )
+        )?.url
 
         #expect(url == DictionaryStore.defaultJMDictURL)
     }
@@ -68,7 +68,7 @@ extension DictionaryStoreTests {
     func jmDictNothingResolves() {
         let nothingExists: (URL) -> Bool = { _ in false }
 
-        let url = DictionaryStore.resolveJMDict(environment: [:], fileExists: nothingExists)
+        let url = PreparedJMDict.resolve(environment: [:], fileExists: nothingExists)?.url
 
         #expect(url == nil)
     }
@@ -395,7 +395,7 @@ extension DictionaryStoreTests {
             Issue.record("expected .indexBuildFailed, got \(error)")
             return
         }
-        #expect(reason.hasPrefix("SQLite error 8: attempt to write a readonly database"))
+        #expect(reason.hasPrefix("JMDict database error 8: attempt to write a readonly database."))
         #expect(reason.contains(SQLiteDatabase.libraryVersion))
         #expect(reason.contains(DictionaryStore.hostDescription))
         #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))

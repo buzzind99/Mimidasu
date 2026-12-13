@@ -162,16 +162,14 @@ final class DictionarySearchEngine: Sendable {
         let normalized = Self.normalize(query)
         guard !normalized.isEmpty else { return .empty }
         let window = min(max(limit, 0), Self.maxRows)
-        do {
-            return try state.withLock { current -> DictionarySearchOutcome in
+        return try DictionaryError.catchingSQLite {
+            try state.withLock { current -> DictionarySearchOutcome in
                 let open = try openedDatabase(&current)
                 return try Self.ladder(
                     normalized: normalized, filters: filters, open: open,
                     tokenize: tokenize, limit: window
                 )
             }
-        } catch let error as SQLiteDatabase.Error {
-            throw DictionaryError(error)
         }
     }
 

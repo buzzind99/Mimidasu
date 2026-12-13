@@ -107,14 +107,26 @@ extension DictionarySearchFilters {
     /// conjunction can only answer zero rows. POS coexists with JLPT (both
     /// word-side) and stays untouched. Under `.words`/`.names` the other
     /// row's selection is merely kept-but-ignored, and stays untouched.
+    /// Toggles `value` in `set`, returning whether the toggle inserted it.
+    /// Removing a selection clears nothing; the inserting callers clear the
+    /// mutually-exclusive selections under `.all` themselves. The one
+    /// toggle skeleton all three selection rows share.
+    @discardableResult
+    private static func toggle<Element: Hashable>(
+        _ value: Element, in set: inout Set<Element>
+    ) -> Bool {
+        if set.contains(value) {
+            set.remove(value)
+            return false
+        }
+        set.insert(value)
+        return true
+    }
+
     private mutating func toggleJLPTLevel(_ level: Int) {
-        if jlptLevels.contains(level) {
-            jlptLevels.remove(level)
-        } else {
-            jlptLevels.insert(level)
-            if scope == .all {
-                nameTypes = []
-            }
+        let inserted = Self.toggle(level, in: &jlptLevels)
+        if inserted, scope == .all {
+            nameTypes = []
         }
     }
 
@@ -123,14 +135,10 @@ extension DictionarySearchFilters {
     /// with name types there. Under `.words`/`.names` the other selections
     /// stay untouched.
     private mutating func toggleNameType(_ badge: String) {
-        if nameTypes.contains(badge) {
-            nameTypes.remove(badge)
-        } else {
-            nameTypes.insert(badge)
-            if scope == .all {
-                jlptLevels = []
-                posGroups = []
-            }
+        let inserted = Self.toggle(badge, in: &nameTypes)
+        if inserted, scope == .all {
+            jlptLevels = []
+            posGroups = []
         }
     }
 
@@ -139,13 +147,9 @@ extension DictionarySearchFilters {
     /// POS (both word-side) and stays untouched. Under `.words`/`.names`
     /// the other selection stays untouched.
     private mutating func togglePOS(_ group: POSGroup) {
-        if posGroups.contains(group) {
-            posGroups.remove(group)
-        } else {
-            posGroups.insert(group)
-            if scope == .all {
-                nameTypes = []
-            }
+        let inserted = Self.toggle(group, in: &posGroups)
+        if inserted, scope == .all {
+            nameTypes = []
         }
     }
 

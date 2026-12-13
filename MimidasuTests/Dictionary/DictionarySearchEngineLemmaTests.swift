@@ -286,28 +286,39 @@ final class DictionarySearchEngineLemmaTests {
     func romajiLemmaSkipsTrailingOnset() {
         // "mak" converts to ま with a `k` promise — not a word to lemmatize,
         // even though the stub would read ま as まえ.
+        // The ladder only hands fully-consumed conversions to the bridge,
+        // so `mak`'s trailing-onset conversion never reaches a lemma probe.
+        let conversions = DictionarySearchEngine.romajiConversions(for: "mak")
+            .filter { conversion in conversion.fullyConsumed }
         let candidates = DictionarySearchEngine.romajiLemmaCandidates(
-            for: "mak",
-            tokenize: { _ in
-                [DictionaryToken(
-                    text: "ま", start: 0, end: 1,
-                    reading: "ま", base: "まえ", pos: "n", bound: false
-                )]
-            }
-        )
+            for: conversions,
+            probed: DictionarySearchEngine.romajiProbedPairs(for: conversions)
+        ) { kana in
+            DictionarySearchEngine.lemmaBaseCandidates(
+                for: kana,
+                tokenize: { _ in
+                    [DictionaryToken(
+                        text: "ま", start: 0, end: 1,
+                        reading: "ま", base: "まえ", pos: "n", bound: false
+                    )]
+                }
+            )
+        }
 
         #expect(candidates.isEmpty)
     }
 
     @Test("the lemma retry probes the unwrapped potential form, exact-only")
-    func lemmaCandidatesProbePotentialUnwrap() {
+    func lemmaProbesCoverPotentialUnwrap() {
         let tokenize: @Sendable (String) -> [DictionaryToken]? = { _ in
             [DictionaryToken(
                 text: "つくれる", start: 0, end: 4,
                 reading: "つくれる", base: "つくれる", pos: "動詞", bound: false
             )]
         }
-        let candidates = DictionarySearchEngine.lemmaCandidates(
+        let candidates = DictionarySearchEngine.lemmaBaseCandidates(
+            for: "つくれる", tokenize: tokenize
+        ) + DictionarySearchEngine.potentialUnwrapCandidates(
             for: "つくれる", tokenize: tokenize
         )
 

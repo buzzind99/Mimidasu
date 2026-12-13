@@ -138,6 +138,17 @@ final class SQLiteDatabase: @unchecked Sendable {
         close()
     }
 
+    /// Opens the database at `path` read-only for one probe, hands it to
+    /// `body`, and closes it — false when the path cannot be opened at all.
+    /// The one open–defer-close skeleton behind the per-path capability
+    /// probes (`JMDictFTSIndex`, `PreparedJMDict` adoption): a probe that
+    /// cannot open is a negative answer, never a throw.
+    static func probe(path: String, _ body: (SQLiteDatabase) -> Bool) -> Bool {
+        guard let database = try? SQLiteDatabase(path: path) else { return false }
+        defer { database.close() }
+        return body(database)
+    }
+
     /// Returns the cached statement for `sql`, resetting any prior step and
     /// bindings; compiles it on first use (`sqlite3_prepare_v2` dominates a
     /// repeat query's cost). Callers fully consume each statement before

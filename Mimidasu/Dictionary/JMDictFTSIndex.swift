@@ -214,9 +214,9 @@ enum JMDictFTSIndex {
     /// can see an index this host's tokenizer rejects: `isUsable(at:)` adds the
     /// answering probe and is the verdict callers should branch on.
     static func isPresent(at url: URL) -> Bool {
-        guard let database = try? SQLiteDatabase(path: url.path) else { return false }
-        defer { database.close() }
-        return (try? isPresent(in: database)) ?? false
+        SQLiteDatabase.probe(path: url.path) { database in
+            (try? isPresent(in: database)) ?? false
+        }
     }
 
     /// Whether this connection carries the current index **and can query it**.
@@ -243,9 +243,9 @@ enum JMDictFTSIndex {
     /// cannot be read as SQLite. The connection is created and closed per
     /// call, so it never disturbs a database another connection has open.
     static func isUsable(at url: URL) -> Bool {
-        guard let database = try? SQLiteDatabase(path: url.path) else { return false }
-        defer { database.close() }
-        return (try? isUsable(in: database)) ?? false
+        SQLiteDatabase.probe(path: url.path) { database in
+            (try? isUsable(in: database)) ?? false
+        }
     }
 
     static let presenceSQL =
@@ -312,9 +312,9 @@ enum JMDictFTSIndex {
     /// `b␣c`, `␣cd`), and there is no shell here to strip a trailing newline
     /// the way the build scripts' command substitution does.
     static func answers(at url: URL) -> Bool {
-        guard let database = try? SQLiteDatabase(path: url.path) else { return false }
-        defer { database.close() }
-        return answers(in: database)
+        SQLiteDatabase.probe(path: url.path) { database in
+            answers(in: database)
+        }
     }
 
     /// The answering probe on an already-open connection.
@@ -363,7 +363,7 @@ enum JMDictFTSIndex {
     static func firstTrigram(of gloss: String) -> String? {
         let scalars = Array(gloss.unicodeScalars.prefix(3))
         guard scalars.count == 3 else { return nil }
-        return String(String.UnicodeScalarView(scalars))
+        return ReadingAlignment.scalarString(scalars)
     }
 
     /// The build refuses rather than writing an index whose `rowid`s alias.

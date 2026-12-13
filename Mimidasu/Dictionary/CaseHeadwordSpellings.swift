@@ -8,7 +8,7 @@
 /// (the divergence is decided at scalar 1, long before the appended
 /// `U+10FFFF` sentinel), and the uppercase spelling the literal candidates
 /// carry alongside rescues only the all-caps half. The tap path is unaffected —
-/// `JMDictLookup.probeText` folds NFKC and nothing else — which is why `Ajax`
+/// its probe folds NFKC and nothing else — which is why `Ajax`
 /// and `Airbnb` are findable by tapping and not by typing. No population stays
 /// out of reach: the rescue runs on both branches, so a spelling whose fold
 /// carries kana (`1Dayコンタクト`) answers through its own exact fold on the

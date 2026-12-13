@@ -5,8 +5,7 @@ import Foundation
 /// Split from `DictionarySearchEngine+Ladder.swift` — the ladder file was at
 /// the length budget, and this grading is a cohesive unit (pure functions over
 /// the folded column, no stage state). Everything is `internal`, not
-/// `private`, because the ladder's gloss stage calls in and the
-/// test-facing `glossMatchKind(gloss:range:)` is read by the internals suite.
+/// `private`, because the ladder's gloss stage calls in.
 extension DictionarySearchEngine {
     /// One matched gloss and the span inside it.
     struct GlossMatch {
@@ -198,17 +197,8 @@ extension DictionarySearchEngine {
 
     /// The gloss sub-tiers: a whole-word match first, then one starting the
     /// gloss, then a bare substring — `"to lose"` outranks `"closet"` for the
-    /// query `lose`. The stage grades through the array overload below, so this
-    /// `String` form is test-facing only — shared grading, not an oracle or dependency.
-    static func glossMatchKind(
-        gloss: String, range: Range<Int>
-    ) -> DictionarySearchHit.MatchKind {
-        let scalars = Array(gloss.lowercased().unicodeScalars)
-        return glossMatchKind(scalars: scalars, range: range, length: scalars.count, offset: 0)
-    }
-
-    /// The same grading against an already-folded scalar array, for a caller
-    /// grading several fragments of one column out of a single array.
+    /// query `lose`. Grades against an already-folded scalar array, for a
+    /// caller grading several fragments of one column out of a single array.
     ///
     /// `range` is relative to the matched gloss, but `scalars` is the whole
     /// column, so `offset` is where that gloss starts — the two keep the

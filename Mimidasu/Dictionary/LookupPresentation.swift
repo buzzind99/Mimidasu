@@ -62,27 +62,20 @@ struct LookupPresentation: Equatable, Sendable, Identifiable {
         _ choice: LookupResult, favorites: FavoriteIdentity
     ) -> LookupPresentation? {
         guard content.allResults.contains(choice) else { return nil }
-        let promoted: LookupAnswer = if let display = content.displayResult, choice == display,
-                                        case let .found(_, _, origin) = content
+        var origin: ExpansionOrigin = .tappedSurface
+        if let display = content.displayResult, choice == display,
+           case let .found(_, _, foundOrigin) = content
         {
-            FavoritesPromotion.promotingFavorites(
-                in: .found(
-                    result: choice,
-                    also: content.allResults.filter { candidate in candidate != choice },
-                    origin: origin
-                ),
-                identity: favorites
-            )
-        } else {
-            FavoritesPromotion.promotingFavorites(
-                in: .found(
-                    result: choice,
-                    also: content.allResults.filter { candidate in candidate != choice },
-                    origin: .tappedSurface
-                ),
-                identity: favorites
-            )
+            origin = foundOrigin
         }
+        let promoted: LookupAnswer = FavoritesPromotion.promotingFavorites(
+            in: .found(
+                result: choice,
+                also: content.allResults.filter { candidate in candidate != choice },
+                origin: origin
+            ),
+            identity: favorites
+        )
         guard promoted != content else { return nil }
         return LookupPresentation(content: promoted, entryIndex: 0)
     }

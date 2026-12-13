@@ -65,7 +65,11 @@ struct DictionarySearchEngineProlongedTests {
 
         #expect(conversion.kana == "よう")
         #expect(conversion.fullyConsumed == false)
-        #expect(!DictionarySearchEngine.hasFullyConsumedRomaji("you're"))
+        #expect(
+            DictionarySearchEngine.romajiConversions(for: "you're")
+                .filter { conversion in conversion.fullyConsumed }.isEmpty,
+            "the ladder's romaji gate stays shut for the contraction"
+        )
     }
 
     @Test("an apostrophe the forward path cannot print leaves the query incomplete",

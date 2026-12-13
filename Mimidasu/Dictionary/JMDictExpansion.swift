@@ -90,7 +90,8 @@ enum JMDictExpansion {
 
     /// Particles the annotator reads by function, not by dictionary reading
     /// (`ReadingAnnotator.particleRomaji`): expansion never bridges them.
-    private static let particleOverrides: Set<String> = ["は", "へ", "を"]
+    /// The set is that table's keys, read from there so the two cannot drift.
+    private static let particleOverrides: Set<String> = Set(ReadingAnnotator.particleRomaji.keys)
 
     /// The え-row kana a potential tail ends on, mapped onto its う-row
     /// counterpart (作れる: れ → る; 書ける: け → く).
@@ -270,7 +271,7 @@ enum JMDictExpansion {
                         continue
                     }
                     candidates.append(LookupCandidate(
-                        text: String(String.UnicodeScalarView(run[start ..< start + length]))
+                        text: ReadingAlignment.scalarString(run[start ..< start + length])
                     ))
                 }
             }

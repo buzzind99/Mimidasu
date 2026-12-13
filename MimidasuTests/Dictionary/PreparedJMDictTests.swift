@@ -58,8 +58,8 @@ struct PreparedJMDictTests {
         #expect(resolved == nil)
     }
 
-    @Test("the store facade returns the URL the resolver picks")
-    func facadeMatchesResolution() {
+    @Test("the resolver prefers the MIMIDASU_JMDICT override over the default location")
+    func overrideWinsOverDefault() {
         let overrideURL = URL(fileURLWithPath: "/custom/jmdict.sqlite")
         let defaultURL = DictionaryStore.defaultJMDictURL
         let existing: (URL) -> Bool = { url in url == overrideURL || url == defaultURL }
@@ -67,12 +67,8 @@ struct PreparedJMDictTests {
         let resolved = PreparedJMDict.resolve(
             environment: ["MIMIDASU_JMDICT": overrideURL.path], fileExists: existing
         )?.url
-        let facade = DictionaryStore.resolveJMDict(
-            environment: ["MIMIDASU_JMDICT": overrideURL.path], fileExists: existing
-        )
 
-        #expect(facade != nil)
-        #expect(facade == resolved)
+        #expect(resolved == overrideURL)
     }
 
     #if DEBUG

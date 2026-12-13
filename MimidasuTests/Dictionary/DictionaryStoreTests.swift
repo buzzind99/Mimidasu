@@ -186,9 +186,14 @@ func makeJMDictSmokeDatabase(
 @Suite("DictionaryStore", .serialized)
 final class DictionaryStoreTests {
 
-    // Internal so the JMDict extension (DictionaryStoreJMDictTests.swift)
-    // shares the same serialized suite state.
-    let tempRoot: URL
+    let tempRootDirectory: TemporaryDirectory
+
+    /// Internal so the JMDict extension (DictionaryStoreJMDictTests.swift)
+    /// shares the same serialized suite state.
+    var tempRoot: URL {
+        tempRootDirectory.url
+    }
+
     let destination: URL
     let fixtureZst: URL
     /// Minimal well-formed JMDict database the fake prepare can leave where
@@ -204,11 +209,10 @@ final class DictionaryStoreTests {
     private let overrideDicContents = "dic"
 
     init() throws {
-        tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-dictstore-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        destination = tempRoot.appendingPathComponent("dictionaries", isDirectory: true)
-        fixtureZst = tempRoot.appendingPathComponent("system.dic.zst")
+        let rootDirectory = try TemporaryDirectory(prefix: "mimidasu-dictstore")
+        tempRootDirectory = rootDirectory
+        destination = rootDirectory.url.appendingPathComponent("dictionaries", isDirectory: true)
+        fixtureZst = rootDirectory.url.appendingPathComponent("system.dic.zst")
         try Data("fake zst".utf8).write(to: fixtureZst)
         smokeDatabase = try makeJMDictSmokeDatabase()
         fakePrepareCalls = 0
@@ -217,7 +221,8 @@ final class DictionaryStoreTests {
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: tempRoot)
+        // The smoke database lives outside the suite's TemporaryDirectory
+        // (its builder hands back only the URL), so its root is swept here.
         try? FileManager.default.removeItem(at: smokeDatabase.deletingLastPathComponent())
     }
 
@@ -294,8 +299,8 @@ final class DictionaryStoreTests {
         (.prepareFailed(returnCode: 3), "Dictionary decompression failed (return code 3)."),
         (.smokeTestFailed(reason: "open returned null"),
          "Dictionary failed its smoke query: open returned null."),
-        (.indexBuildFailed(reason: "SQLite error 8: attempt to write a readonly database"),
-         "Dictionary index could not be built: SQLite error 8: attempt to write a readonly database.")
+        (.indexBuildFailed(reason: "JMDict database error 8: attempt to write a readonly database."),
+         "Dictionary index could not be built: JMDict database error 8: attempt to write a readonly database..")
     ])
     func errorDescriptions(
         error: DictionaryStore.DictionaryStoreError, expected: String

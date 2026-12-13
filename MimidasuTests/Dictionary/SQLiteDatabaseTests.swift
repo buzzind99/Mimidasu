@@ -6,29 +6,23 @@ import Testing
 @Suite("SQLiteDatabase")
 final class SQLiteDatabaseTests {
 
-    private let tempRoot: URL
+    private let tempDirectory: TemporaryDirectory
     /// Probe database with two rows in a `t(id, label, score)` table: one
     /// fully populated, one with NULLs in every optional column, so the
     /// statement accessors are pinned against both shapes.
     private let databaseURL: URL
 
     init() throws {
-        tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-sqlitedatabase-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        databaseURL = tempRoot.appendingPathComponent("probe.sqlite")
+        tempDirectory = try TemporaryDirectory(prefix: "mimidasu-sqlitedatabase")
+        databaseURL = tempDirectory.fileURL("probe.sqlite")
         try Self.createDatabase(at: databaseURL)
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: tempRoot)
     }
 
     // MARK: - Open
 
     @Test("opening a database in a missing directory throws a SQLite error")
     func openFailsForMissingDirectory() {
-        let missing = tempRoot.appendingPathComponent("no-such-dir/probe.sqlite")
+        let missing = tempDirectory.url.appendingPathComponent("no-such-dir/probe.sqlite")
 
         let error = #expect(throws: SQLiteDatabase.Error.self) {
             try SQLiteDatabase(path: missing.path)
@@ -150,7 +144,7 @@ final class SQLiteDatabaseTests {
 
     @Test("writable creates the file and executes unbound DDL and DML")
     func writableExecutesStatements() throws {
-        let url = tempRoot.appendingPathComponent("favorites.sqlite")
+        let url = tempDirectory.fileURL("favorites.sqlite")
         let db = try SQLiteDatabase.writable(path: url.path)
 
         try db.execute("CREATE TABLE IF NOT EXISTS favorites(headword TEXT PRIMARY KEY)")

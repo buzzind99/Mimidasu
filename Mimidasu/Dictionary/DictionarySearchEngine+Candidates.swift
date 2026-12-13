@@ -3,6 +3,42 @@
 /// both files stay inside the type-body budget.
 extension DictionarySearchEngine {
 
+    /// Deduped candidate collection: owns the seen-set and the append, so
+    /// the add loops below differ only in the key they pass. Each site
+    /// keeps its own key format verbatim — the triple-field key in
+    /// `headwordCandidates`, the probe-plus-text key in
+    /// `literalCandidates`, bare text in `lemmaProbes`, and `probe:text`
+    /// where a set built elsewhere (`romajiProbedPairs`) must agree with
+    /// the dedupe — because a site's key is its probe shape's identity.
+    struct CandidateCollector {
+        private(set) var candidates: [HeadwordCandidate] = []
+        private var seen: Set<String>
+        private let key: (HeadwordCandidate) -> String
+
+        init(seeded: Set<String> = [], key: @escaping (HeadwordCandidate) -> String) {
+            seen = seeded
+            self.key = key
+        }
+
+        /// Appends `candidate` unless its key was already seen (seeded keys
+        /// count as seen). Returns whether it was appended.
+        @discardableResult
+        mutating func add(_ candidate: HeadwordCandidate) -> Bool {
+            guard seen.insert(key(candidate)).inserted else { return false }
+            candidates.append(candidate)
+            return true
+        }
+
+        mutating func add(contentsOf newCandidates: [HeadwordCandidate]) {
+            for candidate in newCandidates {
+                add(candidate)
+            }
+        }
+    }
+}
+
+extension DictionarySearchEngine {
+
     // MARK: - Candidates
 
     /// Every headword probe one query implies.
@@ -29,15 +65,14 @@ extension DictionarySearchEngine {
     static func headwordCandidates(
         for query: String, caseHeadwords: CaseHeadwordSpellings
     ) -> [HeadwordCandidate] {
-        var out: [HeadwordCandidate] = []
-        var seen: Set<String> = []
+        var collector = CandidateCollector { candidate in
+            "\(candidate.probe.rawValue)\u{1}\(candidate.matchKind.rawValue)\u{1}\(candidate.text)"
+        }
         func add(_ writing: String, probe: DictionarySearchProbe,
                  matchKind: DictionarySearchHit.MatchKind, highlight: Int)
         {
             guard !writing.isEmpty else { return }
-            let key = "\(probe.rawValue)\u{1}\(matchKind.rawValue)\u{1}\(writing)"
-            guard seen.insert(key).inserted else { return }
-            out.append(HeadwordCandidate(
+            collector.add(HeadwordCandidate(
                 text: writing, probe: probe, matchKind: matchKind, highlightScalars: highlight
             ))
         }
@@ -62,13 +97,13 @@ extension DictionarySearchEngine {
             emitCaseSpellingCandidates(
                 for: query, caseHeadwords: caseHeadwords, highlight: typed, add: add
             )
-            return out
+            return collector.candidates
         }
         for conversion in romajiConversions(for: query) {
             emitRomajiCandidates(conversion, add: add)
         }
-        out += literalCandidates(for: query, caseHeadwords: caseHeadwords)
-        return out
+        collector.add(contentsOf: literalCandidates(for: query, caseHeadwords: caseHeadwords))
+        return collector.candidates
     }
 
     /// One conversion's probes: every reading it offers — the primary kana,
@@ -133,12 +168,11 @@ extension DictionarySearchEngine {
         if upper != query {
             spellings.append(upper)
         }
-        var out: [HeadwordCandidate] = []
-        var seen: Set<String> = []
+        var collector = CandidateCollector { candidate in
+            "\(candidate.probe.rawValue)\u{1}\(candidate.text)"
+        }
         func add(_ writing: String, _ probe: DictionarySearchProbe) {
-            let key = "\(probe.rawValue)\u{1}\(writing)"
-            guard seen.insert(key).inserted else { return }
-            out.append(HeadwordCandidate(
+            collector.add(HeadwordCandidate(
                 text: writing, probe: probe,
                 matchKind: probe == .exact ? .exact : .prefix, highlightScalars: typed
             ))
@@ -154,7 +188,7 @@ extension DictionarySearchEngine {
         ) { writing, probe, _, _ in
             add(writing, probe)
         }
-        return out
+        return collector.candidates
     }
 
     /// The case-bearing spellings the folded query reaches, probed one at a
@@ -213,44 +247,9 @@ extension DictionarySearchEngine {
         return [conversion]
     }
 
-    /// Whether the query's leading romaji token fully converts to kana — the
-    /// lemma gate's romaji arm. A trailing-onset-only conversion (`mak` → ま
-    /// plus a `k` promise) is still an unfinished spelling, not a word to
-    /// lemmatize, so only a fully consumed conversion counts.
-    static func hasFullyConsumedRomaji(_ query: String) -> Bool {
-        romajiConversions(for: query).contains { conversion in conversion.fullyConsumed }
-    }
-
-    /// The romaji bridge for the lemma retry: lemmatizes each fully-consumed
-    /// conversion's primary kana the way `lemmaBaseCandidates` lemmatizes a
-    /// kana query. Converted variants ride the exact/prefix probes already;
-    /// probing their lemmas too is a fan-out decision for later, not this
-    /// bridge. Candidates whose (probe, text) an exact/prefix probe already
-    /// covers are dropped — the exact tier already answers for a
-    /// dictionary-form spelling, and a second seek would only prove it again.
-    /// Literal and case spellings are Latin while lemma texts are Japanese,
-    /// so only the kana probes need covering. The potential unwrap rides
-    /// separately via `includeUnwrap` so the ladder can probe the base first
-    /// and the unwrap only on a miss.
-    static func romajiLemmaCandidates(
-        for query: String, tokenize: @Sendable (String) -> [DictionaryToken]?,
-        includeUnwrap: Bool = true
-    ) -> [HeadwordCandidate] {
-        let conversions = romajiConversions(for: query).filter { conversion in
-            conversion.fullyConsumed
-        }
-        guard !conversions.isEmpty else { return [] }
-        return romajiLemmaCandidates(
-            for: conversions, probed: romajiProbedPairs(for: conversions)
-        ) { kana in
-            lemmaCandidates(for: kana, tokenize: tokenize, includeUnwrap: includeUnwrap)
-        }
-    }
-
-    /// The conversions overload behind the query overload above: the ladder
-    /// hoists one `romajiConversions` and shares it between its gate
-    /// check and both lemma stages instead of re-scanning the spelling. Each
-    /// conversion's lemmas come from the `lemmas` closure so callers choose
+    /// The ladder hoists one `romajiConversions` and shares it between its
+    /// gate check and both lemma stages instead of re-scanning the spelling.
+    /// Each conversion's lemmas come from the `lemmas` closure so callers choose
     /// the base or unwrap shape per stage; this core only filters
     /// already-covered (probe, text) pairs.
     static func romajiLemmaCandidates(
@@ -258,22 +257,19 @@ extension DictionarySearchEngine {
         probed: Set<String>,
         lemmas: @Sendable (String) -> [HeadwordCandidate]
     ) -> [HeadwordCandidate] {
-        var seen: Set<String> = []
-        var out: [HeadwordCandidate] = []
-        for conversion in conversions {
-            for lemma in lemmas(conversion.kana) {
-                let key = "\(lemma.probe.rawValue):\(lemma.text)"
-                guard !probed.contains(key), seen.insert(key).inserted else { continue }
-                out.append(lemma)
-            }
+        var collector = CandidateCollector(seeded: probed) { candidate in
+            "\(candidate.probe.rawValue):\(candidate.text)"
         }
-        return out
+        for conversion in conversions {
+            collector.add(contentsOf: lemmas(conversion.kana))
+        }
+        return collector.candidates
     }
 
     /// The (probe, text) pairs the headword stages already cover for these
     /// conversions: every converted reading's writings as exact + prefix, and
-    /// the script-switch shapes as prefix-only. Shared by the query overload
-    /// and the ladder's hoisted path so both filter identically.
+    /// the script-switch shapes as prefix-only. The ladder's hoisted path
+    /// filters its lemma candidates against these.
     static func romajiProbedPairs(
         for conversions: [KanaRomaji.RomajiConversion]
     ) -> Set<String> {
@@ -290,34 +286,6 @@ extension DictionarySearchEngine {
             }
         }
         return probed
-    }
-
-    /// The tokenizer's reading of an inflected form: its content token's base
-    /// writing and kana reading, probed as a lemma retry. Bound tokens are
-    /// skipped — a bound token (助動詞, non-independent verb, `ない`)
-    /// lemmatizes away from the surface the user typed, so the resulting hit
-    /// would be about a word they never searched for. The potential unwrap is
-    /// a fallback, not a co-probe: callers that rank across entries must probe
-    /// the base first (`includeUnwrap: false`) and the unwrap only when the
-    /// base misses, or a dictionary -える verb (入れる → 入る, くれる → くる)
-    /// outranks the genuine base on commonness/length. This combined shape
-    /// stays for direct unit tests; the ladder uses the split arms below.
-    static func lemmaCandidates(
-        for query: String, tokenize: @Sendable (String) -> [DictionaryToken]?,
-        includeUnwrap: Bool = true
-    ) -> [HeadwordCandidate] {
-        let base = lemmaBaseCandidates(for: query, tokenize: tokenize)
-        guard includeUnwrap else { return base }
-        let unwrap = potentialUnwrapCandidates(for: query, tokenize: tokenize)
-        guard !unwrap.isEmpty else { return base }
-        var seen = Set(base.map { candidate in "\(candidate.probe.rawValue):\(candidate.text)" })
-        var out = base
-        for candidate in unwrap {
-            let key = "\(candidate.probe.rawValue):\(candidate.text)"
-            guard seen.insert(key).inserted else { continue }
-            out.append(candidate)
-        }
-        return out
     }
 
     /// The base + folded-reading probes of the first content token.
@@ -372,17 +340,15 @@ extension DictionarySearchEngine {
     /// probe is badge-only (`highlightScalars: 0`): the retry matched
     /// something the user never typed.
     private static func lemmaProbes(for writings: [String]) -> [HeadwordCandidate] {
-        guard !writings.isEmpty else { return [] }
-        var out: [HeadwordCandidate] = []
-        var seen: Set<String> = []
+        var collector = CandidateCollector { candidate in candidate.text }
         for writing in writings {
-            for variant in writingVariants(of: writing) where seen.insert(variant).inserted {
-                out.append(HeadwordCandidate(
+            for variant in writingVariants(of: writing) {
+                collector.add(HeadwordCandidate(
                     text: variant, probe: .exact,
                     matchKind: .lemma, highlightScalars: 0
                 ))
             }
         }
-        return out
+        return collector.candidates
     }
 }
