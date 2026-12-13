@@ -18,23 +18,6 @@ struct TranscriptPaneTests {
         let id: Int64?
     }
 
-    private func sentence(_ index: Int, text: String) -> Sentence {
-        Sentence(
-            index: index, startS: Double(index), endS: Double(index) + 1,
-            lang: "ja", text: text
-        )
-    }
-
-    private func metadata(target: String = "en") -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: 1_000_000),
-            sourceLang: "ja",
-            targetLang: target,
-            model: "test-model",
-            chunkMS: 160
-        )
-    }
-
     /// A pane over an empty isolated archive — no app model needed.
     private func makePane() -> TranscriptPane {
         TranscriptPane(projection: ArchiveProjection(store: isolatedArchive()))
@@ -64,9 +47,9 @@ struct TranscriptPaneTests {
         var id: Int64?
         for (index, text) in sentences.enumerated() {
             id = store.append(
-                sentence: sentence(index, text: text),
+                sentence: testSentence(index, text: text, startS: Double(index), span: 1),
                 sessionID: id,
-                metadata: metadata(target: target)
+                metadata: testMetadata(target: target)
             )
         }
         guard let id else { return nil }
@@ -79,8 +62,8 @@ struct TranscriptPaneTests {
     @Test("appending keeps row order, sums characters, and bumps the revision")
     func liveAppendAccumulatesRowsCharactersAndRevision() {
         let pane = makePane()
-        let first = sentence(0, text: "テスト")
-        let second = sentence(1, text: "こんにちは")
+        let first = testSentence(0, text: "テスト", span: 1)
+        let second = testSentence(1, text: "こんにちは", startS: 1, span: 1)
         let start = pane.entriesRevision
 
         pane.append(first)
@@ -95,8 +78,8 @@ struct TranscriptPaneTests {
     @Test("land swaps the known row in place")
     func landSwapsKnownRowInPlace() {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
-        pane.append(sentence(1, text: "こんにちは"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
+        pane.append(testSentence(1, text: "こんにちは", startS: 1, span: 1))
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
 
         let replaced = pane.land(translation, index: 1)
@@ -115,7 +98,7 @@ struct TranscriptPaneTests {
     @Test("a landing writes the row's cell and leaves the structural revision alone")
     func landingWritesTheRowCellOnly() throws {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let cell = try #require(pane.translationCell(for: 0), "the append seeds a cell")
         let structural = pane.entriesRevision
         let landings = pane.landingRevision
@@ -135,7 +118,7 @@ struct TranscriptPaneTests {
     @Test("an identical redelivery writes neither the cell nor the landing signal")
     func identicalRedeliverySkipsTheLandingSignal() async throws {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let translation = SentenceTranslation(lang: "fr", text: "Bonjour")
         #expect(pane.land(translation, index: 0))
         let cell = try #require(pane.translationCell(for: 0))
@@ -154,7 +137,7 @@ struct TranscriptPaneTests {
     @Test("a landing notifies no rows reader")
     func landingNotifiesNoRowsReader() async {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let rows = ObservedValuesRecorder(read: { pane.entries })
         let inclusive = ObservedValuesRecorder(read: { pane.entriesIncludingLandings })
 
@@ -171,10 +154,10 @@ struct TranscriptPaneTests {
     @Test("a structural change wakes the landing-inclusive reader too")
     func structuralChangeWakesInclusiveReader() async {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let inclusive = ObservedValuesRecorder(read: { pane.entriesIncludingLandings })
 
-        pane.append(sentence(1, text: "こんにちは"))
+        pane.append(testSentence(1, text: "こんにちは", startS: 1, span: 1))
         await flushObservations()
         #expect(inclusive.values.count == 1, "an append refreshes the inclusive read")
         #expect(inclusive.values.first?.count == 2)
@@ -188,8 +171,8 @@ struct TranscriptPaneTests {
     @Test("a landing notifies only that row's own cell")
     func landingNotifiesOnlyItsOwnCell() async throws {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
-        pane.append(sentence(1, text: "こんにちは"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
+        pane.append(testSentence(1, text: "こんにちは", startS: 1, span: 1))
         let first = try #require(pane.translationCell(for: 0))
         let second = try #require(pane.translationCell(for: 1))
         let firstReader = ObservedValuesRecorder(read: { first.translations })
@@ -277,7 +260,7 @@ struct TranscriptPaneTests {
     @Test("land rejects an index the pane does not hold")
     func landRejectsUnknownIndex() {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let before = pane.entries
 
         let replaced = pane.land(
@@ -424,7 +407,7 @@ extension TranscriptPaneTests {
     @Test("an archived landing with no open record is dropped")
     func archivedLandingWithoutOpenRecordIsDropped() {
         let pane = makePane()
-        pane.append(sentence(0, text: "おはよう"))
+        pane.append(testSentence(0, text: "おはよう", span: 1))
         let before = pane.entries
 
         let landed = pane.land(

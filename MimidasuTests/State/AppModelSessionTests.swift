@@ -25,115 +25,6 @@ struct AppModelSessionTests {
 
     // MARK: - Fixtures
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let log: CallLog
-        private let pollScript: [ASREvent]
-        private var pollIndex = 0
-
-        init(log: CallLog, poll: [ASREvent] = []) {
-            self.log = log
-            pollScript = poll
-        }
-
-        func prepare() {
-            log.record("engine.prepare")
-        }
-
-        func openStream() {
-            log.record("engine.openStream")
-        }
-
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            guard pollIndex < pollScript.count else { return nil }
-            defer { pollIndex += 1 }
-            return pollScript[pollIndex]
-        }
-
-        func finish() -> [ASREvent] {
-            []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            []
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        private let log: CallLog
-        private let startError: (any Error)?
-        private let restartStartError: (any Error)?
-        private let startGate: StartGate?
-        private let lock = NSLock()
-        private var starts = 0
-
-        init(
-            log: CallLog, startError: (any Error)? = nil,
-            restartStartError: (any Error)? = nil, startGate: StartGate? = nil
-        ) {
-            self.log = log
-            self.startError = startError
-            self.restartStartError = restartStartError
-            self.startGate = startGate
-        }
-
-        func start() async throws {
-            // The first start is `begin()`'s; later starts are restarts.
-            let attempt = lock.withLock { starts += 1; return starts }
-            log.record("capture.start")
-            // Suspend (never block the main actor thread) until the test
-            // opens the gate.
-            if let startGate {
-                await startGate.wait()
-            }
-            if attempt > 1, let restartStartError {
-                throw restartStartError
-            }
-            if let startError {
-                throw startError
-            }
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-        }
-    }
-
-    /// One-shot suspension gate for `capture.start`.
-    private final class StartGate: @unchecked Sendable {
-        private let semaphore = DispatchSemaphore(value: 0)
-
-        func wait() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.global().async {
-                    _ = self.semaphore.wait(timeout: .now() + 10)
-                    continuation.resume()
-                }
-            }
-        }
-
-        func open() {
-            semaphore.signal()
-        }
-    }
-
     private struct ScriptedStartError: LocalizedError {
         var errorDescription: String? {
             "boom"
@@ -153,15 +44,16 @@ struct AppModelSessionTests {
         poll: [ASREvent] = [],
         captureStartError: (any Error)? = nil,
         restartStartError: (any Error)? = nil,
-        startGate: StartGate? = nil
+        startGate: AsyncGate? = nil
     ) async -> SUT {
         let log = CallLog()
-        let engine = ScriptedASREngine(log: log, poll: poll)
+        let engine = ScriptedASREngine(log: log, poll: poll, logFinish: false, logFlush: false)
         let capture = ScriptedCapture(
             log: log, startError: captureStartError,
             restartStartError: restartStartError, startGate: startGate
         )
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelSession",
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
@@ -175,17 +67,6 @@ struct AppModelSessionTests {
                     warmUpEnabled: { true }
                 )
             },
-            translationSettings: isolatedTranslationSettings(suite: "test.AppModelSession"),
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelSession"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            // Hermetic: session start activates the Apple engine, whose
-            // probe would otherwise hit the real LanguageAvailability.
-            highFidelityProbe: { _ in false },
-            // Stub the launch check: the real locator hashes the dev GGUF and
-            // the resolved URL feeds the warm-up. The scripted URL below
-            // drives the same path over the injected doubles.
-            initialModelResolve: { _ in nil },
             retireWarmEngine: { log.record("engine.retire") }
         )
         // Quiesce the launch-time model check, then force an idle start with
@@ -208,7 +89,7 @@ struct AppModelSessionTests {
 
         #expect(sut.model.phase == .starting)
         #expect(await pollUntil { sut.model.phase == .running }, "start brings the session up to running")
-        #expect(sut.model.translationConfig != nil)
+        #expect(sut.model.translationSession.translationConfig != nil)
         #expect(sut.controller.sessionMetadata != nil)
         #expect(await pollUntil { sut.model.live.partial == "ライブ" }, "the scripted partial surfaces")
         #expect(sut.model.live.partial == "ライブ")
@@ -217,7 +98,7 @@ struct AppModelSessionTests {
         #expect(sut.model.phase == .stopping)
         #expect(await pollUntil { sut.model.phase == .idle }, "stop winds down to idle")
         #expect(sut.model.live.partial == "")
-        #expect(sut.model.translationStatus == .idle)
+        #expect(sut.model.translationSession.translationStatus == .idle)
         #expect(
             sut.log.contains(
                 inOrder: [
@@ -237,7 +118,7 @@ struct AppModelSessionTests {
         sut.model.start()
 
         #expect(await pollUntil { sut.model.phase == .needsModel }, "start lands in needsModel")
-        #expect(sut.model.translationConfig == nil)
+        #expect(sut.model.translationSession.translationConfig == nil)
         #expect(sut.controller.sessionMetadata == nil)
         #expect(!sut.log.names.contains("capture.start"))
     }
@@ -251,7 +132,7 @@ struct AppModelSessionTests {
         #expect(await pollUntil { sut.model.phase == .failed("boom") }, "the capture failure fails the start")
         #expect(sut.log.names.contains("capture.start"))
         #expect(sut.controller.sessionMetadata == nil)
-        #expect(sut.model.translationConfig == nil)
+        #expect(sut.model.translationSession.translationConfig == nil)
         // The failure surfaces as the session.failed card: no
         // action, dismissed by the next Start.
         let toast = sut.model.toasts.toasts.first { toast in toast.key == ToastKey.sessionFailed }
@@ -284,7 +165,7 @@ struct AppModelSessionTests {
 
     @Test("stop while starting tears down and winds down to idle")
     func stopWhileStartingTearsDown() async {
-        let gate = StartGate()
+        let gate = AsyncGate()
         let sut = await makeSUT(startGate: gate)
 
         sut.model.start()
@@ -318,7 +199,7 @@ struct AppModelSessionTests {
 
         sut.model.start()
         #expect(sut.model.phase == .starting)
-        #expect(!sut.model.liveRecording.isWritable, "the start is parked before begin")
+        #expect(!sut.model.liveRecording.status.acceptsWrites, "the start is parked before begin")
 
         sut.model.stop()
         #expect(sut.model.phase == .stopping)
@@ -344,7 +225,7 @@ struct AppModelSessionTests {
     @Test("a mid-session capture error posts capture.lost and restart recovers")
     func captureErrorPostsToastAndRestartRecovers() async {
         let sut = await makeSUT(poll: [
-            .final(text: "終わり。", startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: "終わり。", startSample: 0, endSample: 16000)
         ])
         sut.model.start()
         #expect(await pollUntil { sut.model.phase == .running }, "start brings the session up to running")

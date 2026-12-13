@@ -69,7 +69,7 @@ struct AppModelOverlayDefaultTests {
     func hidingHUDAloneLeavesTranslationOverlayOpen() {
         let model = makeSUT(translationOpenByDefault: false)
         model.showHUD()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
 
         model.hideHUD()
 
@@ -80,7 +80,7 @@ struct AppModelOverlayDefaultTests {
     func reshowingHUDReappliesClosedDefault() {
         let model = makeSUT(translationOpenByDefault: false)
         model.showHUD()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
         model.hideHUD()
 
         model.showHUD()

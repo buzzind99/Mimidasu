@@ -15,10 +15,7 @@ struct AppModelStopConfirmationTests {
     private let quietPhases: [SessionPhase] = [.needsModel, .idle, .starting, .stopping, .failed("boom")]
 
     private func makeModel(store: ArchiveStore = isolatedArchive()) async -> AppModel {
-        let model = AppModel(
-            favorites: isolatedFavorites(), archive: store,
-            initialModelResolve: { _ in nil }
-        )
+        let model = makeIdleModel(suite: "test.AppModelStopConfirmation", archive: store)
         await model.initialModelCheck?.value
         return model
     }
@@ -69,20 +66,17 @@ struct AppModelStopConfirmationTests {
         let model = await makeModel()
         model.pane.append(entry("こんにちは").sentence)
         model.phase = .running
-        model.liveRecording.latchFailure()
+        model.liveRecording.status.latch()
 
         #expect(!model.shouldConfirmStop)
     }
 
     @Test("a degraded store skips the prompt")
     func degradedStoreSkipsPrompt() async {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-stop-confirm-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let blocker = root.appendingPathComponent("blocker")
-        try? Data().write(to: blocker)
-        let store = ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite"))
+        let (store, cleanup) = ArchiveProjectionFixtures.degradedStore(
+            prefix: "mimidasu-stop-confirm"
+        )
+        defer { cleanup() }
         #expect(store.isDegraded)
 
         let model = await makeModel(store: store)

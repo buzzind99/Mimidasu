@@ -17,16 +17,18 @@ struct AppModelSessionBeginFailureTests {
     private func makeSUT(
         prepareError: ASREngineError? = nil,
         openStreamError: ASREngineError? = nil,
-        startGate: StartGate? = nil,
+        startGate: AsyncGate? = nil,
         engineBuild: (@Sendable (URL?, Bool) -> ASREngineBuild)? = nil,
         dictionaryPreparation: DictionaryPreparation = beginFailureReadyDictionaries
     ) async -> BeginFailureSUT {
         let log = CallLog()
-        let engine = BeginFailureScriptedASREngine(
-            log: log, prepareError: prepareError, openStreamError: openStreamError
+        let engine = ScriptedASREngine(
+            log: log, prepareError: prepareError, openStreamError: openStreamError,
+            logFlush: false
         )
-        let capture = BeginFailureScriptedCapture(log: log, startGate: startGate)
-        let model = AppModel(
+        let capture = ScriptedCapture(log: log, startGate: startGate)
+        let model = makeIdleModel(
+            suite: "test.AppModelSessionBeginFailure",
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
@@ -42,23 +44,7 @@ struct AppModelSessionBeginFailureTests {
                     translationDrainTimeout: 0.05
                 )
             },
-            translationSettings: isolatedTranslationSettings(
-                suite: "test.AppModelSessionBeginFailure"
-            ),
-            asrModelSettings: isolatedASRModelSettings(
-                suite: "test.AppModelSessionBeginFailure"
-            ),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            // Hermetic: session start activates the Apple engine, whose probe
-            // would otherwise hit the real LanguageAvailability.
-            highFidelityProbe: { _ in false },
-            // Hermetic: the launch kick reads this seam synchronously during
-            // init and launches its preparations from it, so it must be the
-            // injected preparation — assigning it only after init would still
-            // run the real store's artifact build in the background.
             dictionaryPreparation: dictionaryPreparation,
-            initialModelResolve: { _ in nil },
             retireWarmEngine: { log.record("engine.retire") }
         )
         await model.initialModelCheck?.value
@@ -98,7 +84,7 @@ struct AppModelSessionBeginFailureTests {
         #expect(sut.controller.sessionMetadata == nil, "a failed start must not keep metadata")
         // `onSessionBegin` marked the coordinators before acquisition began;
         // translation itself never activated.
-        #expect(sut.model.translationConfig == nil, "translation never activated")
+        #expect(sut.model.translationSession.translationConfig == nil, "translation never activated")
         let toast = sut.model.toasts.toasts.first { toast in toast.key == ToastKey.sessionFailed }
         #expect(toast?.style == .redPersistent)
         #expect(toast?.body == message)
@@ -130,7 +116,7 @@ struct AppModelSessionBeginFailureTests {
         )
         #expect(!sut.log.names.contains("engine.finish"), "rollback never finishes the engine")
         #expect(sut.controller.sessionMetadata == nil, "a failed start must not keep metadata")
-        #expect(sut.model.translationConfig == nil, "translation never activated")
+        #expect(sut.model.translationSession.translationConfig == nil, "translation never activated")
         let toast = sut.model.toasts.toasts.first { toast in toast.key == ToastKey.sessionFailed }
         #expect(toast?.style == .redPersistent)
         #expect(toast?.body == message)
@@ -167,7 +153,7 @@ struct AppModelSessionBeginFailureTests {
         #expect(!sut.log.names.contains("capture.start"), "no capture starts behind a refused engine")
         #expect(!sut.model.engineIsMock, "a refusal builds no mock")
         #expect(sut.controller.sessionMetadata == nil)
-        #expect(sut.model.translationConfig == nil, "translation never activated")
+        #expect(sut.model.translationSession.translationConfig == nil, "translation never activated")
     }
 
     // MARK: - Retry after rollback
@@ -200,14 +186,14 @@ struct AppModelSessionBeginFailureTests {
             "the rollback did not poison the controller: the retry starts a fresh capture"
         )
         #expect(sut.controller.sessionMetadata != nil, "the retry records its metadata")
-        #expect(sut.model.translationConfig != nil, "the successful retry activates translation")
+        #expect(sut.model.translationSession.translationConfig != nil, "the successful retry activates translation")
     }
 
     // MARK: - Stop during begin
 
     @Test("a stop requested during begin winds down to idle with no failure card")
     func stopDuringBeginWindsDownWithoutFailureCard() async {
-        let gate = StartGate()
+        let gate = AsyncGate()
         let sut = await makeSUT(startGate: gate)
         // An aborted test still opens the gate so the parked start cannot
         // hang the suite.
@@ -231,7 +217,7 @@ struct AppModelSessionBeginFailureTests {
 
         #expect(sut.model.toasts.toasts.isEmpty, "an interrupted begin posts no failure card")
         #expect(sut.controller.sessionMetadata == nil, "the cancelled begin leaves no metadata")
-        #expect(sut.model.translationConfig == nil, "translation never activated")
+        #expect(sut.model.translationSession.translationConfig == nil, "translation never activated")
         #expect(
             sut.log.contains(inOrder: ["capture.start", "capture.stop"]),
             "the teardown stopped the capture"
@@ -246,7 +232,7 @@ struct AppModelSessionBeginFailureTests {
     /// cancels `begin()` itself; that interleaving is the test above.)
     @Test("a stop phase landing during begin tears down through the interruption path")
     func stopPhaseDuringBeginTearsDownThroughInterruption() async {
-        let gate = StartGate()
+        let gate = AsyncGate()
         let sut = await makeSUT(startGate: gate)
         defer { gate.open() }
 
@@ -266,7 +252,7 @@ struct AppModelSessionBeginFailureTests {
         )
 
         #expect(sut.model.toasts.toasts.isEmpty, "an interrupted begin posts no failure card")
-        #expect(sut.model.translationConfig == nil, "the interruption returns before translation activates")
+        #expect(sut.model.translationSession.translationConfig == nil, "the interruption returns before translation activates")
         #expect(
             sut.log.contains(inOrder: [
                 "factory allowMock=true", "capture.start", "engine.prepare",
@@ -279,7 +265,7 @@ struct AppModelSessionBeginFailureTests {
 
     @Test("a stop during a begin whose prepare fails still winds down to idle with no card")
     func stopDuringFailingPrepareWindsDownWithoutFailureCard() async {
-        let gate = StartGate()
+        let gate = AsyncGate()
         let sut = await makeSUT(
             prepareError: ASREngineError.createFailed("model load failed"),
             startGate: gate
@@ -306,7 +292,7 @@ struct AppModelSessionBeginFailureTests {
         // `prepare` runs, or the prepare error wins; both end the same way.
         #expect(sut.model.toasts.toasts.isEmpty, "an interrupted failed begin posts no failure card")
         #expect(sut.controller.sessionMetadata == nil, "the cancelled begin leaves no metadata")
-        #expect(sut.model.translationConfig == nil, "translation never activated")
+        #expect(sut.model.translationSession.translationConfig == nil, "translation never activated")
     }
 }
 
@@ -411,7 +397,7 @@ private extension AppModelSessionBeginFailureTests {
         // that cannot create the index — keeps the hard gate but is reported
         // as a dictionary problem: the session never began.
         let failure = DictionaryStore.DictionaryStoreError.indexBuildFailed(
-            reason: "SQLite error 8: attempt to write a readonly database (macOS 15.5, SQLite 3.43.2)"
+            reason: "JMDict database error 8: attempt to write a readonly database. (macOS 15.5, SQLite 3.43.2)"
         )
         let message = failure.localizedDescription
         let sut = await makeSUT(
@@ -526,8 +512,8 @@ private extension AppModelSessionBeginFailureTests {
         // Only while attempt 2 owns the phase is attempt 1's late fault illegal
         // — that is the generation guard's case; with the phase back at `.idle`
         // the machine would drop the fault by itself.
-        let gateA = StartGate()
-        let gateB = StartGate()
+        let gateA = AsyncGate()
+        let gateB = AsyncGate()
         let failure = DictionaryStore.DictionaryStoreError.smokeTestFailed(
             reason: "no entry for the smoke word"
         )
@@ -610,7 +596,7 @@ private let beginFailureReadyDictionaries = DictionaryPreparation(
 /// on cue. File-scope so the gate's `@Sendable` closures capture nothing
 /// isolated.
 private func beginFailureGatedDictionaries(
-    gate: StartGate, failure: DictionaryStore.DictionaryStoreError
+    gate: AsyncGate, failure: DictionaryStore.DictionaryStoreError
 ) -> DictionaryPreparation {
     DictionaryPreparation(
         prepare: { beginFailureTokenizerURL },
@@ -622,101 +608,9 @@ private func beginFailureGatedDictionaries(
     )
 }
 
-/// Scripted session fixtures for the begin-failure suite: an engine whose
-/// acquisition steps can fail on demand, a capture that can park inside
-/// `start()`, and the model they are wired into.
-private final class BeginFailureScriptedASREngine: ASREngine, @unchecked Sendable {
-    let isMock = true
-    var onEngineError: ((String) -> Void)?
-    var processedSamples = 0
-    var pushedSamples = 0
-
-    private let log: CallLog
-    private let lock = NSLock()
-    private var prepareError: ASREngineError?
-    private let openStreamError: ASREngineError?
-
-    init(
-        log: CallLog, prepareError: ASREngineError? = nil,
-        openStreamError: ASREngineError? = nil
-    ) {
-        self.log = log
-        self.prepareError = prepareError
-        self.openStreamError = openStreamError
-    }
-
-    func clearPrepareError() {
-        lock.withLock { prepareError = nil }
-    }
-
-    func prepare() throws(ASREngineError) {
-        log.record("engine.prepare")
-        let error = lock.withLock { prepareError }
-        if let error {
-            throw error
-        }
-    }
-
-    func openStream() throws(ASREngineError) {
-        log.record("engine.openStream")
-        if let openStreamError {
-            throw openStreamError
-        }
-    }
-
-    func push(_ samples: [Float]) {}
-
-    func poll() -> ASREvent? {
-        nil
-    }
-
-    func finish() -> [ASREvent] {
-        log.record("engine.finish")
-        return []
-    }
-
-    func flushUtterance() -> [ASREvent] {
-        []
-    }
-}
-
-private final class BeginFailureScriptedCapture: AudioCapturing, @unchecked Sendable {
-    var onChunk: ((AudioChunk) -> Void)?
-    var onIOError: ((CaptureError) -> Void)?
-
-    private let log: CallLog
-    private let startGate: StartGate?
-
-    init(log: CallLog, startGate: StartGate? = nil) {
-        self.log = log
-        self.startGate = startGate
-    }
-
-    func start() async throws {
-        log.record("capture.start")
-        // Suspend (never block the main actor thread) until the test
-        // opens the gate.
-        if let startGate {
-            await startGate.wait()
-        }
-    }
-
-    func stop() {
-        log.record("capture.stop")
-    }
-
-    func pause() async {
-        log.record("capture.pause")
-    }
-
-    func resume() async throws {
-        log.record("capture.resume")
-    }
-}
-
 private struct BeginFailureSUT {
     let model: AppModel
     let controller: SessionController
-    let engine: BeginFailureScriptedASREngine
+    let engine: ScriptedASREngine
     let log: CallLog
 }

@@ -61,21 +61,21 @@ struct AppModelTests {
 
         #expect(model.phase == .stopping)
         #expect(await pollUntil { model.phase == .idle }, "stop winds down to idle")
-        #expect(model.translationStatus == .idle, "the teardown parks the status")
+        #expect(model.translationSession.translationStatus == .idle, "the teardown parks the status")
     }
 
-    // MARK: - retryTranslation()
+    // MARK: - retry()
 
-    @Test("retryTranslation creates a configuration when none exists and again on a retry")
+    @Test("retry creates a configuration when none exists and again on a retry")
     func retryCreatesAndReplacesConfig() async {
         let model = await makeSUT()
-        model.translationConfig = nil
+        model.translationSession.translationConfig = nil
 
-        model.retryTranslation()
-        #expect(model.translationConfig != nil)
+        model.translationSession.retry()
+        #expect(model.translationSession.translationConfig != nil)
 
-        model.retryTranslation()
-        #expect(model.translationConfig != nil)
+        model.translationSession.retry()
+        #expect(model.translationSession.translationConfig != nil)
     }
 
     // MARK: - Sentence handling
@@ -246,12 +246,12 @@ struct AppModelTests {
     @Test("showing the HUD applies the translation-open default; hiding it leaves the overlay alone")
     func hudVisibilityAppliesTranslationOpenDefault() async {
         let model = await makeSUT()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
 
         model.showHUD()
         #expect(!model.translationOverlayVisible, "showing the HUD applies the closed-by-default setting")
 
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
 
         model.hideHUD()
         #expect(model.translationOverlayVisible, "hiding the HUD leaves the overlay visible")
@@ -287,7 +287,7 @@ struct AppModelTests {
         #expect(model.anyOverlayVisible)
 
         model.hideHUD()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
         #expect(model.anyOverlayVisible)
     }
 
@@ -311,14 +311,14 @@ struct AppModelTests {
         #expect(!model.hudVisible)
         #expect(!model.translationOverlayVisible)
 
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
         model.toggleOverlays()
 
         #expect(!model.hudVisible)
         #expect(!model.translationOverlayVisible)
 
         model.showHUD()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
         model.toggleOverlays()
 
         #expect(!model.hudVisible)
@@ -428,8 +428,13 @@ struct AppModelTests {
         // until the gate opens: the flag can never flip back to false
         // between the wait and the `start()` assertion (a bare yield-spin
         // raced the check's completion and could spin forever).
-        let gate = ModelCheckGate()
-        let check = Task { await model.refreshModelAvailability(resolve: gate.resolve) }
+        let gate = SyncPark()
+        let check = Task {
+            await model.refreshModelAvailability(resolve: { _ in
+                gate.park()
+                return nil
+            })
+        }
         #expect(await pollUntil { model.isCheckingModel })
 
         model.start()
@@ -467,33 +472,34 @@ struct AppModelTests {
         #expect(await pollUntil { model.phase == .idle }, "the terminate notification stops the session")
     }
 
-    /// Gate parked inside the model check's `resolve`: keeps the check in
-    /// flight (and `isCheckingModel` true) until the test opens it. Releases
-    /// every waiter at once — the check fans `resolve` out over a task group
-    /// (one child per choice), so multiple resolves can park concurrently.
-    /// The wait is bounded so a regression surfaces as a failure, never a
-    /// wedge. Same pattern as `AppModelSessionTests.StartGate`.
-    private final class ModelCheckGate: @unchecked Sendable {
-        private let condition = NSCondition()
-        private var isOpen = false
+    @Test("toggleHUD flips the HUD both ways")
+    func toggleHUDFlipsBothWays() async {
+        let model = await makeSUT()
 
-        /// Serves as the check's `resolve` (runs off-main in the detached
-        /// task group): parks until `open()`, then reports no model found.
-        func resolve(_ choice: ASRModelChoice) -> URL? {
-            condition.lock()
-            defer { condition.unlock() }
-            let deadline = Date().addingTimeInterval(10)
-            while !isOpen {
-                guard condition.wait(until: deadline) else { break }
-            }
-            return nil
-        }
+        let wasVisible = model.hudVisible
+        model.toggleHUD()
+        #expect(model.hudVisible == !wasVisible)
+        model.toggleHUD()
+        #expect(model.hudVisible == wasVisible)
+    }
 
-        func open() {
-            condition.lock()
-            isOpen = true
-            condition.broadcast()
-            condition.unlock()
-        }
+    @Test("a bare construction falls back to the production probe and removal defaults")
+    func bareConstructionUsesProductionDefaults() async {
+        let model = AppModel(
+            translationSettings: isolatedTranslationSettings(suite: "test.AppModelDefaults"),
+            overlaySettings: isolatedOverlaySettings(suite: "test.AppModelDefaults"),
+            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelDefaults"),
+            favorites: isolatedFavorites(),
+            archive: isolatedArchive(),
+            dictionaryPreparation: DictionaryPreparation(
+                prepare: { throw CancellationError() },
+                prepareJMDict: { throw CancellationError() },
+                jmdictSearchDegradation: { nil }
+            ),
+            initialModelResolve: { _ in nil }
+        )
+
+        await model.initialModelCheck?.value
+        #expect(!model.hudVisible, "construction completes with the HUD hidden")
     }
 }

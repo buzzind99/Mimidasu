@@ -260,13 +260,23 @@ struct ToastCenterTests {
         #expect(center.toasts.count == 1, "no stale firing dismissed the card")
     }
 
-    @Test("the info style's own auto-dismiss flag stays conservative")
-    func infoStyleFlagStaysConservative() {
+    @Test("a plain info summary auto-dismisses")
+    func plainInfoSummaryAutoDismisses() {
         let center = makeSUT(scheduler: ManualScheduler())
         center.post(key: "summary", style: .info, title: "Finished", body: "Translated 3 sentences")
 
-        #expect(ToastCenter.Style.info.autoDismisses == false)
-        #expect(center.toasts[0].autoDismisses, "the toast-level decision follows the payload")
+        #expect(center.toasts[0].autoDismisses, "a plain summary follows its payload")
+    }
+
+    @Test("an info card with progress does not auto-dismiss")
+    func infoCardWithProgressStays() {
+        let center = makeSUT(scheduler: ManualScheduler())
+        center.post(
+            key: "summary", style: .info, title: "Translating", body: "Working",
+            progress: ToastCenter.ToastProgress(done: 1, total: 3)
+        )
+
+        #expect(!center.toasts[0].autoDismisses, "a progress card stays until it finishes")
     }
 
     // MARK: - Cap
@@ -427,6 +437,14 @@ struct ToastCenterTests {
 
         #expect(byLabel == sameLabel)
         #expect(byLabel != other)
+    }
+
+    @Test("a bare toast defaults to not closable and not standing")
+    func bareToastDefaultsAreOff() {
+        let toast = ToastCenter.Toast(key: "k", style: .info, title: "t", body: "b", action: nil)
+
+        #expect(!toast.isClosable && !toast.isStanding)
+        #expect(toast.autoDismisses, "a plain info summary auto-dismisses")
     }
 }
 

@@ -125,6 +125,29 @@ struct AppModelFavoritesTests {
         #expect(outcome == .failed && model.toasts.toasts.first?.key == ToastKey.favorites)
     }
 
+    @Test("a removal the store cannot perform posts the unavailable toast")
+    func failedRemovalToasts() async throws {
+        let temporary = try TemporaryDirectory()
+        let location = temporary.url.appendingPathComponent("favorites.sqlite")
+        let store = FavoritesStore(location: location)
+        let model = await makeSUT(favorites: store)
+        model.toggleFavorite(entry())
+        // A second connection holding an exclusive lock makes the delete busy.
+        let locker = try SQLiteDatabase.writable(path: location.path)
+        try locker.execute("BEGIN EXCLUSIVE")
+        defer {
+            try? locker.execute("ROLLBACK")
+            locker.close()
+        }
+
+        model.confirmFavoriteRemoval(headword: "見る")
+
+        #expect(
+            model.toasts.toasts.first?.key == ToastKey.favorites,
+            "the failed removal surfaces on the favorites toast"
+        )
+    }
+
     @Test("a full list is refused with the warning pill, never by evicting")
     func fullListWarns() async {
         let (store, cleanup) = seededFavorites(count: FavoritesStore.limit)

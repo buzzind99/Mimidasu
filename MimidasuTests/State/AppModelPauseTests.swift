@@ -19,95 +19,6 @@ struct AppModelPauseTests {
 
     // MARK: - Fixtures
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private let log: CallLog
-        private var remaining: [ASREvent] = []
-
-        init(log: CallLog) {
-            self.log = log
-        }
-
-        /// Appends one more final; the poll tick picks it up on its next fire
-        /// — the deterministic way to place a sentence in a chosen session.
-        func enqueue(_ event: ASREvent) {
-            remaining.append(event)
-        }
-
-        func prepare() {
-            log.record("engine.prepare")
-        }
-
-        func openStream() {
-            log.record("engine.openStream")
-        }
-
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            remaining.isEmpty ? nil : remaining.removeFirst()
-        }
-
-        func finish() -> [ASREvent] {
-            log.record("engine.finish")
-            return []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            log.record("engine.flushUtterance")
-            return []
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        private let log: CallLog
-        private let resumeError: (any Error)?
-        private let pauseGate: PermitGate?
-        private let resumeGate: PermitGate?
-
-        init(
-            log: CallLog, resumeError: (any Error)? = nil,
-            pauseGate: PermitGate? = nil, resumeGate: PermitGate? = nil
-        ) {
-            self.log = log
-            self.resumeError = resumeError
-            self.pauseGate = pauseGate
-            self.resumeGate = resumeGate
-        }
-
-        func start() async throws {
-            log.record("capture.start")
-        }
-
-        func stop() {
-            log.record("capture.stop")
-        }
-
-        func pause() async {
-            log.record("capture.pause")
-            if let pauseGate {
-                await pauseGate.acquire()
-            }
-        }
-
-        func resume() async throws {
-            log.record("capture.resume")
-            if let resumeGate {
-                await resumeGate.acquire()
-            }
-            if let resumeError {
-                throw resumeError
-            }
-        }
-    }
-
     private struct SUT {
         let model: AppModel
         let controller: SessionController
@@ -122,8 +33,8 @@ struct AppModelPauseTests {
     /// observed mid-flight.
     private func makeSUT(
         resumeError: (any Error)? = nil,
-        pauseGate: PermitGate? = nil,
-        resumeGate: PermitGate? = nil
+        pauseGate: CountingGate? = nil,
+        resumeGate: CountingGate? = nil
     ) async -> SUT {
         let log = CallLog()
         let engine = ScriptedASREngine(log: log)
@@ -131,7 +42,8 @@ struct AppModelPauseTests {
             log: log, resumeError: resumeError, pauseGate: pauseGate, resumeGate: resumeGate
         )
         let store = isolatedArchive()
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelPause",
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
@@ -144,12 +56,7 @@ struct AppModelPauseTests {
                     translationDrainTimeout: 0.05
                 )
             },
-            translationSettings: isolatedTranslationSettings(suite: "test.AppModelPause"),
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelPause"),
-            favorites: isolatedFavorites(),
             archive: store,
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil },
             retireWarmEngine: { log.record("engine.retire") }
         )
         await model.initialModelCheck?.value
@@ -231,7 +138,15 @@ struct AppModelPauseTests {
         await startRunning(sut)
         sut.model.pause()
         #expect(await pollUntil { sut.model.phase == .paused })
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(
+            await pollUntil {
+                if let started = sut.model.pauseStartedAt {
+                    return ContinuousClock.now - started >= .milliseconds(50)
+                }
+                return false
+            },
+            "the pause span matures past 50 ms"
+        )
 
         sut.model.resume()
 
@@ -264,7 +179,7 @@ struct AppModelPauseTests {
 
     @Test("a successful resume clears a deferral observed while it was in flight")
     func resumeClearsConcurrentDeferral() async {
-        let gate = PermitGate()
+        let gate = CountingGate()
         let sut = await makeSUT(resumeGate: gate)
         await startRunning(sut)
         sut.model.pause()
@@ -292,7 +207,7 @@ struct AppModelPauseTests {
 
     @Test("a deferred-error resume waits for the airborne pause before rebuilding")
     func deferredResumeChainsBehindAirbornePause() async {
-        let gate = PermitGate()
+        let gate = CountingGate()
         let sut = await makeSUT(pauseGate: gate)
         await startRunning(sut)
         sut.model.pause()
@@ -300,6 +215,7 @@ struct AppModelPauseTests {
             await pollUntil { sut.log.contains(inOrder: ["capture.pause"]) },
             "the pause parks on its gate"
         )
+        #expect(await pollUntil { gate.enteredCount == 1 }, "the pause is parked on its gate")
         #expect(sut.model.phase == .paused)
 
         sut.model.deferredCaptureError = "device died"
@@ -307,8 +223,8 @@ struct AppModelPauseTests {
 
         // The pause task still holds the transition, so the rebuild must not
         // have begun yet; without the chain it would flip the phase to
-        // `.starting` synchronously.
-        try? await Task.sleep(for: .milliseconds(50))
+        // `.starting` synchronously. The parked-gate poll above is the
+        // barrier: the rebuild cannot begin until the gate releases.
         #expect(sut.model.phase == .paused, "the restart waits behind the pause")
         #expect(
             sut.log.names.filter { name in name == "capture.start" }.count == 1,
@@ -351,7 +267,7 @@ struct AppModelPauseTests {
 
     @Test("a failed resume falls back to the capture-lost flow")
     func failedResumeReportsCaptureLost() async {
-        let gate = PermitGate()
+        let gate = CountingGate()
         let sut = await makeSUT(resumeError: CaptureError.setupFailed("boom"), resumeGate: gate)
         await startRunning(sut)
         sut.model.pause()
@@ -394,16 +310,24 @@ struct AppModelPauseTests {
         let sut = await makeSUT()
         await startRunning(sut)
         sut.engine.enqueue(
-            .final(text: "こんにちは。", startSample: 0, endSample: 16000, lang: "ja")
+            .final(text: "こんにちは。", startSample: 0, endSample: 16000)
         )
         #expect(
-            await pollUntil { sut.model.liveRecording.recordingID != nil },
+            await pollUntil { sut.model.liveRecording.status.recordingID != nil },
             "the sentence creates the recording row"
         )
 
         sut.model.pause()
         #expect(await pollUntil { sut.model.phase == .paused })
-        try? await Task.sleep(for: .milliseconds(400))
+        #expect(
+            await pollUntil {
+                if let started = sut.model.pauseStartedAt {
+                    return ContinuousClock.now - started >= .milliseconds(400)
+                }
+                return false
+            },
+            "the final pause span matures past 400 ms"
+        )
 
         sut.model.stop()
         #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
@@ -446,7 +370,7 @@ struct AppModelPauseTests {
 extension AppModelPauseTests {
     @Test("a normal resume waits for the airborne pause before restarting capture")
     func normalResumeChainsBehindAirbornePause() async {
-        let gate = PermitGate()
+        let gate = CountingGate()
         let sut = await makeSUT(pauseGate: gate)
         await startRunning(sut)
         sut.model.pause()

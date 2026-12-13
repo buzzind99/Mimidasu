@@ -17,52 +17,6 @@ struct AppModelSessionLifecycleTests {
 
     // MARK: - Fixtures
 
-    private final class ScriptedASREngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-
-        private var polled: [ASREvent]
-        private var drained: [ASREvent]
-
-        /// `polled` surfaces through the poll tick while the session runs;
-        /// `drained` surfaces exactly once from `finish()` — i.e. out of the
-        /// controller's teardown drain.
-        init(polled: [ASREvent] = [], drained: [ASREvent] = []) {
-            self.polled = polled
-            self.drained = drained
-        }
-
-        func prepare() {}
-        func openStream() {}
-        func push(_ samples: [Float]) {}
-
-        func poll() -> ASREvent? {
-            polled.isEmpty ? nil : polled.removeFirst()
-        }
-
-        func finish() -> [ASREvent] {
-            let events = drained
-            drained = []
-            return events
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            []
-        }
-    }
-
-    private final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-
-        func start() async throws {}
-        func stop() {}
-        func pause() async {}
-        func resume() async throws {}
-    }
-
     private struct SUT {
         let model: AppModel
         let store: ArchiveStore
@@ -74,9 +28,10 @@ struct AppModelSessionLifecycleTests {
         drained: [ASREvent] = [],
         store: ArchiveStore = isolatedArchive()
     ) async -> SUT {
-        let engine = ScriptedASREngine(polled: polled, drained: drained)
+        let engine = ScriptedASREngine(poll: polled, finish: drained, finishConsumes: true)
         let capture = ScriptedCapture()
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelSessionLifecycle",
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
@@ -89,16 +44,7 @@ struct AppModelSessionLifecycleTests {
                     translationDrainTimeout: 0.05
                 )
             },
-            translationSettings: isolatedTranslationSettings(
-                suite: "test.AppModelSessionLifecycle"
-            ),
-            asrModelSettings: isolatedASRModelSettings(
-                suite: "test.AppModelSessionLifecycle"
-            ),
-            favorites: isolatedFavorites(),
             archive: store,
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil },
             retireWarmEngine: {}
         )
         await model.initialModelCheck?.value
@@ -119,7 +65,7 @@ struct AppModelSessionLifecycleTests {
     }
 
     private let sentenceFinal = ASREvent.final(
-        text: "こんにちは。", startSample: 0, endSample: 16000, lang: "ja"
+        text: "こんにちは。", startSample: 0, endSample: 16000
     )
     private let preStopToastKey = "test.lifecycle.preStop"
     private let postStopToastKey = "test.lifecycle.postStop"
@@ -182,10 +128,10 @@ struct AppModelSessionLifecycleTests {
     func failedFinalizePostsNoRecentToast() async {
         let sut = await makeSUT(polled: [sentenceFinal])
         await startRunning(sut)
-        #expect(await pollUntil { sut.model.liveRecording.recordingID != nil }, "the sentence creates the row")
+        #expect(await pollUntil { sut.model.liveRecording.status.recordingID != nil }, "the sentence creates the row")
         // A latched write makes `finalizeLiveSession` refuse the row while
         // the rest of the teardown still runs.
-        sut.model.liveRecording.latchFailure()
+        sut.model.liveRecording.status.latch()
 
         await stopAndWait(sut)
 
@@ -207,7 +153,7 @@ struct AppModelSessionLifecycleTests {
         // drain ran (and persisted) before the archive finalize.
         let sut = await makeSUT(drained: [sentenceFinal])
         await startRunning(sut)
-        #expect(sut.model.liveRecording.recordingID == nil, "nothing persisted before the stop")
+        #expect(sut.model.liveRecording.status.recordingID == nil, "nothing persisted before the stop")
         sut.model.toasts.post(
             key: preStopToastKey, style: .yellowPersistent,
             title: "Pre-stop", body: "posted before the teardown"

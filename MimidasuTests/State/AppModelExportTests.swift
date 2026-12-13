@@ -26,47 +26,14 @@ struct AppModelExportTests {
         return model
     }
 
-    /// Minimal engine double so `SessionController.begin()` runs without the
-    /// native runtime; no polling behavior is needed for export tests.
-    private final class BeginOnlyEngine: ASREngine, @unchecked Sendable {
-        let isMock = true
-        var onEngineError: ((String) -> Void)?
-        var processedSamples = 0
-        var pushedSamples = 0
-        func prepare() {}
-        func openStream() {}
-        func push(_ samples: [Float]) {}
-        func poll() -> ASREvent? {
-            nil
-        }
-
-        func finish() -> [ASREvent] {
-            []
-        }
-
-        func flushUtterance() -> [ASREvent] {
-            []
-        }
-    }
-
-    /// Minimal capture double: `begin()` starts it once and export never
-    /// touches the stream again.
-    private final class BeginOnlyCapture: AudioCapturing, @unchecked Sendable {
-        var onChunk: ((AudioChunk) -> Void)?
-        var onIOError: ((CaptureError) -> Void)?
-        func start() async throws {}
-        func stop() {}
-        func pause() async {}
-        func resume() async throws {}
-    }
-
     /// A model whose session has begun (injected engine/capture
     /// doubles), so `sessionController.sessionMetadata` is populated for the
     /// JSON-export passthrough test.
     private func makeBeganModel() async throws -> AppModel {
-        let engine = BeginOnlyEngine()
-        let capture = BeginOnlyCapture()
-        let model = AppModel(
+        let engine = ScriptedASREngine()
+        let capture = ScriptedCapture()
+        let model = makeIdleModel(
+            suite: "test.AppModelExport",
             makeSessionController: { live, latency, _, translationQueue in
                 SessionController(
                     live: live, latency: latency, translationQueue: translationQueue,
@@ -74,13 +41,7 @@ struct AppModelExportTests {
                     makeCapture: { capture },
                     warmUpEnabled: { false }
                 )
-            },
-            translationSettings: isolatedTranslationSettings(suite: "test.AppModelExport"),
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelExport"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            }
         )
         await model.initialModelCheck?.value
         _ = try await model.sessionController.begin(

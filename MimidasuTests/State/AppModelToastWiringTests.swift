@@ -2,7 +2,7 @@
 import Testing
 
 /// Tests `AppModel`'s toast wiring for the translation-status rows of the
-/// toast table, driven through `handleTranslationStatus`: post on entry,
+/// toast table, driven through `translationSession.handleStatus`: post on entry,
 /// dismiss on exit (`.ready` clears both cards when the fallback latch is
 /// off; while latched it keeps the degraded card, `.translating` clears only
 /// the unavailable one). The session-state cards (`capture.lost`,
@@ -27,7 +27,7 @@ struct AppModelToastWiringTests {
     func retryingStatusPostsTransientCard() async {
         let model = await makeSUT()
 
-        model.handleTranslationStatus(.retrying("External translation failed, 2 retries left"))
+        model.translationSession.handleStatus(.retrying("External translation failed, 2 retries left"))
 
         let toast = model.toasts.toasts.first { toast in toast.key == ToastKey.translationRetry }
         #expect(toast?.style == .yellowAuto)
@@ -40,7 +40,7 @@ struct AppModelToastWiringTests {
         let model = await makeSUT()
         model.translationSession.translationFallbackActive = true
 
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .degraded("External translation failed — using Apple on-device", .permanent)
         )
 
@@ -55,7 +55,7 @@ struct AppModelToastWiringTests {
         let model = await makeSUT()
         model.translationSession.translationFallbackActive = true
 
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .unavailable("Invalid API key. Check the key in Settings, then reconnect.", .permanent)
         )
 
@@ -70,14 +70,14 @@ struct AppModelToastWiringTests {
     @Test("a ready status clears the degraded and unavailable cards when not latched")
     func readyStatusClearsBothCardsWhenNotLatched() async {
         let model = await makeSUT()
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .degraded("External translation failed — using Apple on-device", .permanent)
         )
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .unavailable("Network error reaching the provider. Check the connection, then reconnect.", .transient)
         )
 
-        model.handleTranslationStatus(.ready)
+        model.translationSession.handleStatus(.ready)
 
         #expect(model.toasts.toasts.isEmpty)
     }
@@ -90,11 +90,11 @@ struct AppModelToastWiringTests {
     func readyStatusKeepsFallbackCardWhileLatched() async {
         let model = await makeSUT()
         model.translationSession.translationFallbackActive = true
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .degraded("External translation failed — using Apple on-device", .permanent)
         )
 
-        model.handleTranslationStatus(.ready)
+        model.translationSession.handleStatus(.ready)
 
         let toast = model.toasts.toasts.first { toast in toast.key == ToastKey.translationFallback }
         #expect(toast?.style == .yellowPersistent)
@@ -109,11 +109,11 @@ struct AppModelToastWiringTests {
     func translatingStatusClearsUnavailableOnly() async {
         let model = await makeSUT()
         model.translationSession.translationFallbackActive = true
-        model.handleTranslationStatus(
+        model.translationSession.handleStatus(
             .degraded("External translation failed — using Apple on-device", .permanent)
         )
 
-        model.handleTranslationStatus(.translating)
+        model.translationSession.handleStatus(.translating)
 
         #expect(!model.toasts.toasts.contains { toast in toast.key == ToastKey.translationUnavailable })
         #expect(model.toasts.toasts.contains { toast in toast.key == ToastKey.translationFallback })

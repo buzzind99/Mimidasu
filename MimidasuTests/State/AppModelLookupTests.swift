@@ -88,7 +88,7 @@ final class AppModelLookupTests {
 
         #expect(model.notices.message == "No dictionary entry for \"xyz\"")
         #expect(model.notices.tone == .warning)
-        #expect(model.lookupPresentation == nil)
+        #expect(model.tapLookup.presentation == nil)
     }
 
     @Test(
@@ -106,8 +106,8 @@ final class AppModelLookupTests {
             anchor: anchor
         ).value
 
-        let presentation = try #require(model.lookupPresentation)
-        #expect(model.lookupAnchor == anchor)
+        let presentation = try #require(model.tapLookup.presentation)
+        #expect(model.tapLookup.anchor == anchor)
         #expect(presentation.content.displayResult?.matched == "お")
         #expect(presentation.id == "お", "the identity is the matched content alone")
     }
@@ -127,7 +127,7 @@ final class AppModelLookupTests {
             anchor: .liveStrip
         ).value
 
-        let presentation = try #require(model.lookupPresentation)
+        let presentation = try #require(model.tapLookup.presentation)
         #expect(presentation.content.displayResult?.matched == "あめ")
     }
 
@@ -143,7 +143,7 @@ final class AppModelLookupTests {
         #expect(warned.notices.message == "No dictionary entry for \"お\"")
         #expect(warned.notices.tone == .warning)
         #expect(warned.toasts.toasts.isEmpty, "a miss never toasts")
-        #expect(warned.lookupPresentation == nil)
+        #expect(warned.tapLookup.presentation == nil)
 
         // Empty segments fault as annotator-unavailable — a toast, never the pill.
         let faulted = makeModel()
@@ -158,7 +158,7 @@ final class AppModelLookupTests {
         #expect(toast.title == "Dictionary lookup failed")
         #expect(toast.body == DictionaryError.annotatorUnavailable.localizedDescription)
         #expect(faulted.notices.message == nil, "a fault never posts the pill")
-        #expect(faulted.lookupPresentation == nil)
+        #expect(faulted.tapLookup.presentation == nil)
     }
 
     @Test("an unfavorited lookup still leads with the entry the dictionary ranked first")
@@ -172,7 +172,7 @@ final class AppModelLookupTests {
             anchor: .transcript(sentenceIndex: 0, tokenIndex: 0)
         ).value
 
-        let leading = try #require(model.lookupPresentation?.content.displayResult?.entries.first)
+        let leading = try #require(model.tapLookup.presentation?.content.displayResult?.entries.first)
         #expect(leading.keb == "飴")
     }
 
@@ -185,18 +185,18 @@ final class AppModelLookupTests {
 
         await tapHit(model, anchor: anchor)
 
-        let presentation = try #require(model.lookupPresentation)
-        #expect(model.lookupAnchor == anchor)
-        #expect(model.lookupPopoverItem(for: anchor) == presentation)
+        let presentation = try #require(model.tapLookup.presentation)
+        #expect(model.tapLookup.anchor == anchor)
+        #expect(model.tapLookup.popoverItem(for: anchor) == presentation)
         // A different word on the same row is a different anchor…
         #expect(
-            model.lookupPopoverItem(for: .transcript(sentenceIndex: 3, tokenIndex: 2)) == nil
+            model.tapLookup.popoverItem(for: .transcript(sentenceIndex: 3, tokenIndex: 2)) == nil
         )
         // …as is the same word on a different row, and the strip.
         #expect(
-            model.lookupPopoverItem(for: .transcript(sentenceIndex: 4, tokenIndex: 1)) == nil
+            model.tapLookup.popoverItem(for: .transcript(sentenceIndex: 4, tokenIndex: 1)) == nil
         )
-        #expect(model.lookupPopoverItem(for: .liveStrip) == nil)
+        #expect(model.tapLookup.popoverItem(for: .liveStrip) == nil)
     }
 
     @Test("a second tap moves the anchor while the presentation identity stays content-only")
@@ -205,14 +205,14 @@ final class AppModelLookupTests {
         let word = LookupAnchor.transcript(sentenceIndex: 1, tokenIndex: 0)
 
         await tapHit(model, anchor: word)
-        let contentID = model.lookupPresentation?.id
+        let contentID = model.tapLookup.presentation?.id
 
         await tapHit(model, anchor: .liveStrip)
 
-        #expect(model.lookupAnchor == .liveStrip)
-        #expect(model.lookupPresentation?.id == contentID, "the anchor is not part of the identity")
-        #expect(model.lookupPopoverItem(for: .liveStrip) == model.lookupPresentation)
-        #expect(model.lookupPopoverItem(for: word) == nil)
+        #expect(model.tapLookup.anchor == .liveStrip)
+        #expect(model.tapLookup.presentation?.id == contentID, "the anchor is not part of the identity")
+        #expect(model.tapLookup.popoverItem(for: .liveStrip) == model.tapLookup.presentation)
+        #expect(model.tapLookup.popoverItem(for: word) == nil)
     }
 
     @Test("a second tap on the same word swaps the content while the anchor stays")
@@ -229,8 +229,8 @@ final class AppModelLookupTests {
             anchor: anchor
         ).value
 
-        #expect(model.lookupAnchor == anchor)
-        #expect(model.lookupPresentation?.content.displayResult?.matched == "あめ")
+        #expect(model.tapLookup.anchor == anchor)
+        #expect(model.tapLookup.presentation?.content.displayResult?.matched == "あめ")
     }
 
     @Test("a second tap on a different word of the same row moves the anchor")
@@ -246,8 +246,8 @@ final class AppModelLookupTests {
             anchor: .transcript(sentenceIndex: 1, tokenIndex: 5)
         ).value
 
-        #expect(model.lookupAnchor == .transcript(sentenceIndex: 1, tokenIndex: 5))
-        #expect(model.lookupPresentation?.content.displayResult?.matched == "あめ")
+        #expect(model.tapLookup.anchor == .transcript(sentenceIndex: 1, tokenIndex: 5))
+        #expect(model.tapLookup.presentation?.content.displayResult?.matched == "あめ")
     }
 
     @Test("the model forwards the session anchor after a tap")
@@ -255,13 +255,13 @@ final class AppModelLookupTests {
         let model = makeModel()
         let word = LookupAnchor.transcript(sentenceIndex: 6, tokenIndex: 2)
 
-        #expect(model.lookupAnchor == nil)
+        #expect(model.tapLookup.anchor == nil)
 
         await tapHit(model, anchor: word)
 
-        #expect(model.lookupAnchor == word)
-        #expect(model.lookupPopoverItem(for: word) == model.lookupPresentation)
-        #expect(model.lookupPresentation?.id == "お")
+        #expect(model.tapLookup.anchor == word)
+        #expect(model.tapLookup.popoverItem(for: word) == model.tapLookup.presentation)
+        #expect(model.tapLookup.presentation?.id == "お")
     }
 
     @Test("dismissal clears the anchor only when the dismissing surface owns it; pinned persists")
@@ -274,24 +274,24 @@ final class AppModelLookupTests {
             ),
             anchor: .liveStrip
         ).value
-        model.stepLookupEntry(to: 1)
-        let pinned = try #require(model.lookupPresentation)
+        model.tapLookup.stepEntry(to: 1)
+        let pinned = try #require(model.tapLookup.presentation)
         #expect(pinned.entryIndex == 1)
 
         // A stale transcript-row binding (virtualized-off anchor) cannot
         // clobber the live strip's selection…
-        model.dismissLookupPopover(from: .transcript(sentenceIndex: 7, tokenIndex: 0))
-        #expect(model.lookupAnchor == .liveStrip)
+        model.tapLookup.dismissPopover(from: .transcript(sentenceIndex: 7, tokenIndex: 0))
+        #expect(model.tapLookup.anchor == .liveStrip)
 
         // …the strip's own dismiss clears it, and the pinned content and
         // entry stay.
-        model.dismissLookupPopover(from: .liveStrip)
-        #expect(model.lookupAnchor == nil)
+        model.tapLookup.dismissPopover(from: .liveStrip)
+        #expect(model.tapLookup.anchor == nil)
         #expect(
-            model.lookupPresentation == pinned,
+            model.tapLookup.presentation == pinned,
             "dismissal leaves the pinned presentation intact"
         )
-        #expect(model.lookupPopoverItem(for: .liveStrip) == nil)
+        #expect(model.tapLookup.popoverItem(for: .liveStrip) == nil)
     }
 
     // MARK: - Fallback pills
@@ -301,13 +301,13 @@ final class AppModelLookupTests {
         let model = makeModel()
 
         await tapHit(model, anchor: .liveStrip)
-        let fallback = try #require(model.lookupPresentation?.content.fallbackResults.first)
+        let fallback = try #require(model.tapLookup.presentation?.content.fallbackResults.first)
 
         model.selectAlsoPill(fallback)
 
-        #expect(model.lookupPresentation?.content.displayResult == fallback)
-        #expect(model.lookupPresentation?.entryIndex == 0)
-        #expect(model.lookupAnchor == .liveStrip)
+        #expect(model.tapLookup.presentation?.content.displayResult == fallback)
+        #expect(model.tapLookup.presentation?.entryIndex == 0)
+        #expect(model.tapLookup.anchor == .liveStrip)
     }
 
     @Test("reading lookupPresentation registers the session observation")
@@ -315,7 +315,7 @@ final class AppModelLookupTests {
         let model = makeModel()
         let changes = Mutex(0)
         withObservationTracking {
-            _ = model.lookupPresentation
+            _ = model.tapLookup.presentation
         } onChange: {
             changes.withLock { count in count += 1 }
         }
@@ -331,12 +331,12 @@ final class AppModelLookupTests {
     func sessionClearResets() async {
         let model = makeModel()
         await tapHit(model, anchor: .liveStrip)
-        #expect(model.lookupAnchor == .liveStrip)
+        #expect(model.tapLookup.anchor == .liveStrip)
 
         model.sessionController.onSessionBegin?()
 
-        #expect(model.lookupPresentation == nil)
-        #expect(model.lookupAnchor == nil)
+        #expect(model.tapLookup.presentation == nil)
+        #expect(model.tapLookup.anchor == nil)
     }
 
     // MARK: - Favorites probe
@@ -374,13 +374,13 @@ extension AppModelLookupTests {
         let model = makeModel()
         let presentationChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupPresentation
+            _ = model.tapLookup.presentation
         } onChange: {
             presentationChanges.withLock { count in count += 1 }
         }
         let anchorChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupAnchor
+            _ = model.tapLookup.anchor
         } onChange: {
             anchorChanges.withLock { count in count += 1 }
         }
@@ -404,20 +404,20 @@ extension AppModelLookupTests {
         ).value
         let presentationChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupPresentation
+            _ = model.tapLookup.presentation
         } onChange: {
             presentationChanges.withLock { count in count += 1 }
         }
         let anchorChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupAnchor
+            _ = model.tapLookup.anchor
         } onChange: {
             anchorChanges.withLock { count in count += 1 }
         }
 
-        model.stepLookupEntry(to: 1)
+        model.tapLookup.stepEntry(to: 1)
 
-        #expect(model.lookupPresentation?.entryIndex == 1, "the step moved the page")
+        #expect(model.tapLookup.presentation?.entryIndex == 1, "the step moved the page")
         #expect(presentationChanges.withLock { count in count } == 1)
         #expect(anchorChanges.withLock { count in count } == 0)
     }
@@ -429,13 +429,13 @@ extension AppModelLookupTests {
         await tapHit(model, anchor: anchor)
         let presentationChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupPresentation
+            _ = model.tapLookup.presentation
         } onChange: {
             presentationChanges.withLock { count in count += 1 }
         }
         let anchorChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupAnchor
+            _ = model.tapLookup.anchor
         } onChange: {
             anchorChanges.withLock { count in count += 1 }
         }
@@ -448,7 +448,7 @@ extension AppModelLookupTests {
             anchor: anchor
         ).value
 
-        #expect(model.lookupPresentation?.content.displayResult?.matched == "あめ")
+        #expect(model.tapLookup.presentation?.content.displayResult?.matched == "あめ")
         #expect(presentationChanges.withLock { count in count } == 1)
         #expect(
             anchorChanges.withLock { count in count } == 0,
@@ -469,14 +469,14 @@ extension AppModelLookupTests {
             changes.withLock { count in count += 1 }
         }
 
-        model.stepLookupEntry(to: 1)
+        model.tapLookup.stepEntry(to: 1)
 
         #expect(
             changes.withLock { count in count } == 0,
             "a pager step must not touch the binding"
         )
 
-        model.dismissLookupPopover(from: anchor)
+        model.tapLookup.dismissPopover(from: anchor)
 
         #expect(
             changes.withLock { count in count } == 1,
@@ -488,16 +488,16 @@ extension AppModelLookupTests {
     func fallbackPromotionLeavesAnchorUnobserved() async throws {
         let model = makeModel()
         await tapHit(model, anchor: .liveStrip)
-        let fallback = try #require(model.lookupPresentation?.content.fallbackResults.first)
+        let fallback = try #require(model.tapLookup.presentation?.content.fallbackResults.first)
         let presentationChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupPresentation
+            _ = model.tapLookup.presentation
         } onChange: {
             presentationChanges.withLock { count in count += 1 }
         }
         let anchorChanges = Mutex(0)
         withObservationTracking {
-            _ = model.lookupAnchor
+            _ = model.tapLookup.anchor
         } onChange: {
             anchorChanges.withLock { count in count += 1 }
         }
