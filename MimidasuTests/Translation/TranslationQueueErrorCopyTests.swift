@@ -13,8 +13,6 @@ struct TranslationQueueErrorCopyTests {
 
     // MARK: - Helpers
 
-    private let resultTimeout: TimeInterval = 5
-
     /// Engine that throws the scripted error on every call.
     private final class ThrowingEngine: TranslationEngine, @unchecked Sendable {
         let preferredBatchSize = 16
@@ -159,9 +157,7 @@ struct TranslationQueueErrorCopyTests {
     /// macOS 26 added the notInstalled special case with install guidance.
     @Test("a missing translation pack renders the install guidance")
     func notInstalledRendersInstallCopy() async throws {
-        guard #available(macOS 26.0, *) else {
-            try Test.cancel("TranslationError.notInstalled requires macOS 26")
-        }
+        guard #available(macOS 26.0, *) else { try Test.cancel("TranslationError.notInstalled requires macOS 26") }
         let engine = ThrowingEngine(handler: { throw TranslationError.notInstalled })
 
         let outcome = await unavailableOutcome(engine: engine)

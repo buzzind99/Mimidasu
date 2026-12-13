@@ -4,7 +4,7 @@ import Testing
 @preconcurrency import Translation
 
 /// Tests `TranslationQueue` handler wiring, cache-hit enqueue, retry reset,
-/// drain bounds, and the worker loop against a hermetic closure-backed mock
+/// drain bounds, and the worker loop against the shared hermetic echo
 /// engine (no macOS-26 / pack gating). One smoke test runs the real OS ja→en
 /// pack through `AppleSessionEngine` to keep the adapter honest.
 ///
@@ -20,26 +20,19 @@ struct TranslationQueueTests {
 
     private let sentenceText = "テスト"
     private let otherSentenceText = "こんにちは"
-    private let resultTimeout: TimeInterval = 5
 
     // MARK: - Helpers
 
-    private func makeSUT() -> (queue: TranslationQueue, sink: QueueSink) {
-        let sink = QueueSink()
+    private func makeSUT() -> (queue: TranslationQueue, sink: TranslationQueueSink) {
+        let sink = TranslationQueueSink()
         let queue = TranslationQueue()
         return (queue, sink)
     }
 
-    private func makeSentence(index: Int, text: String) -> Sentence {
-        Sentence(index: index, startS: 0, endS: 1, lang: "ja", text: text)
-    }
-
-    /// Deterministic mock: prefixes every input, recording each batch. Lock
-    /// guards the recording because `translate` runs off the main actor.
-    private func makeEchoEngine(batchSize: Int = 16) -> MockTranslationEngine {
-        MockTranslationEngine(preferredBatchSize: batchSize) { texts in
-            texts.map { text in "EN:\(text)" }
-        }
+    /// The shared echo engine: prefixes every input with "EN:", recording
+    /// each batch.
+    private func makeEchoEngine(batchSize: Int = 16) -> EchoTranslationEngine {
+        EchoTranslationEngine(batchSize: batchSize)
     }
 
     // MARK: - resetForRetry
@@ -330,7 +323,7 @@ struct TranslationQueueTests {
     /// the status to `.idle` — not surface as an error.
     @Test("a CancellationError re-queues the sentence and returns to idle")
     func cancellationErrorRequeuesAndReturnsToIdle() async {
-        let engine = MockTranslationEngine { _ in throw CancellationError() }
+        let engine = EchoTranslationEngine(handler: { _ in throw CancellationError() })
         let (queue, sink) = makeSUT()
         queue.setHandlers(
             result: { index, translation in
@@ -357,9 +350,9 @@ struct TranslationQueueTests {
     /// timeout.
     @Test("an engine failure publishes .unavailable and makes drain fail fast")
     func engineFailurePublishesUnavailableAndFailsDrainFast() async {
-        let engine = MockTranslationEngine { _ in
+        let engine = EchoTranslationEngine(handler: { _ in
             throw TranslationEngineError.badResponse("unparseable payload")
-        }
+        })
         let (queue, sink) = makeSUT()
         await confirmation("unavailable status") { failed in
             queue.setHandlers(
@@ -420,7 +413,7 @@ struct TranslationQueueTests {
         let engine = makeEchoEngine()
         let queue = TranslationQueue()
         queue.targetLangCode = "zh-Hans"
-        let sink = QueueSink()
+        let sink = TranslationQueueSink()
         await confirmation("translation delivered") { delivered in
             queue.setHandlers(
                 result: { index, translation in
@@ -449,9 +442,7 @@ struct TranslationQueueTests {
     /// on machines without macOS 26 / the pack so the suite stays green.
     @Test("AppleSessionEngine delivers a real on-device translation")
     func appleSessionEngineDeliversRealTranslation() async throws {
-        guard #available(macOS 26.0, *) else {
-            try Test.cancel("TranslationSession(installedSource:) requires macOS 26")
-        }
+        guard #available(macOS 26.0, *) else { try Test.cancel("TranslationSession(installedSource:) requires macOS 26") }
         guard await TestEnvironment.jaToENPackInstalled() else {
             try Test.cancel("ja→en translation pack is not installed")
         }
@@ -465,49 +456,5 @@ struct TranslationQueueTests {
 
         #expect(translations.count == 1)
         #expect(!translations[0].isEmpty)
-    }
-}
-
-/// Closure-backed `TranslationEngine` so queue tests stay hermetic. Lock
-/// guards the batch recording because `translate` runs off the main actor.
-private final class MockTranslationEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize: Int
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let handler: @Sendable ([String]) async throws -> [String]
-    private let lock = NSLock()
-    private var batches: [[String]] = []
-
-    init(
-        preferredBatchSize: Int = 16,
-        handler: @escaping @Sendable ([String]) async throws -> [String]
-    ) {
-        self.preferredBatchSize = preferredBatchSize
-        self.handler = handler
-    }
-
-    var recordedBatches: [[String]] {
-        lock.lock()
-        defer { lock.unlock() }
-        return batches
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        lock.withLock { batches.append(texts) }
-        return try await handler(texts)
-    }
-}
-
-/// Records handler callbacks so tests assert on real deliveries.
-private final class QueueSink {
-    private(set) var results: [(index: Int, translation: SentenceTranslation)] = []
-    private(set) var statuses: [TranslationStatus] = []
-
-    func receive(index: Int, translation: SentenceTranslation) {
-        results.append((index, translation))
-    }
-
-    func receive(status: TranslationStatus) {
-        statuses.append(status)
     }
 }

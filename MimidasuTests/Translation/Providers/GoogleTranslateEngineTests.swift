@@ -9,27 +9,6 @@ struct GoogleTranslateEngineTests {
 
     // MARK: - Helpers
 
-    /// Captures the single request the engine issues and replies with a
-    /// scripted response.
-    private final class Script: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var request: URLRequest?
-        private(set) var body: Data?
-
-        let response: @Sendable () throws -> (Data, HTTPURLResponse)
-
-        init(response: @escaping @Sendable () throws -> (Data, HTTPURLResponse)) {
-            self.response = response
-        }
-
-        func record(_ request: URLRequest) {
-            lock.lock()
-            defer { lock.unlock() }
-            self.request = request
-            body = request.httpBody
-        }
-    }
-
     private static func ok(_ json: String) -> @Sendable () throws -> (Data, HTTPURLResponse) {
         {
             (
@@ -43,12 +22,9 @@ struct GoogleTranslateEngineTests {
     }
 
     private func makeEngine(
-        script: Script, target: TargetLanguage = .english
+        script: ScriptedRequestRecorder, target: TargetLanguage = .english
     ) -> GoogleTranslateEngine {
-        let transport = HTTPTranslationTransport(timeout: 1) { request in
-            script.record(request)
-            return try script.response()
-        }
+        let transport = script.transport()
         return GoogleTranslateEngine(
             apiKey: "google-key-1234",
             target: target,
@@ -68,7 +44,7 @@ struct GoogleTranslateEngineTests {
 
     @Test("sends a POST batch request with the key in the header")
     func requestShape() async throws {
-        let script = Script(response: Self.ok(#"{"data":{"translations":[{"translatedText":"hello"}]}}"#))
+        let script = ScriptedRequestRecorder(response: Self.ok(#"{"data":{"translations":[{"translatedText":"hello"}]}}"#))
         let engine = makeEngine(script: script)
 
         _ = try await engine.translate(["こんにちは"])
@@ -87,7 +63,7 @@ struct GoogleTranslateEngineTests {
 
     @Test("the body target follows the selected language")
     func targetFollowsSelection() async throws {
-        let script = Script(response: Self.ok(#"{"data":{"translations":[{"translatedText":"你好"}]}}"#))
+        let script = ScriptedRequestRecorder(response: Self.ok(#"{"data":{"translations":[{"translatedText":"你好"}]}}"#))
         let engine = makeEngine(script: script, target: TargetLanguage(code: "zh-Hans"))
 
         _ = try await engine.translate(["こんにちは"])
@@ -102,7 +78,7 @@ struct GoogleTranslateEngineTests {
 
     @Test("maps translations 1:1 and unescapes HTML entities")
     func happyPathDecodesAndUnescapes() async throws {
-        let script = Script(response: Self.ok(
+        let script = ScriptedRequestRecorder(response: Self.ok(
             #"{"data":{"translations":[{"translatedText":"it&#39;s &lt;b&gt;fine&quot;"}]}}"#
         ))
         let engine = makeEngine(script: script)
@@ -114,7 +90,7 @@ struct GoogleTranslateEngineTests {
 
     @Test("a count mismatch surfaces as badResponse")
     func countMismatchThrows() async {
-        let script = Script(response: Self.ok(#"{"data":{"translations":[]}}"#))
+        let script = ScriptedRequestRecorder(response: Self.ok(#"{"data":{"translations":[]}}"#))
         let engine = makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -126,7 +102,7 @@ struct GoogleTranslateEngineTests {
 
     @Test("an unparseable body surfaces as badResponse")
     func unparseableBodyThrows() async {
-        let script = Script(response: Self.ok("not json"))
+        let script = ScriptedRequestRecorder(response: Self.ok("not json"))
         let engine = makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -145,7 +121,7 @@ struct GoogleTranslateEngineTests {
         (500, TranslationEngineError.serverError(500))
     ])
     func errorMapping(status: Int, expected: TranslationEngineError) async {
-        let script = Script(response: {
+        let script = ScriptedRequestRecorder(response: {
             (
                 Data(),
                 HTTPURLResponse(

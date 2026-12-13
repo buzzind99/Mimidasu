@@ -26,37 +26,8 @@ struct TranslationConnectionTesterTests {
         return try #require(object as? [String: Any])
     }
 
-    /// Records every request the probe issues; responses come from a scripted
-    /// per-call handler, so retries (or the lack of them) are observable.
-    private final class Script: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var requests: [URLRequest] = []
-        private(set) var bodies: [Data] = []
-
-        let handler: @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)
-
-        init(handler: @escaping @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)) {
-            self.handler = handler
-        }
-
-        func record(_ request: URLRequest) {
-            lock.withLock {
-                requests.append(request)
-                bodies.append(request.httpBody ?? Data())
-            }
-        }
-
-        var requestCount: Int {
-            lock.withLock { requests.count }
-        }
-    }
-
-    private func makeTransport(_ script: Script) -> HTTPTranslationTransport {
-        HTTPTranslationTransport(timeout: 1) { request in
-            let index = script.requestCount
-            script.record(request)
-            return try script.handler(index)
-        }
+    private func makeTransport(_ script: ScriptedRequestRecorder) -> HTTPTranslationTransport {
+        script.transport()
     }
 
     // MARK: - Probes
@@ -73,7 +44,7 @@ struct TranslationConnectionTesterTests {
         arguments: [(TargetLanguage.english, "en"), (TargetLanguage(code: "zh-Hans"), "zh-CN")]
     )
     func googleProbe(target: TargetLanguage, wireTarget: String) async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (
                 Data(#"{"data":{"translations":[{"translatedText":"hello"}]}}"#.utf8),
                 Self.httpResponse(GoogleTranslateEngine.endpoint, 200)
@@ -101,7 +72,7 @@ struct TranslationConnectionTesterTests {
         arguments: [(TargetLanguage.english, "EN"), (TargetLanguage(code: "th"), "TH")]
     )
     func deeplProbe(target: TargetLanguage, wireTarget: String) async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (
                 Data(#"{"translations":[{"detected_source_language":"JA","text":"hello"}]}"#.utf8),
                 Self.httpResponse(DeepLEngine.proEndpoint, 200)
@@ -126,7 +97,7 @@ struct TranslationConnectionTesterTests {
 
     @Test("OpenRouter probes a chat-completions translation with its catalog default model")
     func openRouterTranslationProbe() async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Self.chatReply, Self.httpResponse(Self.openRouterEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -147,7 +118,7 @@ struct TranslationConnectionTesterTests {
 
     @Test("OpenAI probes with a bearer key and the explicit model")
     func openAIProbe() async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Self.chatReply, Self.httpResponse(Self.openAIEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -171,7 +142,7 @@ struct TranslationConnectionTesterTests {
         let endpoint = try #require(
             ProviderCatalog.spec(for: .opencodeGo).llm?.endpoint
         )
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Self.chatReply, Self.httpResponse(endpoint, 200))
         })
         let transport = makeTransport(script)
@@ -195,7 +166,7 @@ struct TranslationConnectionTesterTests {
 
     @Test("OpenCode Console probes without a session header and its catalog default model")
     func opencodeConsoleProbe() async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Self.chatReply, Self.httpResponse(Self.opencodeConsoleEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -218,7 +189,7 @@ struct TranslationConnectionTesterTests {
     @Test("Anthropic probes the Messages endpoint with its native headers and the explicit model")
     func anthropicProbe() async throws {
         let reply = Data(#"{"content":[{"type":"text","text":"hello"}]}"#.utf8)
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (reply, Self.httpResponse(Self.anthropicEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -262,7 +233,7 @@ struct TranslationConnectionTesterTests {
         status: Int,
         expected: TranslationEngineError
     ) async {
-        let script = Script(handler: { _ in (Data(), Self.httpResponse(endpoint, status)) })
+        let script = ScriptedRequestRecorder(handler: { _ in (Data(), Self.httpResponse(endpoint, status)) })
         let transport = makeTransport(script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -277,7 +248,7 @@ struct TranslationConnectionTesterTests {
 
     @Test("a DeepL probe with an empty translation fails as badResponse")
     func deeplEmptyTranslation() async {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Data(#"{"translations":[{"text":""}]}"#.utf8), Self.httpResponse(DeepLEngine.proEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -292,7 +263,7 @@ struct TranslationConnectionTesterTests {
     @Test("an empty chat-completions translation fails as badResponse")
     func chatEmptyTranslation() async {
         let emptyReply = Data(#"{"choices":[{"message":{"content":""}}]}"#.utf8)
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (emptyReply, Self.httpResponse(Self.openRouterEndpoint, 200))
         })
         let transport = makeTransport(script)
@@ -311,7 +282,7 @@ struct TranslationConnectionTesterTests {
 
     @Test("an OpenAI compatible-mode retry counts as a successful probe")
     func compatibleModeProbeSucceeds() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return (Data(), Self.httpResponse(Self.openAIEndpoint, 400))
             }
@@ -334,7 +305,7 @@ struct TranslationConnectionTesterTests {
     @Test("a model rejection that survives the compatible retry throws the fixed copy")
     func compatibleModeProbeFailsWithFixedCopy() async throws {
         let providerBody = Data(#"{"error":{"message":"raw-provider-detail"}}"#.utf8)
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (providerBody, Self.httpResponse(Self.openAIEndpoint, 400))
         })
         let transport = makeTransport(script)

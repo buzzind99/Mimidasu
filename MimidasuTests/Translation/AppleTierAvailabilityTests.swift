@@ -57,7 +57,7 @@ struct AppleTierAvailabilityTests {
 
     @Test("strategy support follows the OS availability gate")
     func strategySupportFollowsOSGate() throws {
-        guard #available(macOS 26.4, *) else {
+        guard AppleTierAvailability.supportsStrategySelection else {
             #expect(!AppleTierAvailability.supportsStrategySelection)
             try Test.cancel("strategy selection requires macOS 26.4")
         }
@@ -78,9 +78,7 @@ struct AppleTierAvailabilityTests {
     func offerAndUnavailabilityFollowEvidence(
         evidence: Evidence, offers: Bool, offersForeign: Bool, knownUnavailable: Bool
     ) throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("high-fidelity offers require macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("high-fidelity offers require macOS 26.4")
         let sut = makeSUT()
         seed(evidence, on: sut)
 
@@ -102,9 +100,7 @@ struct AppleTierAvailabilityTests {
     func landingEvidenceIsPairScoped(
         evidence: Evidence, landsForPair: Bool, foreignIdentityAbsent: Bool, foreignUnavailable: Bool
     ) throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("pair identity requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("pair identity requires macOS 26.4")
         let sut = makeSUT()
         seed(evidence, on: sut)
 
@@ -127,9 +123,7 @@ struct AppleTierAvailabilityTests {
         ]
     )
     func availabilityFollowsThePairsOwnLanding(evidence: Evidence, available: Bool) throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("availability requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("availability requires macOS 26.4")
         let sut = makeSUT()
         seed(evidence, on: sut)
 
@@ -170,9 +164,7 @@ struct AppleTierAvailabilityTests {
 
     @Test("a high-fidelity pick passes through with no evidence")
     func highFidelityPassesThroughWithoutEvidence() throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("strategy selection requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
         let sut = makeSUT()
 
         #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
@@ -181,9 +173,7 @@ struct AppleTierAvailabilityTests {
 
     @Test("a high-fidelity pick passes through when installed for the pair")
     func highFidelityPassesThroughWhenInstalled() throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("strategy selection requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
         let sut = makeSUT()
 
         sut.land(installed: true, targetCode: pair)
@@ -194,9 +184,7 @@ struct AppleTierAvailabilityTests {
 
     @Test("a not-installed landing degrades both high-fidelity spellings")
     func notInstalledLandingDegradesBothSpellings() throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("strategy selection requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
         let sut = makeSUT()
 
         sut.land(installed: false, targetCode: pair)
@@ -207,9 +195,7 @@ struct AppleTierAvailabilityTests {
 
     @Test("another pair's unavailability keeps high fidelity")
     func foreignUnavailabilityKeepsHighFidelity() throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("strategy selection requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
         let sut = makeSUT()
 
         sut.land(installed: false, targetCode: foreignPair)
@@ -305,9 +291,7 @@ struct AppleTierAvailabilityTests {
         arguments: [true, false]
     )
     func appliesRequestedStrategy(highFidelity: Bool) throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("preferredStrategy requires macOS 26.4")
-        }
+        guard #available(macOS 26.4, *) else { try Test.cancel("preferredStrategy requires macOS 26.4") }
         let sut = makeSUT()
         var config = TranslationSession.Configuration(
             source: Locale.Language(identifier: "ja"),
@@ -370,10 +354,17 @@ struct AppleTierAvailabilityWaitTests {
     @Test("a landing resolves the parked wait")
     func landingResolvesWait() async {
         let sut = makeSUT()
+        let waitEntered = Mutex(false)
         let wait = Task {
-            await sut.awaitProbeLanding(for: pair, timeout: .seconds(5), laneOwned: true)
+            // The flag flips in the same main-actor segment that registers
+            // the wait, so polling it proves the wait has parked.
+            waitEntered.withLock { entered in entered = true }
+            return await sut.awaitProbeLanding(for: pair, timeout: .seconds(5), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(
+            await pollUntil { waitEntered.withLock { entered in entered } },
+            "the wait has parked"
+        )
 
         sut.land(installed: true, targetCode: pair)
 
@@ -389,10 +380,15 @@ struct AppleTierAvailabilityWaitTests {
     func foreignLandingDoesNotResolveWait() async {
         let sut = makeSUT()
         sut.beginProbe(for: foreignPair)
+        let waitEntered = Mutex(false)
         let wait = Task {
-            await sut.awaitProbeLanding(for: pair, timeout: .milliseconds(100), laneOwned: true)
+            waitEntered.withLock { entered in entered = true }
+            return await sut.awaitProbeLanding(for: pair, timeout: .milliseconds(100), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(
+            await pollUntil { waitEntered.withLock { entered in entered } },
+            "the wait has parked"
+        )
 
         sut.land(installed: true, targetCode: foreignPair)
 
@@ -419,10 +415,15 @@ struct AppleTierAvailabilityWaitTests {
     @Test("cancelling the waiting task reports cancellation")
     func cancelledWaitReportsCancellation() async {
         let sut = makeSUT()
+        let waitEntered = Mutex(false)
         let wait = Task {
-            await sut.awaitProbeLanding(for: pair, timeout: .seconds(10), laneOwned: true)
+            waitEntered.withLock { entered in entered = true }
+            return await sut.awaitProbeLanding(for: pair, timeout: .seconds(10), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(
+            await pollUntil { waitEntered.withLock { entered in entered } },
+            "the wait has parked"
+        )
 
         wait.cancel()
 
@@ -454,10 +455,15 @@ struct AppleTierAvailabilityWaitTests {
     @Test("a lane-generation cancel abandons a parked probe wait")
     func laneCancelAbandonsProbeWait() async {
         let sut = makeSUT()
+        let waitEntered = Mutex(false)
         let wait = Task {
-            await sut.awaitProbeLanding(for: pair, timeout: .seconds(5), laneOwned: true)
+            waitEntered.withLock { entered in entered = true }
+            return await sut.awaitProbeLanding(for: pair, timeout: .seconds(5), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(
+            await pollUntil { waitEntered.withLock { entered in entered } },
+            "the wait has parked"
+        )
 
         sut.cancelLaneWaiters()
 

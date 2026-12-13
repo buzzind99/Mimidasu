@@ -14,45 +14,6 @@ struct LLMTranslationEngineTests {
     private static let apiKey = "openrouter-key-1234"
     private static let endpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
 
-    /// Records every request the engine issues; responses come from a
-    /// scripted per-request handler indexed by request order.
-    private final class Script: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var requests: [URLRequest] = []
-        private(set) var bodies: [Data] = []
-
-        let handler: @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)
-
-        init(handler: @escaping @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)) {
-            self.handler = handler
-        }
-
-        func record(_ request: URLRequest, body: Data?) {
-            lock.lock()
-            defer { lock.unlock() }
-            requests.append(request)
-            bodies.append(body ?? Data())
-        }
-
-        var requestCount: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return requests.count
-        }
-    }
-
-    /// Locked progress log for the `onRetry` hook.
-    private final class ProgressLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var entries: [RetryProgress] = []
-
-        func append(_ progress: RetryProgress) {
-            lock.lock()
-            defer { lock.unlock() }
-            entries.append(progress)
-        }
-    }
-
     private struct FakeResponse: Encodable {
         let choices: [FakeChoice]
     }
@@ -93,19 +54,15 @@ struct LLMTranslationEngineTests {
         return try JSONDecoder().decode(RequestBody.self, from: data)
     }
 
-    private func makeTransport(script: Script) -> HTTPTranslationTransport {
-        HTTPTranslationTransport(timeout: 1) { request in
-            let index = script.requestCount
-            script.record(request, body: request.httpBody)
-            return try script.handler(index)
-        }
+    private func makeTransport(script: ScriptedRequestRecorder) -> HTTPTranslationTransport {
+        script.transport()
     }
 
     /// Builds the production chat-completions client for `provider`, pointed
     /// at the catalog endpoint with a scripted transport, then wraps it in
     /// the engine under test.
     private func makeEngine(
-        script: Script,
+        script: ScriptedRequestRecorder,
         provider: TranslationProvider = .openrouter,
         model: String? = nil,
         target: TargetLanguage = .english,
@@ -136,7 +93,7 @@ struct LLMTranslationEngineTests {
     /// Builds an engine through the factory so the empty-model fallback,
     /// catalog facts, and provider headers come from the production path.
     private func makeFactoryEngine(
-        script: Script,
+        script: ScriptedRequestRecorder,
         model: String,
         provider: TranslationProvider = .openrouter
     ) throws -> any TranslationEngine {
@@ -158,7 +115,7 @@ struct LLMTranslationEngineTests {
 
     @Test("sends one chat-completions POST per sentence with the bearer key and model verbatim")
     func requestShape() async throws {
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let engine = try makeEngine(script: script, model: "test/custom-model")
 
         _ = try await engine.translate(["こんにちは"])
@@ -185,7 +142,7 @@ struct LLMTranslationEngineTests {
 
     @Test("an empty model string falls back to the default model")
     func emptyModelFallsBackToDefault() async throws {
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let engine = try makeFactoryEngine(script: script, model: "")
 
         _ = try await engine.translate(["こんにちは"])
@@ -199,7 +156,7 @@ struct LLMTranslationEngineTests {
 
     @Test("the Go gateway request carries the required session header")
     func gatewaySessionHeader() async throws {
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let engine = try makeFactoryEngine(
             script: script, model: "", provider: .opencodeGo
         )
@@ -229,7 +186,7 @@ struct LLMTranslationEngineTests {
 
     @Test("the system prompt names the selected target and keeps the ASR caveat")
     func promptNamesTargetLanguage() async throws {
-        let script = Script(handler: Self.okContent("hola"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hola"))
         let target = TargetLanguage(code: "es")
         let engine = try makeEngine(
             script: script, model: "test/model", target: target
@@ -261,7 +218,7 @@ struct LLMTranslationEngineTests {
 
     @Test("multiple texts issue one request per sentence, order preserved")
     func multiTextIssuesOneRequestPerSentence() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             try Self.okContent("translation \(index)")(index)
         })
         let engine = try makeEngine(script: script)
@@ -285,7 +242,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a 200 response with no choices is retried then surfaces as badResponse")
     func noChoicesThrows() async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             let body = FakeResponse(choices: [])
             return try (JSONEncoder().encode(body), Self.httpResponse(200))
         })
@@ -301,7 +258,7 @@ extension LLMTranslationEngineTests {
 
     @Test("an unparseable 200 body is retried then surfaces as badResponse")
     func unparseableBodyThrows() async throws {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Data("garbage".utf8), Self.httpResponse(200))
         })
         let engine = try makeEngine(script: script)
@@ -316,7 +273,7 @@ extension LLMTranslationEngineTests {
 
     @Test("malformed model output is retried as badResponse")
     func malformedOutputIsRetried() async throws {
-        let script = Script(handler: Self.okContent("   "))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("   "))
         let log = ProgressLog()
         var engine = try makeEngine(script: script)
         engine.onRetry = { progress in log.append(progress) }
@@ -334,7 +291,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a transient failure is retried")
     func transientFailureIsRetried() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(429)(index)
             }
@@ -355,7 +312,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a 5xx response is retried")
     func serverErrorIsRetried() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(503)(index)
             }
@@ -371,7 +328,7 @@ extension LLMTranslationEngineTests {
 
     @Test("an invalid key fails immediately without retrying")
     func invalidKeyFailsImmediately() async throws {
-        let script = Script(handler: Self.status(401))
+        let script = ScriptedRequestRecorder(handler: Self.status(401))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -392,7 +349,7 @@ extension LLMTranslationEngineTests {
         (500, TranslationEngineError.serverError(500))
     ])
     func errorMapping(status: Int, expected: TranslationEngineError) async throws {
-        let script = Script(handler: Self.status(status))
+        let script = ScriptedRequestRecorder(handler: Self.status(status))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -404,7 +361,7 @@ extension LLMTranslationEngineTests {
 
     @Test("OpenRouter treats a 400 as a server error, not invalidConfiguration")
     func openRouter400IsServerError() async throws {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -423,7 +380,7 @@ extension LLMTranslationEngineTests {
 
     @Test("an OpenRouter request body carries no reasoning fields")
     func openRouterBodyHasNoReasoningFields() async throws {
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let engine = try makeEngine(script: script)
 
         _ = try await engine.translate(["こんにちは"])
@@ -437,7 +394,7 @@ extension LLMTranslationEngineTests {
     @Test("an unknown model sends no reasoning fields")
     func unknownModelSendsNoReasoningFields() async throws {
         let model = "unknown-model"
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let engine = try makeEngine(
             script: script, provider: .deepseek, model: model
         )
@@ -455,7 +412,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a rejected fast-mode field is retried without it and remembered")
     func fastModeDowngradeIsRemembered() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }
@@ -485,7 +442,7 @@ extension LLMTranslationEngineTests {
 
     @Test("the Go gateway keeps its session header on the compatible-mode retry")
     func gatewaySessionHeaderSurvivesDowngrade() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }
@@ -516,7 +473,7 @@ extension LLMTranslationEngineTests {
 
     @Test("the Console gateway drops thinking on the retry and never sends a session header")
     func consoleGatewayDropsThinkingWithoutSessionHeader() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }
@@ -549,7 +506,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a second configuration rejection surfaces the fixed copy after exactly two requests")
     func fastModeDowngradeFinalRejection() async throws {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let engine = try makeEngine(
             script: script, provider: .openai, model: "gpt-6-luna"
         )
@@ -572,7 +529,7 @@ extension LLMTranslationEngineTests {
         arguments: [404, 422]
     )
     func configurationRejectionDowngrades(status: Int) async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(status)(index)
             }
@@ -593,7 +550,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a rejection without reasoning fields fails immediately with no second attempt")
     func configurationRejectionWithoutReasoningFields() async throws {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let engine = try makeEngine(
             script: script, provider: .deepseek, model: "unknown-model"
         )
@@ -604,7 +561,7 @@ extension LLMTranslationEngineTests {
 
         #expect(
             thrown == .invalidConfiguration(
-                ChatCompletionsClient.rejectedConfigurationMessage
+                TranslationEngineError.rejectedConfigurationMessage
             )
         )
         #expect(script.requestCount == 1)
@@ -617,7 +574,7 @@ extension LLMTranslationEngineTests {
 extension LLMTranslationEngineTests {
     @Test("thinking and output_config options are encoded when present")
     func encodesThinkingAndOutputConfig() async throws {
-        let script = Script(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
         let options = LLMRequestOptions(
             reasoningEffort: "low",
             thinking: LLMRequestOptions.Thinking(type: "enabled"),
@@ -649,7 +606,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a compatible retry that fails with a non-configuration error rethrows it")
     func compatibleRetryRethrowsOtherError() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }

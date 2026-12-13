@@ -15,45 +15,6 @@ struct AnthropicMessagesClientTests {
     private static let defaultModel = "claude-haiku-5-5"
     private static let messages = LLMTranslationPrompt.messages(for: "こんにちは")
 
-    /// Records every request the client issues; responses come from a
-    /// scripted per-request handler indexed by request order.
-    private final class Script: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var requests: [URLRequest] = []
-        private(set) var bodies: [Data] = []
-
-        let handler: @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)
-
-        init(handler: @escaping @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse)) {
-            self.handler = handler
-        }
-
-        func record(_ request: URLRequest, body: Data?) {
-            lock.lock()
-            defer { lock.unlock() }
-            requests.append(request)
-            bodies.append(body ?? Data())
-        }
-
-        var requestCount: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return requests.count
-        }
-    }
-
-    /// Locked progress log for the `onRetry` hook.
-    private final class ProgressLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private(set) var entries: [RetryProgress] = []
-
-        func append(_ progress: RetryProgress) {
-            lock.lock()
-            defer { lock.unlock() }
-            entries.append(progress)
-        }
-    }
-
     private struct FakeBlock: Encodable {
         let type: String
         let text: String?
@@ -109,18 +70,14 @@ struct AnthropicMessagesClientTests {
     }
 
     private func makeClient(
-        script: Script,
+        script: ScriptedRequestRecorder,
         model: String? = nil,
         options: LLMRequestOptions? = nil,
         headers: [String: String] = [:],
         ladder: TransientRetryLadder? = nil
     ) -> AnthropicMessagesClient {
         let effectiveModel = model ?? Self.defaultModel
-        let transport = HTTPTranslationTransport(timeout: 1) { request in
-            let index = script.requestCount
-            script.record(request, body: request.httpBody)
-            return try script.handler(index)
-        }
+        let transport = script.transport()
         return AnthropicMessagesClient(
             config: AnthropicMessagesClient.Config(
                 endpoint: Self.endpoint,
@@ -151,7 +108,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("sends a native Messages POST with the Anthropic headers")
     func requestShape() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -169,7 +126,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("applies provider extra headers after the standard Messages headers")
     func extraHeaders() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(
             script: script, headers: ["x-opencode-session": "ses_test"]
         )
@@ -185,7 +142,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("Haiku 5.5 sends max_tokens, a top-level system, one user message, disabled thinking, and low effort")
     func haiku55RequestBody() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script, model: "claude-haiku-5-5")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
@@ -202,7 +159,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("Haiku 4.5 sends max_tokens without output_config")
     func haiku45RequestBody() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script, model: "claude-haiku-4-5")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
@@ -217,7 +174,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("an unknown model sends no thinking or output_config but keeps max_tokens")
     func unknownModelRequestBody() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script, model: "claude-unknown-9")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
@@ -233,7 +190,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("multiple system messages are concatenated into one top-level system string")
     func multipleSystemMessages() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script)
         let messages = [
             LLMChatMessage(role: "system", content: "first"),
@@ -253,7 +210,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("thinking blocks are ignored and text blocks are concatenated")
     func textBlocksConcatenated() async throws {
-        let script = Script(handler: Self.okContent([
+        let script = ScriptedRequestRecorder(handler: Self.okContent([
             FakeBlock(type: "thinking", text: "internal reasoning"),
             FakeBlock(type: "text", text: "hello "),
             FakeBlock(type: "text", text: "there")
@@ -270,7 +227,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("a response with no text block is a retried badResponse")
     func noTextBlock() async {
-        let script = Script(handler: Self.okContent([
+        let script = ScriptedRequestRecorder(handler: Self.okContent([
             FakeBlock(type: "thinking", text: "internal reasoning")
         ]))
         let client = makeClient(script: script)
@@ -285,7 +242,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("malformed output is parsed inside the ladder and retried as badResponse")
     func malformedOutputRetried() async {
-        let script = Script(handler: Self.textContent("   "))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("   "))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -298,7 +255,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("code fences and wrapping quotes are stripped from the reply")
     func lenientReplyStripped() async throws {
-        let script = Script(handler: Self.textContent("```json\n\"hello\"\n```"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("```json\n\"hello\"\n```"))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -326,23 +283,23 @@ extension AnthropicMessagesClientTests {
             (500, "rate_limit_error", .rateLimited),
             (
                 400, "",
-                .invalidConfiguration(AnthropicMessagesClient.rejectedConfigurationMessage)
+                .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
             ),
             (
                 404, "",
-                .invalidConfiguration(AnthropicMessagesClient.rejectedConfigurationMessage)
+                .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
             ),
             (
                 422, "",
-                .invalidConfiguration(AnthropicMessagesClient.rejectedConfigurationMessage)
+                .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
             ),
             (
                 500, "invalid_request_error",
-                .invalidConfiguration(AnthropicMessagesClient.rejectedConfigurationMessage)
+                .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
             ),
             (
                 500, "not_found_error",
-                .invalidConfiguration(AnthropicMessagesClient.rejectedConfigurationMessage)
+                .invalidConfiguration(TranslationEngineError.rejectedConfigurationMessage)
             ),
             (529, "", .serverError(529)),
             (500, "overloaded_error", .serverError(529)),
@@ -364,7 +321,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a rejected reasoning request retries once without the fields and reports compatible mode")
     func compatibleRetrySucceeds() async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }
@@ -394,7 +351,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a second configuration rejection surfaces the fixed copy after exactly two requests")
     func compatibleRetryFailsWithFixedCopy() async {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -411,7 +368,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a configuration rejection without reasoning fields fails immediately")
     func noReasoningFieldsNoRetry() async {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let client = makeClient(script: script, options: LLMRequestOptions())
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -420,7 +377,7 @@ extension AnthropicMessagesClientTests {
 
         #expect(
             thrown == .invalidConfiguration(
-                AnthropicMessagesClient.rejectedConfigurationMessage
+                TranslationEngineError.rejectedConfigurationMessage
             )
         )
         #expect(script.requestCount == 1)
@@ -428,7 +385,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("compatibleMode strips reasoning fields from the first attempt")
     func compatibleModeFromStart() async throws {
-        let script = Script(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -445,7 +402,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("compatibleMode with a configuration rejection makes no extra request")
     func compatibleModeNoSecondAttempt() async {
-        let script = Script(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: Self.status(400))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -454,7 +411,7 @@ extension AnthropicMessagesClientTests {
 
         #expect(
             thrown == .invalidConfiguration(
-                AnthropicMessagesClient.rejectedConfigurationMessage
+                TranslationEngineError.rejectedConfigurationMessage
             )
         )
         #expect(script.requestCount == 1)
@@ -464,7 +421,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("an invalid key fails immediately")
     func invalidKeyFailsImmediately() async {
-        let script = Script(handler: Self.status(401))
+        let script = ScriptedRequestRecorder(handler: Self.status(401))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -477,7 +434,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("429 and 529 are retried by the ladder", arguments: [429, 529])
     func transientStatusRetried(status: Int) async throws {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(status)(index)
             }
@@ -501,7 +458,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a compatible retry that fails with a non-configuration error rethrows it")
     func compatibleRetryRethrowsOtherError() async {
-        let script = Script(handler: { index in
+        let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
                 return try Self.status(400)(index)
             }
@@ -519,7 +476,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("an unparseable success body is retried then surfaces as badResponse")
     func unparseableBodyThrows() async {
-        let script = Script(handler: { _ in
+        let script = ScriptedRequestRecorder(handler: { _ in
             (Data("garbage".utf8), Self.httpResponse(200))
         })
         let client = makeClient(script: script)

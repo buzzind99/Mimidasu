@@ -14,15 +14,15 @@ import Testing
 @Suite("Translation settings — engine description")
 struct TranslationSettingsDescriptionTests {
 
-    private func makeSUT() -> TranslationSettings {
+    private func makeSUT() throws -> TranslationSettings {
         let suiteName = "test.TranslationSettingsDescription.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
         return TranslationSettings(defaults: defaults, keys: InMemoryKeyStore())
     }
 
     @Test("the DeepL description names the subscription tier only once a key is stored")
     func deeplDescriptionNamesTheTierOnlyWithAKey() throws {
-        let settings = makeSUT()
+        let settings = try makeSUT()
         let target = TargetLanguage.english.displayName
 
         // No key: the tier is unknown, and the row must not claim one.
@@ -44,7 +44,7 @@ struct TranslationSettingsDescriptionTests {
 
     @Test("the description names the attached engine, not the picker")
     func descriptionPrefersTheAttachedProvider() throws {
-        let settings = makeSUT()
+        let settings = try makeSUT()
         let target = TargetLanguage.english.displayName
         try settings.saveKey("sk-google", for: .google)
 
@@ -62,8 +62,8 @@ struct TranslationSettingsDescriptionTests {
         "every LLM description appends the effective model",
         arguments: TranslationProvider.allCases.filter(\.isLLM)
     )
-    func llmDescriptionAppendsEffectiveModel(provider: TranslationProvider) {
-        let settings = makeSUT()
+    func llmDescriptionAppendsEffectiveModel(provider: TranslationProvider) throws {
+        let settings = try makeSUT()
         let target = TargetLanguage.english.displayName
         settings.select(provider)
 

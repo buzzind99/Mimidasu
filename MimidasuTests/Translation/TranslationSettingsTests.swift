@@ -28,17 +28,18 @@ struct TranslationSettingsTests {
     private func makeSUT(
         defaults: UserDefaults? = nil,
         keys: SecureKeyStoring = InMemoryKeyStore()
-    ) -> (settings: TranslationSettings, defaults: UserDefaults) {
+    ) throws -> (settings: TranslationSettings, defaults: UserDefaults) {
         let suiteName = "test.TranslationSettings.\(UUID().uuidString)"
-        let defaults = defaults ?? UserDefaults(suiteName: suiteName)!
+        let allocated = defaults ?? UserDefaults(suiteName: suiteName)
+        let defaults = try #require(allocated)
         return (TranslationSettings(defaults: defaults, keys: keys), defaults)
     }
 
     // MARK: - Defaults
 
     @Test("fresh settings default to Apple with no keys")
-    func freshDefaults() {
-        let (settings, _) = makeSUT()
+    func freshDefaults() throws {
+        let (settings, _) = try makeSUT()
 
         #expect(settings.selectedProvider == .apple)
         #expect(!settings.hasKey(for: .google))
@@ -47,12 +48,12 @@ struct TranslationSettingsTests {
     }
 
     @Test("previously persisted selection and model load back")
-    func persistedStateLoads() {
-        let (first, defaults) = makeSUT()
+    func persistedStateLoads() throws {
+        let (first, defaults) = try makeSUT()
         first.select(.openrouter)
         first.setModel("tencent/hy-mt2-30b-a3b", for: .openrouter)
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
 
         #expect(second.selectedProvider == .openrouter)
         #expect(second.model(for: .openrouter) == "tencent/hy-mt2-30b-a3b")
@@ -64,7 +65,7 @@ struct TranslationSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.set("not-a-provider", forKey: "translation.selectedProvider")
 
-        let (settings, _) = makeSUT(defaults: defaults)
+        let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.selectedProvider == .apple)
     }
@@ -73,7 +74,7 @@ struct TranslationSettingsTests {
 
     @Test("saving a key stores it in the secure store and sets the flag")
     func savingKeyStoresAndFlags() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
 
         try settings.saveKey("sk-google-1234", for: .google)
 
@@ -84,7 +85,7 @@ struct TranslationSettingsTests {
 
     @Test("saving a key leaves the selection alone")
     func savingKeyDoesNotSwitchSelection() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
 
         try settings.saveKey("sk-deepl", for: .deepl)
 
@@ -95,7 +96,7 @@ struct TranslationSettingsTests {
 
     @Test("saving a DeepL free-tier key records the tier")
     func deeplFreeTierDetected() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
 
         try settings.saveKey("abc123:fx", for: .deepl)
         settings.select(.deepl)
@@ -107,19 +108,19 @@ struct TranslationSettingsTests {
 
     @Test("removing a free-tier DeepL key clears the tier marker")
     func removingDeeplKeyClearsFreeTier() throws {
-        let (settings, defaults) = makeSUT()
+        let (settings, defaults) = try makeSUT()
         try settings.saveKey("abc123:fx", for: .deepl)
 
         settings.removeKey(for: .deepl)
 
         #expect(!settings.deeplIsFreeTier)
-        let (reloaded, _) = makeSUT(defaults: defaults)
+        let (reloaded, _) = try makeSUT(defaults: defaults)
         #expect(!reloaded.deeplIsFreeTier)
     }
 
     @Test("removing a key clears the flag, hint, key, and test result")
     func removingKeyClearsEverything() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-9999", for: .google)
         settings.setTestResult(.success, for: .google)
 
@@ -134,7 +135,7 @@ struct TranslationSettingsTests {
 
     @Test("removing the selected provider's key falls back to Apple")
     func removingSelectedProviderKeyFallsBackToApple() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-9999", for: .google)
         settings.select(.google)
 
@@ -147,7 +148,7 @@ struct TranslationSettingsTests {
 
     @Test("removing a non-selected provider's key keeps the selection")
     func removingOtherProviderKeyKeepsSelection() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-9999", for: .google)
         settings.select(.google)
         try settings.saveKey("sk-deepl-9999", for: .deepl)
@@ -159,18 +160,18 @@ struct TranslationSettingsTests {
 
     @Test("a stored hasKey flag without a backing key degrades to no key")
     func staleFlagWithoutKeyDegrades() throws {
-        let (first, defaults) = makeSUT()
+        let (first, defaults) = try makeSUT()
         try first.saveKey("sk-google", for: .google)
 
         // Rebuild with a store that has nothing for google.
-        let (second, _) = makeSUT(defaults: defaults, keys: InMemoryKeyStore())
+        let (second, _) = try makeSUT(defaults: defaults, keys: InMemoryKeyStore())
 
         #expect(!second.hasKey(for: .google))
     }
 
     @Test("a failed key save surfaces the error and mutates nothing")
-    func failedSaveSurfacesErrorAndMutatesNothing() {
-        let (settings, _) = makeSUT(keys: ThrowingKeyStore())
+    func failedSaveSurfacesErrorAndMutatesNothing() throws {
+        let (settings, _) = try makeSUT(keys: ThrowingKeyStore())
 
         #expect(throws: KeychainStoreError.self) {
             try settings.saveKey("sk-google", for: .google)
@@ -189,7 +190,7 @@ struct TranslationSettingsTests {
     /// each mutation's gate is the recorded value it must produce.
     @Test("mutating keys and test results is observed by tracking readers")
     func mutationsAreObserved() async throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         let hasKeyRecorder = ObservedValuesRecorder(read: { settings.hasKey[.google] ?? false })
         let keyHintsRecorder = ObservedValuesRecorder(read: { settings.keyHints[.google] })
         let testResultsRecorder = ObservedValuesRecorder(read: { settings.testResult(for: .google) })
@@ -211,18 +212,18 @@ struct TranslationSettingsTests {
     // MARK: - Target language
 
     @Test("target language defaults to English")
-    func targetLanguageDefaultsToEnglish() {
-        let (settings, _) = makeSUT()
+    func targetLanguageDefaultsToEnglish() throws {
+        let (settings, _) = try makeSUT()
 
         #expect(settings.targetLanguage == .english)
     }
 
     @Test("select persists the target language choice")
-    func selectPersistsTargetLanguage() {
-        let (first, defaults) = makeSUT()
+    func selectPersistsTargetLanguage() throws {
+        let (first, defaults) = try makeSUT()
         first.select(TargetLanguage(code: "zh-Hans"))
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
 
         #expect(second.targetLanguage.code == "zh-Hans")
     }
@@ -233,14 +234,14 @@ struct TranslationSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.set("xx-Unknown", forKey: "translation.targetLanguage")
 
-        let (settings, _) = makeSUT(defaults: defaults)
+        let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.targetLanguage == .english)
     }
 
     @Test("active engine description names the selected target")
-    func activeEngineDescriptionNamesTarget() {
-        let (settings, _) = makeSUT()
+    func activeEngineDescriptionNamesTarget() throws {
+        let (settings, _) = try makeSUT()
 
         #expect(
             settings.activeEngineDescription(fallbackActive: false)
@@ -259,12 +260,12 @@ struct TranslationSettingsTests {
     // MARK: - Test results
 
     @Test("test results persist across relaunch")
-    func resultsPersist() {
-        let (first, defaults) = makeSUT()
+    func resultsPersist() throws {
+        let (first, defaults) = try makeSUT()
         first.setTestResult(.success, for: .google)
         first.setTestResult(.failure("Invalid API key"), for: .deepl)
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
 
         #expect(second.testResult(for: .google) == .success)
         #expect(second.testResult(for: .deepl) == .failure("Invalid API key"))
@@ -273,8 +274,8 @@ struct TranslationSettingsTests {
     // MARK: - Active engine description
 
     @Test("the Apple description names Apple Intelligence when high fidelity runs")
-    func appleDescriptionReflectsHighFidelity() {
-        let (settings, _) = makeSUT()
+    func appleDescriptionReflectsHighFidelity() throws {
+        let (settings, _) = try makeSUT()
         let target = TargetLanguage.english.displayName
 
         #expect(settings.activeEngineDescription(fallbackActive: false) == "Apple (NMT) → \(target)")
@@ -286,7 +287,7 @@ struct TranslationSettingsTests {
 
     @Test("fallback latch appends the fallback note only for external providers")
     func fallbackNoteOnlyForExternal() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google", for: .google)
         settings.select(.google)
         let target = TargetLanguage.english.displayName
@@ -297,8 +298,8 @@ struct TranslationSettingsTests {
     // MARK: - Re-translate engine
 
     @Test("re-translate engine defaults to the session engine, marker on")
-    func retranslateDefaults() {
-        let (settings, _) = makeSUT()
+    func retranslateDefaults() throws {
+        let (settings, _) = try makeSUT()
 
         #expect(settings.retranslateEngine == .session)
         #expect(settings.showsRetranslateMarker, "the provenance marker is on by default")
@@ -308,12 +309,12 @@ struct TranslationSettingsTests {
         "re-translate selection and marker toggle persist",
         arguments: [RetranslateEngine.appleFast, .appleHighFidelity, .opencodeConsole]
     )
-    func retranslateSelectionAndMarkerPersist(engine: RetranslateEngine) {
-        let (first, defaults) = makeSUT()
+    func retranslateSelectionAndMarkerPersist(engine: RetranslateEngine) throws {
+        let (first, defaults) = try makeSUT()
         first.selectRetranslate(engine)
         first.showsRetranslateMarker = false
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
 
         #expect(second.retranslateEngine == engine)
         #expect(!second.showsRetranslateMarker)
@@ -325,7 +326,7 @@ struct TranslationSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.set("not-an-engine", forKey: "translation.retranslateEngine")
 
-        let (settings, _) = makeSUT(defaults: defaults)
+        let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.retranslateEngine == .session)
     }
@@ -335,7 +336,7 @@ struct TranslationSettingsTests {
         arguments: [TranslationProvider.deepl, .opencodeConsole]
     )
     func removingProviderKeyResetsRetranslateEngine(provider: TranslationProvider) throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-\(provider.rawValue)", for: provider)
         let engine = try #require(RetranslateEngine(provider: provider))
         settings.selectRetranslate(engine)
@@ -347,7 +348,7 @@ struct TranslationSettingsTests {
 
     @Test("removing another provider's key keeps the re-translate engine")
     func removingOtherProviderKeyKeepsRetranslateEngine() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-deepl", for: .deepl)
         try settings.saveKey("sk-google", for: .google)
         settings.selectRetranslate(.deepl)
@@ -415,7 +416,7 @@ struct TranslationSettingsTests {
 
     @Test("an empty key clears any stale hint")
     func emptyKeyClearsStaleHint() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-9999", for: .google)
         #expect(settings.keyHint(for: .google) == "9999")
 
@@ -426,7 +427,7 @@ struct TranslationSettingsTests {
 
     @Test("a key shorter than four characters keeps its whole hint")
     func shortKeyKeepsWholeHint() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
 
         try settings.saveKey("abc", for: .google)
 
@@ -464,7 +465,7 @@ struct TranslationSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.set("garbage", forKey: "translation.testResult.google")
 
-        let (settings, _) = makeSUT(defaults: defaults)
+        let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.testResult(for: .google) == nil)
     }
@@ -475,18 +476,18 @@ struct TranslationSettingsTests {
 @MainActor
 extension TranslationSettingsTests {
     @Test("per-provider model overrides persist across instances")
-    func perProviderModelsPersist() {
-        let (first, defaults) = makeSUT()
+    func perProviderModelsPersist() throws {
+        let (first, defaults) = try makeSUT()
         first.setModel("gpt-custom", for: .openai)
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
         #expect(second.model(for: .openai) == "gpt-custom")
         #expect(second.effectiveModel(for: .openai) == "gpt-custom")
         #expect(second.model(for: .openrouter).isEmpty)
     }
 
     @Test("an empty stored model resolves to the catalog default")
-    func emptyStoredModelResolvesToCatalogDefault() {
-        let (settings, _) = makeSUT()
+    func emptyStoredModelResolvesToCatalogDefault() throws {
+        let (settings, _) = try makeSUT()
         #expect(settings.model(for: .openai).isEmpty)
         #expect(settings.effectiveModel(for: .openai) == TranslationProvider.openai.defaultModel)
         #expect(settings.effectiveModel(for: .openai) == ProviderCatalog.spec(for: .openai).llm?.defaultModel)
@@ -498,20 +499,20 @@ extension TranslationSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.set("legacy/model", forKey: "translation.openRouterModel")
 
-        let (first, _) = makeSUT(defaults: defaults)
+        let (first, _) = try makeSUT(defaults: defaults)
         #expect(first.model(for: .openrouter) == "legacy/model")
         #expect(first.effectiveModel(for: .openrouter) == "legacy/model")
         #expect(defaults.string(forKey: "translation.openRouterModel") == nil)
         #expect(defaults.string(forKey: "translation.model.openrouter") == "legacy/model")
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
         #expect(second.model(for: .openrouter) == "legacy/model")
         #expect(defaults.string(forKey: "translation.openRouterModel") == nil)
     }
 
     @Test("removing a key clears the provider's compatible-mode cache")
     func removingKeyClearsCompatibleMode() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-1234", for: .openai)
         settings.setCompatibleMode(for: .openai, model: settings.effectiveModel(for: .openai))
         #expect(settings.isCompatibleMode(for: .openai))
@@ -523,8 +524,8 @@ extension TranslationSettingsTests {
     }
 
     @Test("changing the effective model retires a compatible-mode cache for the old model")
-    func changingEffectiveModelRetiresCompatibleMode() {
-        let (settings, defaults) = makeSUT()
+    func changingEffectiveModelRetiresCompatibleMode() throws {
+        let (settings, defaults) = try makeSUT()
         settings.setModel("old/model", for: .openai)
         settings.setCompatibleMode(for: .openai, model: "old/model")
         #expect(settings.isCompatibleMode(for: .openai))
@@ -537,8 +538,8 @@ extension TranslationSettingsTests {
     }
 
     @Test("a compatible mode recorded for the new effective model survives the change")
-    func compatibleModeRecordedBeforeModelPersists() {
-        let (settings, _) = makeSUT()
+    func compatibleModeRecordedBeforeModelPersists() throws {
+        let (settings, _) = try makeSUT()
 
         // The probe can land before the model override is saved.
         settings.setCompatibleMode(for: .openai, model: "new/model")
@@ -548,8 +549,8 @@ extension TranslationSettingsTests {
     }
 
     @Test("clearing a compatible mode conditionally only removes a matching model")
-    func clearCompatibleModeOnlyForMatchingModel() {
-        let (settings, defaults) = makeSUT()
+    func clearCompatibleModeOnlyForMatchingModel() throws {
+        let (settings, defaults) = try makeSUT()
         settings.setCompatibleMode(for: .openai, model: "old/model")
 
         settings.clearCompatibleMode(for: .openai, ifModelMatches: "other/model")
@@ -561,8 +562,8 @@ extension TranslationSettingsTests {
     }
 
     @Test("model overrides are trimmed before they reach the wire")
-    func modelOverridesAreTrimmed() {
-        let (settings, _) = makeSUT()
+    func modelOverridesAreTrimmed() throws {
+        let (settings, _) = try makeSUT()
         settings.setModel("  gpt-custom  ", for: .openai)
         #expect(settings.model(for: .openai) == "gpt-custom")
         #expect(settings.effectiveModel(for: .openai) == "gpt-custom")
@@ -573,11 +574,11 @@ extension TranslationSettingsTests {
     }
 
     @Test("a persisted compatible mode loads back")
-    func persistedCompatibleModeLoads() {
-        let (first, defaults) = makeSUT()
+    func persistedCompatibleModeLoads() throws {
+        let (first, defaults) = try makeSUT()
         first.setCompatibleMode(for: .openai, model: first.effectiveModel(for: .openai))
 
-        let (second, _) = makeSUT(defaults: defaults)
+        let (second, _) = try makeSUT(defaults: defaults)
 
         #expect(second.compatibleModes[.openai] == second.effectiveModel(for: .openai))
         #expect(second.isCompatibleMode(for: .openai))
@@ -594,7 +595,7 @@ extension TranslationSettingsTests {
         defaults.set("  gpt-6-sol  ", forKey: "translation.model.openai")
         defaults.set("  gpt-6-sol  ", forKey: "translation.compatibleMode.openai")
 
-        let (settings, _) = makeSUT(defaults: defaults)
+        let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.model(for: .openai) == "gpt-6-sol")
         #expect(settings.effectiveModel(for: .openai) == "gpt-6-sol")
@@ -602,8 +603,8 @@ extension TranslationSettingsTests {
     }
 
     @Test("an absent compatible-mode key stays absent")
-    func absentCompatibleModeStaysAbsent() {
-        let (settings, _) = makeSUT()
+    func absentCompatibleModeStaysAbsent() throws {
+        let (settings, _) = try makeSUT()
 
         #expect(settings.compatibleModes[.openai] == nil)
         #expect(!settings.isCompatibleMode(for: .openai))
@@ -611,7 +612,7 @@ extension TranslationSettingsTests {
 
     @Test("a live downgrade lands while the probed key is still stored")
     func liveCompatibleModeRecordsForTheProbedKey() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-1", for: .openai)
         let model = settings.effectiveModel(for: .openai)
 
@@ -622,7 +623,7 @@ extension TranslationSettingsTests {
 
     @Test("a late live downgrade from a rotated-out key writes nothing")
     func liveCompatibleModeDroppedAfterKeyRotation() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-1", for: .openai)
         let model = settings.effectiveModel(for: .openai)
         settings.recordLiveCompatibleMode(for: .openai, model: model, probedKey: "sk-openai-1")
@@ -639,7 +640,7 @@ extension TranslationSettingsTests {
 
     @Test("a late live downgrade after key removal writes nothing")
     func liveCompatibleModeDroppedAfterKeyRemoval() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-1", for: .openai)
         let model = settings.effectiveModel(for: .openai)
         settings.removeKey(for: .openai)
@@ -654,7 +655,7 @@ extension TranslationSettingsTests {
 
     @Test("a live downgrade for a model that is no longer effective writes nothing")
     func liveCompatibleModeDroppedForStaleModel() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-1", for: .openai)
         settings.setModel("gpt-custom", for: .openai)
 
@@ -667,7 +668,7 @@ extension TranslationSettingsTests {
 
     @Test("removing the selected provider's key also clears its test result")
     func removingSelectedProviderKeyClearsTestResult() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-openai-9999", for: .openai)
         settings.select(.openai)
         settings.setTestResult(.success, for: .openai)
@@ -687,7 +688,7 @@ extension TranslationSettingsTests {
 extension TranslationSettingsTests {
     @Test("a provider is configured only after a successful probe")
     func configuredRequiresSuccessfulProbe() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
 
         try settings.saveKey("sk-google-1234", for: .google)
         #expect(!settings.isConfigured(for: .google))
@@ -701,7 +702,7 @@ extension TranslationSettingsTests {
 
     @Test("saving a new key clears the previous verified status")
     func savingKeyClearsVerifiedStatus() throws {
-        let (settings, _) = makeSUT()
+        let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-1234", for: .google)
         settings.setTestResult(.success, for: .google)
         #expect(settings.isConfigured(for: .google))

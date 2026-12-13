@@ -33,35 +33,38 @@ struct LLMReasoningOptionsTests {
 
     // MARK: - OpenAI
 
-    @Test("OpenAI luna, nano, and mini disable reasoning")
-    func openAISmallModelsDisableReasoning() {
-        for model in ["gpt-6-luna", "gpt-6.1-nano", "gpt-6-mini"] {
-            #expect(
-                options(for: .openai, model: model)
-                    == LLMRequestOptions(reasoningEffort: "none"),
-                "unexpected options for \(model)"
-            )
-        }
+    @Test(
+        "OpenAI luna, nano, and mini disable reasoning",
+        arguments: ["gpt-6-luna", "gpt-6.1-nano", "gpt-6-mini"]
+    )
+    func openAISmallModelsDisableReasoning(model: String) {
+        #expect(
+            options(for: .openai, model: model)
+                == LLMRequestOptions(reasoningEffort: "none"),
+            "unexpected options for \(model)"
+        )
     }
 
-    @Test("OpenAI sol and astra use low effort")
-    func openAISolAndAstraUseLowEffort() {
-        for model in ["gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"] {
-            #expect(
-                options(for: .openai, model: model).reasoningEffort == "low",
-                "unexpected effort for \(model)"
-            )
-        }
+    @Test(
+        "OpenAI sol and astra use low effort",
+        arguments: ["gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"]
+    )
+    func openAISolAndAstraUseLowEffort(model: String) {
+        #expect(
+            options(for: .openai, model: model).reasoningEffort == "low",
+            "unexpected effort for \(model)"
+        )
     }
 
-    @Test("OpenAI legacy and unknown models get no reasoning fields")
-    func openAILegacyAndUnknownGetNoFields() {
-        for model in ["gpt-4o", "gpt-4.1", "mystery-model"] {
-            #expect(
-                options(for: .openai, model: model) == LLMRequestOptions(),
-                "unexpected fields for \(model)"
-            )
-        }
+    @Test(
+        "OpenAI legacy and unknown models get no reasoning fields",
+        arguments: ["gpt-4o", "gpt-4.1", "mystery-model"]
+    )
+    func openAILegacyAndUnknownGetNoFields(model: String) {
+        #expect(
+            options(for: .openai, model: model) == LLMRequestOptions(),
+            "unexpected fields for \(model)"
+        )
     }
 
     // MARK: - Anthropic
@@ -160,64 +163,63 @@ struct LLMReasoningOptionsTests {
 
     // MARK: - DeepSeek
 
-    @Test("DeepSeek reasoning-capable models disable thinking explicitly")
-    func deepSeekFamilies() {
-        for model in ["deepseek-flash", "deepseek-v4-pro"] {
-            #expect(
-                options(for: .deepseek, model: model)
-                    == LLMRequestOptions(thinking: .init(type: "disabled")),
-                "unexpected fields for \(model)"
-            )
-        }
+    @Test("DeepSeek reasoning-capable models disable thinking explicitly", arguments: [
+        ("deepseek-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("deepseek-chat", LLMRequestOptions())
+    ])
+    func deepSeekFamilies(model: String, expected: LLMRequestOptions) {
         #expect(
-            options(for: .deepseek, model: "deepseek-chat") == LLMRequestOptions()
+            options(for: .deepseek, model: model) == expected,
+            "unexpected fields for \(model)"
         )
     }
 
     // MARK: - xAI
 
-    @Test("xAI Grok families use low effort")
-    func xAIFamilies() {
-        for model in ["grok-4.7", "grok-4.6", "grok-4.5"] {
-            #expect(
-                options(for: .xai, model: model)
-                    == LLMRequestOptions(reasoningEffort: "low"),
-                "unexpected fields for \(model)"
-            )
-        }
-        #expect(options(for: .xai, model: "grok-3") == LLMRequestOptions())
+    @Test("xAI Grok families use low effort", arguments: [
+        ("grok-4.7", LLMRequestOptions(reasoningEffort: "low")),
+        ("grok-4.6", LLMRequestOptions(reasoningEffort: "low")),
+        ("grok-4.5", LLMRequestOptions(reasoningEffort: "low")),
+        ("grok-3", LLMRequestOptions())
+    ])
+    func xAIFamilies(model: String, expected: LLMRequestOptions) {
+        #expect(
+            options(for: .xai, model: model) == expected,
+            "unexpected fields for \(model)"
+        )
     }
 
     // MARK: - OpenCode Go
 
-    @Test("OpenCode Go disables thinking only for the known DeepSeek IDs")
-    func opencodeGoFamilies() {
-        for model in ["deepseek-v4.1-flash", "deepseek-v4-pro"] {
-            #expect(
-                options(for: .opencodeGo, model: model)
-                    == LLMRequestOptions(thinking: .init(type: "disabled")),
-                "unexpected fields for \(model)"
-            )
-        }
-        #expect(options(for: .opencodeGo, model: "glm-5.3-flash") == LLMRequestOptions())
-        #expect(options(for: .opencodeGo, model: "kimi-k3") == LLMRequestOptions())
-        #expect(options(for: .opencodeGo, model: "unlisted-model") == LLMRequestOptions())
+    @Test("OpenCode Go disables thinking only for the known DeepSeek IDs", arguments: [
+        ("deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("glm-5.3-flash", LLMRequestOptions()),
+        ("kimi-k3", LLMRequestOptions()),
+        ("unlisted-model", LLMRequestOptions())
+    ])
+    func opencodeGoFamilies(model: String, expected: LLMRequestOptions) {
+        #expect(
+            options(for: .opencodeGo, model: model) == expected,
+            "unexpected fields for \(model)"
+        )
     }
 
     // MARK: - OpenCode Console
 
-    @Test("OpenCode Console disables thinking only for the known DeepSeek IDs")
-    func opencodeConsoleFamilies() {
-        for model in ["deepseek-v4.1-flash", "deepseek-v4-pro"] {
-            #expect(
-                options(for: .opencodeConsole, model: model)
-                    == LLMRequestOptions(thinking: .init(type: "disabled")),
-                "unexpected fields for \(model)"
-            )
-        }
-        #expect(options(for: .opencodeConsole, model: "glm-5.3-flash") == LLMRequestOptions())
-        #expect(options(for: .opencodeConsole, model: "kimi-k3") == LLMRequestOptions())
-        #expect(options(for: .opencodeConsole, model: "unlisted-model") == LLMRequestOptions())
+    @Test("OpenCode Console disables thinking only for the known DeepSeek IDs", arguments: [
+        ("deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        ("glm-5.3-flash", LLMRequestOptions()),
+        ("kimi-k3", LLMRequestOptions()),
+        ("unlisted-model", LLMRequestOptions())
+    ])
+    func opencodeConsoleFamilies(model: String, expected: LLMRequestOptions) {
+        #expect(
+            options(for: .opencodeConsole, model: model) == expected,
+            "unexpected fields for \(model)"
+        )
     }
 
     // MARK: - OpenRouter

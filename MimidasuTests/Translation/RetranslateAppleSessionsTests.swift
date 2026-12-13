@@ -119,7 +119,7 @@ struct RetranslateAppleSessionsTests {
         let wait = Task {
             await sut.awaitEngine(for: .appleFast, target: "en", timeout: .seconds(5), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await pollUntil { sut.parkedWaiterCount == 1 }, "the wait has parked")
 
         sut.retranslateSessionArrived(kind: .appleFast, engine: LaneEchoEngine())
 
@@ -151,7 +151,7 @@ struct RetranslateAppleSessionsTests {
         let wait = Task {
             await sut.awaitEngine(for: .appleFast, target: "en", timeout: .seconds(10), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await pollUntil { sut.parkedWaiterCount == 1 }, "the wait has parked")
 
         wait.cancel()
 
@@ -196,7 +196,7 @@ struct RetranslateAppleSessionsTests {
         let wait = Task {
             await sut.awaitEngine(for: .appleFast, target: "en", timeout: .seconds(10), laneOwned: true)
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await pollUntil { sut.parkedWaiterCount == 1 }, "the wait has parked")
 
         sut.teardown()
 
@@ -240,7 +240,7 @@ struct RetranslateAppleSessionsTests {
                 for: .appleFast, target: "en", timeout: .seconds(5), laneOwned: false
             )
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await pollUntil { sut.parkedWaiterCount == 2 }, "both waits have parked")
 
         sut.cancelLaneWaiters()
 

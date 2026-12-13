@@ -19,108 +19,6 @@ struct TranslationQueueFallbackTests {
     private let sentenceText = "テスト"
     private let otherSentenceText = "こんにちは"
 
-    private func makeSentence(index: Int, text: String) -> Sentence {
-        Sentence(index: index, startS: 0, endS: 1, lang: "ja", text: text)
-    }
-
-    /// Deterministic prefixing mock that records each batch (mirrors the
-    /// private mock in `TranslationQueueTests`).
-    private final class EchoEngine: TranslationEngine, @unchecked Sendable {
-        let preferredBatchSize = 16
-        var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-        private let lock = NSLock()
-        private var batches: [[String]] = []
-        private let transform: @Sendable (String) async throws -> String
-
-        init(transform: @escaping @Sendable (String) async throws -> String = { text in "EN:\(text)" }) {
-            self.transform = transform
-        }
-
-        var recordedBatches: [[String]] {
-            lock.withLock { batches }
-        }
-
-        func translate(_ texts: [String]) async throws -> [String] {
-            lock.withLock { batches.append(texts) }
-            var output: [String] = []
-            for text in texts {
-                try await output.append(transform(text))
-            }
-            return output
-        }
-    }
-
-    /// Blocks inside `translate` until `release()` is called, so tests hold a
-    /// batch observably in flight instead of betting on a fixed sleep. Fires
-    /// one retry report on entry when `firesRetry` is set, and throws `error`
-    /// (when provided) after release.
-    private final class GatedEngine: TranslationEngine, @unchecked Sendable {
-        let preferredBatchSize = 16
-        var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-        private let lock = NSLock()
-        private var released = false
-        private var releaseContinuation: CheckedContinuation<Void, Never>?
-        private let firesRetry: Bool
-        private let error: (any Error)?
-
-        init(firesRetry: Bool = false, error: (any Error)? = nil) {
-            self.firesRetry = firesRetry
-            self.error = error
-        }
-
-        func translate(_ texts: [String]) async throws -> [String] {
-            if firesRetry {
-                onRetry?(RetryProgress(stage: .batchRetry, attemptsLeft: 2))
-            }
-            await withCheckedContinuation { continuation in
-                lock.withLock {
-                    if released {
-                        continuation.resume()
-                    } else {
-                        releaseContinuation = continuation
-                    }
-                }
-            }
-            if let error {
-                throw error
-            }
-            return texts.map { text in "EN:\(text)" }
-        }
-
-        func release() {
-            lock.withLock {
-                released = true
-                releaseContinuation?.resume()
-                releaseContinuation = nil
-            }
-        }
-    }
-
-    /// Records statuses; results land in a plain array.
-    private final class Sink: @unchecked Sendable {
-        private let lock = NSLock()
-        private var statusLog: [TranslationStatus] = []
-        private var resultLog: [Int] = []
-
-        func record(status: TranslationStatus) {
-            lock.withLock { statusLog.append(status) }
-        }
-
-        func record(result index: Int) {
-            lock.withLock { resultLog.append(index) }
-        }
-
-        var statuses: [TranslationStatus] {
-            lock.withLock { statusLog }
-        }
-
-        var results: [Int] {
-            lock.withLock { resultLog }
-        }
-    }
-
     // MARK: - Fallback re-entry preserves pending + cache
 
     /// The fallback flow at the queue level: a dead external run exits
@@ -129,10 +27,10 @@ struct TranslationQueueFallbackTests {
     /// serves repeats without touching the engine again.
     @Test("fallback re-entry replays pending and seeds the cache")
     func fallbackReentryReplaysPendingAndSeedsCache() async {
-        let dead = EchoEngine(transform: { _ in throw RuntimeError("dead engine") })
-        let replacement = EchoEngine()
+        let dead = EchoTranslationEngine(transform: { _ in throw RuntimeError("dead engine") })
+        let replacement = EchoTranslationEngine()
         let queue = TranslationQueue()
-        let sink = Sink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, _ in sink.record(result: index) },
             status: { status in sink.record(status: status) }
@@ -151,22 +49,22 @@ struct TranslationQueueFallbackTests {
             },
             "the dead engine publishes .unavailable"
         )
-        #expect(sink.results.isEmpty, "the dead run must not deliver")
+        #expect(sink.resultIndexes.isEmpty, "the dead run must not deliver")
 
         let replacementWorker = Task { await queue.run(with: replacement) }
         #expect(
-            await pollUntil(timeout: 5) { sink.results.count == 2 },
+            await pollUntil(timeout: 5) { sink.resultIndexes.count == 2 },
             "the replacement run replays both pending sentences"
         )
 
-        #expect(sink.results == [0, 1], "the surviving pending must replay in order")
+        #expect(sink.resultIndexes == [0, 1], "the surviving pending must replay in order")
         #expect(queue.status == .ready)
         #expect(replacement.recordedBatches.count == 1, "a burst replays as one batch")
 
         // Cache seeded by the replacement run: a repeat posts synchronously
         // and never reaches the engine again.
         queue.enqueue(makeSentence(index: 5, text: sentenceText))
-        #expect(sink.results == [0, 1, 5])
+        #expect(sink.resultIndexes == [0, 1, 5])
         #expect(replacement.recordedBatches.count == 1)
 
         replacementWorker.cancel()
@@ -181,14 +79,14 @@ struct TranslationQueueFallbackTests {
     @Test("a stale run's failure nudges the parked newer run to replay")
     func staleRunFailureNudgesParkedNewerRunToReplay() async {
         let queue = TranslationQueue()
-        let sink = Sink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, _ in sink.record(result: index) },
             status: { status in sink.record(status: status) }
         )
 
         // Worker A takes the sentence into an in-flight batch and stays there.
-        let dead = GatedEngine(error: TranslationEngineError.network)
+        let dead = GatedTranslationEngine(releaseError: TranslationEngineError.network)
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let deadWorker = Task { await queue.run(with: dead) }
         #expect(
@@ -198,17 +96,17 @@ struct TranslationQueueFallbackTests {
 
         // Worker B replaces A (bumps the generation) and parks with nothing
         // pending, since A still holds the batch.
-        let replacement = EchoEngine()
+        let replacement = EchoTranslationEngine()
         let liveWorker = Task { await queue.run(with: replacement) }
         #expect(
             await pollUntil(timeout: 5) { queue.status == .ready },
             "worker B parks after publishing .ready"
         )
 
-        dead.release()
+        dead.openGate()
 
         #expect(
-            await pollUntil(timeout: 5) { sink.results == [0] },
+            await pollUntil(timeout: 5) { sink.resultIndexes == [0] },
             "the stale run's re-queued batch replays on the newer run"
         )
         #expect(replacement.recordedBatches.count == 1, "the newer run replays the batch once")
@@ -224,7 +122,7 @@ struct TranslationQueueFallbackTests {
     @Test("an engine cancelled mid-batch requeues its batch")
     func cancelledMidBatchRequeues() async {
         let queue = TranslationQueue()
-        let sink = Sink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, _ in sink.record(result: index) },
             status: { status in sink.record(status: status) }
@@ -235,10 +133,10 @@ struct TranslationQueueFallbackTests {
         // Sleeps only long enough to be observably in-flight: cancellation
         // must interrupt it, so a lost propagation fails in ~2 s instead of
         // stalling the suite.
-        let sleeper = EchoEngine { _ in
+        let sleeper = EchoTranslationEngine(transform: { _ in
             try await Task.sleep(for: .seconds(2))
             return "unreachable"
-        }
+        })
         let worker = Task { await queue.run(with: sleeper) }
         #expect(
             await pollUntil(timeout: 5) { queue.status == .translating },
@@ -249,18 +147,18 @@ struct TranslationQueueFallbackTests {
         await worker.value
 
         #expect(queue.status == .idle)
-        #expect(sink.results.isEmpty)
+        #expect(sink.resultIndexes.isEmpty)
         let drained = await queue.drain(timeout: 0.05)
         #expect(!drained, "the cancelled batch must be re-queued, not lost")
 
         // The replay: a fresh run translates the surviving batch.
-        let replacement = EchoEngine()
+        let replacement = EchoTranslationEngine()
         let replacementWorker = Task { await queue.run(with: replacement) }
         #expect(
-            await pollUntil(timeout: 5) { sink.results.count == 1 },
+            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
             "the replacement run replays the re-queued batch"
         )
-        #expect(sink.results == [0])
+        #expect(sink.resultIndexes == [0])
 
         replacementWorker.cancel()
     }
@@ -274,12 +172,12 @@ struct TranslationQueueFallbackTests {
     @Test("noteRetry renders translating → retrying → ready with footer copy")
     func noteRetrySurfacesBetweenTranslatingAndReady() async {
         let queue = TranslationQueue()
-        let sink = Sink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, _ in sink.record(result: index) },
             status: { status in sink.record(status: status) }
         )
-        let engine = GatedEngine(firesRetry: true)
+        let engine = GatedTranslationEngine(firesRetryOnEntry: true)
         engine.onRetry = { progress in
             Task { @MainActor in queue.noteRetry(progress) }
         }
@@ -292,14 +190,14 @@ struct TranslationQueueFallbackTests {
             },
             "the retry report surfaces while the batch is still in flight"
         )
-        engine.release()
+        engine.openGate()
         #expect(
-            await pollUntil(timeout: 5) { sink.results.count == 1 },
+            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
             "the released batch delivers"
         )
         worker.cancel()
 
-        #expect(sink.results == [0])
+        #expect(sink.resultIndexes == [0])
         #expect(sink.statuses == [.ready, .translating, .retrying("External translation failed, 2 retries left"), .ready])
     }
 
@@ -309,7 +207,7 @@ struct TranslationQueueFallbackTests {
     func staleNoteRetryCannotClobberUnavailable() async {
         let queue = TranslationQueue()
         queue.setHandlers(result: { _, _ in }, status: { _ in })
-        let engine = EchoEngine(transform: { _ in throw RuntimeError("dead") })
+        let engine = EchoTranslationEngine(transform: { _ in throw RuntimeError("dead") })
 
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let worker = Task { await queue.run(with: engine) }
@@ -338,17 +236,17 @@ struct TranslationQueueFallbackTests {
     @Test("a stale noteRetry cannot clobber .ready")
     func staleNoteRetryCannotClobberReady() async {
         let queue = TranslationQueue()
-        let sink = Sink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, _ in sink.record(result: index) },
             status: { status in sink.record(status: status) }
         )
-        let engine = EchoEngine()
+        let engine = EchoTranslationEngine()
 
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let worker = Task { await queue.run(with: engine) }
         #expect(
-            await pollUntil(timeout: 5) { sink.results.count == 1 },
+            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
             "the batch delivers and settles at .ready"
         )
         #expect(queue.status == .ready)

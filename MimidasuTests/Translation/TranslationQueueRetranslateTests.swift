@@ -1,6 +1,5 @@
 import Foundation
 @testable import Mimidasu
-import Synchronization
 import Testing
 
 /// Tests `TranslationQueue.retranslate(_:)` — the transcript row's manual
@@ -9,8 +8,7 @@ import Testing
 /// covers the two queue-side conditions that retry correctness rests on: a
 /// short engine response fails the batch instead of stranding its ids, and
 /// `resetForNewSession()` drops a backlog the retry guard would otherwise
-/// inherit across a session. Self-contained doubles, mirroring
-/// `TranslationQueueTests`' hermetic style.
+/// inherit across a session. The shared doubles keep the suite hermetic.
 @MainActor
 @Suite("TranslationQueue retranslate")
 struct TranslationQueueRetranslateTests {
@@ -19,22 +17,11 @@ struct TranslationQueueRetranslateTests {
 
     private let sentenceText = "テスト"
     private let otherSentenceText = "こんにちは"
-    private let resultTimeout: TimeInterval = 5
-    /// How long to let a *duplicate* batch appear before concluding it never
-    /// will. Polling for a negative has to wait out the window; polling for a
-    /// positive returns the moment it holds.
-    private let settleTimeout: TimeInterval = 0.4
 
     // MARK: - Helpers
 
-    private func makeSentence(index: Int, text: String) -> Sentence {
-        Sentence(index: index, startS: 0, endS: 1, lang: "ja", text: text)
-    }
-
-    private func makeEchoEngine() -> MockRetranslateEngine {
-        MockRetranslateEngine { texts in
-            texts.map { text in "EN:\(text)" }
-        }
+    private func makeEchoEngine() -> EchoTranslationEngine {
+        EchoTranslationEngine()
     }
 
     // MARK: - Cache bypass
@@ -46,7 +33,7 @@ struct TranslationQueueRetranslateTests {
     func retranslateBypassesCacheAndRerunsEngine() async {
         let engine = makeEchoEngine()
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         await confirmation("results delivered", expectedCount: 2) { delivered in
             queue.setHandlers(
                 result: { index, translation in
@@ -83,10 +70,10 @@ struct TranslationQueueRetranslateTests {
     /// exactly one flight and one result.
     @Test("retranslate drops a pending copy so a failed sentence cannot fly twice")
     func retranslateDeduplicatesPendingCopy() async {
-        let failing = MockRetranslateEngine { _ in throw TranslationEngineError.network }
+        let failing = EchoTranslationEngine(handler: { _ in throw TranslationEngineError.network })
         let echo = makeEchoEngine()
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         await confirmation("unavailable status") { failed in
             queue.setHandlers(
                 result: { index, translation in
@@ -139,16 +126,16 @@ struct TranslationQueueRetranslateTests {
     @Test("a stranded sentence with no worker is retryable, not awaiting")
     func strandedSentenceWithoutWorkerIsNotAwaiting() async {
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in sink.receive(index: index, translation: translation) },
             status: { status in sink.receive(status: status) }
         )
         let sentence = makeSentence(index: 0, text: sentenceText)
 
-        let worker = Task { await queue.run(with: MockRetranslateEngine { _ in
+        let worker = Task { await queue.run(with: EchoTranslationEngine(handler: { _ in
             throw TranslationEngineError.network
-        }) }
+        })) }
         queue.enqueue(sentence)
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -185,9 +172,9 @@ struct TranslationQueueRetranslateTests {
     /// the first result, append on the second).
     @Test("retranslate while the sentence is mid-flight is a no-op")
     func retranslateWhileMidFlightIsNoOp() async {
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         await confirmation("translation delivered") { delivered in
             queue.setHandlers(
                 result: { index, translation in
@@ -232,9 +219,9 @@ struct TranslationQueueRetranslateTests {
     /// the retry must no-op rather than move it or double-queue it.
     @Test("retranslate while queued behind a live worker is a no-op")
     func retranslateWhileQueuedBehindLiveWorkerIsNoOp() async {
-        let engine = GatedRetranslateEngine()
+        let engine = GatedTranslationEngine()
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         await confirmation("translations delivered", expectedCount: 2) { delivered in
             queue.setHandlers(
                 result: { index, translation in
@@ -292,10 +279,10 @@ struct TranslationQueueRetranslateTests {
     /// failed batch now — the whole batch re-queues and the index is released.
     @Test("a short engine response fails the batch instead of dropping sentences")
     func shortResponseFailsTheBatchAndRequeuesIt() async {
-        let shortAnswer = MockRetranslateEngine { _ in [] }
+        let shortAnswer = EchoTranslationEngine(handler: { _ in [] })
         let echo = makeEchoEngine()
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         await confirmation("the good run delivers the re-queued sentence") { delivered in
             queue.setHandlers(
                 result: { index, translation in
@@ -391,18 +378,18 @@ struct TranslationQueueRetranslateTests {
 
     /// A queue holding one sentence stranded in `pending` by a failed run —
     /// the state both halves of the session-boundary test start from.
-    private func strandedQueue() async -> (queue: TranslationQueue, sink: RetranslateSink) {
+    private func strandedQueue() async -> (queue: TranslationQueue, sink: TranslationQueueSink) {
         let queue = TranslationQueue()
-        let sink = RetranslateSink()
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in
                 sink.receive(index: index, translation: translation)
             },
             status: { status in sink.receive(status: status) }
         )
-        let failing = Task { await queue.run(with: MockRetranslateEngine { _ in
+        let failing = Task { await queue.run(with: EchoTranslationEngine(handler: { _ in
             throw TranslationEngineError.network
-        }) }
+        })) }
         defer { failing.cancel() }
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         #expect(
@@ -415,111 +402,5 @@ struct TranslationQueueRetranslateTests {
             "the sentence is stranded in pending by the failure"
         )
         return (queue, sink)
-    }
-}
-
-/// Engine whose `translate` blocks until the gate opens: lets tests hold a
-/// batch mid-flight to exercise retry idempotency. `Mutex` guards the state
-/// because `translate` runs off the main actor.
-///
-/// Waiters are queued in a list behind a one-way `open` flag rather than held
-/// in a single slot, so a second `openGate()` has nothing left to resume (a
-/// double resume is a continuation-misuse crash) and a second concurrent
-/// `translate` cannot orphan the first.
-private struct GatedEngineState {
-    var open = false
-    var entered = false
-    var batches: [[String]] = []
-    var waiters: [CheckedContinuation<Void, Never>] = []
-}
-
-private final class GatedRetranslateEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize: Int
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let state = Mutex(GatedEngineState())
-
-    init() {
-        preferredBatchSize = 16
-    }
-
-    var isEntered: Bool {
-        state.withLock { gateState in gateState.entered }
-    }
-
-    var recordedBatches: [[String]] {
-        state.withLock { gateState in gateState.batches }
-    }
-
-    /// Releases every suspended `translate`, and any that arrives later.
-    /// Repeat calls are no-ops.
-    func openGate() {
-        let parked = state.withLock { gateState -> [CheckedContinuation<Void, Never>] in
-            gateState.open = true
-            let parked = gateState.waiters
-            gateState.waiters.removeAll()
-            return parked
-        }
-        for waiter in parked {
-            waiter.resume()
-        }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { gateState in
-            gateState.batches.append(texts)
-            gateState.entered = true
-        }
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { gateState -> CheckedContinuation<Void, Never>? in
-                guard !gateState.open else { return continuation }
-                gateState.waiters.append(continuation)
-                return nil
-            }
-            immediate?.resume()
-        }
-        return texts.map { text in "EN:\(text)" }
-    }
-}
-
-/// Closure-backed `TranslationEngine` so the retry tests stay hermetic. The
-/// mutex guards the batch recording because `translate` runs off the main actor.
-private final class MockRetranslateEngine: TranslationEngine, @unchecked Sendable {
-    let preferredBatchSize: Int
-    var onRetry: (@Sendable (RetryProgress) -> Void)?
-
-    private let handler: @Sendable ([String]) async throws -> [String]
-    private let state = Mutex(MockRetranslateEngineState())
-
-    init(handler: @escaping @Sendable ([String]) async throws -> [String]) {
-        preferredBatchSize = 16
-        self.handler = handler
-    }
-
-    var recordedBatches: [[String]] {
-        state.withLock { mockState in mockState.batches }
-    }
-
-    func translate(_ texts: [String]) async throws -> [String] {
-        state.withLock { mockState in mockState.batches.append(texts) }
-        return try await handler(texts)
-    }
-}
-
-private struct MockRetranslateEngineState {
-    var batches: [[String]] = []
-}
-
-/// Records handler callbacks so the tests assert on real deliveries.
-private final class RetranslateSink {
-    private(set) var results: [(index: Int, translation: SentenceTranslation)] = []
-    private(set) var statuses: [TranslationStatus] = []
-
-    func receive(index: Int, translation: SentenceTranslation) {
-        results.append((index, translation))
-    }
-
-    func receive(status: TranslationStatus) {
-        statuses.append(status)
     }
 }
