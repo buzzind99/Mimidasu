@@ -476,12 +476,12 @@
       <header class="masthead" id="top">
         <p class="eyebrow">Mimidasu · Privacy</p>
         <h1>Mimidasu Privacy Policy</h1>
-        <p class="meta"><strong>Effective date: November 18, 2026</strong></p>
+        <p class="meta"><strong>Effective date: December 13, 2026</strong></p>
         <p class="lede">
           Mimidasu is a macOS application that transcribes Japanese system audio in real
-          time and translates it to English. It is designed so that your data stays on
-          your machine. This policy explains exactly what the app does and does not do
-          with your data.
+          time and translates it to a language you choose (English by default). It is
+          designed so that your data stays on your machine. This policy explains exactly
+          what the app does and does not do with your data.
         </p>
         <ul class="facts" aria-label="Summary">
           <li>No data collected</li>
@@ -546,7 +546,8 @@
             Transcription runs <strong>on your device</strong> using a local
             speech-recognition model. To make that possible, Mimidasu downloads a publicly
             available open model file from <strong>Hugging Face</strong>
-            (huggingface.co) on first launch. That download is a plain HTTPS file request
+            (huggingface.co) when you choose a model during first-run setup. That
+            download is a plain HTTPS file request
             for the model file only — it contains no audio, transcripts, or identifiers in
             the request payload. Like any HTTPS download, standard network-level metadata
             (such as your IP address) is visible to Hugging Face and its content-delivery
@@ -675,8 +676,15 @@
           <p>All storage is local to your Mac:</p>
           <ul>
             <li>
-              <strong>Session transcripts and exports</strong> are files you create and
-              control through the standard save/export dialogs.
+              <strong>Session transcripts and exports</strong> — finalized sessions are
+              stored locally in the app's on-device archive in Application Support so you
+              can reopen them in Recent/Saved; sessions with no transcribed sentences are
+              not archived. Exports are files you create and control through the standard
+              save/export dialogs.
+            </li>
+            <li>
+              <strong>Starred words (Favorites)</strong> — stored locally in Application
+              Support (favorites database) on your Mac only.
             </li>
             <li>
               <strong>Settings and preferences</strong> are stored in the app's local
@@ -754,7 +762,7 @@
           <a href="https://github.com/buzzind99/Mimidasu/blob/main/PRIVACY_POLICY.md"
             >PRIVACY_POLICY.md</a
           >
-          in the Mimidasu repository. Effective date: November 18, 2026.
+          in the Mimidasu repository. Effective date: December 13, 2026.
         </p>
         <p>
           This page is self-contained — no scripts, fonts, or images are loaded from any

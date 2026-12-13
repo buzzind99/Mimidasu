@@ -1,11 +1,11 @@
 # Mimidasu Privacy Policy
 
-**Effective date: November 18, 2026**
+**Effective date: December 13, 2026**
 
 Mimidasu is a macOS application that transcribes Japanese system audio in real
-time and translates it to English. It is designed so that your data stays
-on your machine. This policy explains exactly what the app does and does
-not do with your data.
+time and translates it to a language you choose (English by default). It is
+designed so that your data stays on your machine. This policy explains exactly
+what the app does and does not do with your data.
 
 **Short version: Mimidasu collects no data. Nothing about you, your audio, or
 your transcripts is ever sent to the developer — there are no servers, no
@@ -28,9 +28,10 @@ app memory for the purpose of live transcription:
 
 Transcription runs **on your device** using a local speech-recognition
 model. To make that possible, Mimidasu downloads a publicly available open
-model file from **Hugging Face** (huggingface.co) on first launch. That
-download is a plain HTTPS file request for the model file only — it contains
-no audio, transcripts, or identifiers in the request payload. Like any HTTPS
+model file from **Hugging Face** (huggingface.co) when you choose a model
+during first-run setup. That download is a plain HTTPS file request for the
+model file only — it contains no audio, transcripts, or identifiers in the
+request payload. Like any HTTPS
 download, standard network-level metadata (such as your IP address) is
 visible to Hugging Face and its content-delivery network during the transfer.
 The download is verified against a pinned checksum before use.
@@ -68,8 +69,13 @@ The download is verified against a pinned checksum before use.
 
 All storage is local to your Mac:
 
-- **Session transcripts and exports** are files you create and control
-  through the standard save/export dialogs.
+- **Session transcripts and exports** — finalized sessions are stored
+  locally in the app's on-device archive in Application Support so you can
+  reopen them in Recent/Saved; sessions with no transcribed sentences are
+  not archived. Exports are files you create and control through the
+  standard save/export dialogs.
+- **Starred words (Favorites)** — stored locally in Application Support
+  (favorites database) on your Mac only.
 - **Settings and preferences** are stored in the app's local preferences.
 - **API keys** for optional cloud providers are stored in your Keychain.
 - **The downloaded ASR model and its checksum record** are cached in the
