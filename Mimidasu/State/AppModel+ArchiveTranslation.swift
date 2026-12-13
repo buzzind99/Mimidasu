@@ -129,11 +129,11 @@ extension AppModel {
         engine: RetranslateEngine, lang: String, sessionID: Int64,
         presenter: ArchiveDisclosurePresenter
     ) {
-        guard !archiveTranslationJob.isBusy, providerAwaitingDisclosure == nil else {
+        guard !archiveTranslationJob.isBusy, translationSession.providerAwaitingDisclosure == nil else {
             return
         }
         if let provider = engine.provider {
-            providerAwaitingDisclosure = .archiveTranslation(
+            translationSession.providerAwaitingDisclosure = .archiveTranslation(
                 provider, lang: lang, session: sessionID, presenter: presenter
             )
         } else {
@@ -200,8 +200,8 @@ extension AppModel {
     /// The archive window's close declines only the intents its own rows
     /// staged; a main-window intent stays for its sheet.
     func declineArchiveWindowDisclosure() {
-        if case .archiveTranslation(_, _, _, .archiveWindow) = providerAwaitingDisclosure {
-            declineCloudDisclosure()
+        if case .archiveTranslation(_, _, _, .archiveWindow) = translationSession.providerAwaitingDisclosure {
+            translationSession.declineDisclosure()
         }
     }
 

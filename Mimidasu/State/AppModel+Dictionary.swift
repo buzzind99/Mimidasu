@@ -4,11 +4,10 @@ import Foundation
 // `TapLookupSession`, the artifact preparation that gates a session start, and
 // the starred words behind every dictionary header.
 //
-// Taps, dismissal, fallback selection, and pager steps forward to `tapLookup`,
-// the one owner of lookup state. `lookupPresentation` is the pinned content
-// both hosts render; `lookupAnchor` is the popover's ownership, separate so a
-// pager step or a promotion never invalidates a reader that only needs the
-// anchor. No host keeps a second copy.
+// Callers reach `tapLookup` directly for presentation, anchor, dismissal,
+// and pager steps — it is the one owner of lookup state. Only the tap entry
+// point and the fallback-pill selection stay here, because they derive the
+// favorites identity the session needs. No host keeps a second copy.
 //
 // **Seam rule:** a feature file that outgrows 600 **code** lines splits at the
 // next feature boundary — never mid-feature, never because it grew more
@@ -16,47 +15,17 @@ import Foundation
 
 extension AppModel {
 
-    // MARK: - Presentation
-
-    /// The pinned lookup both dictionary hosts read: content and paged entry
-    /// index. The session owns it; this is a read-only view.
-    var lookupPresentation: LookupPresentation? {
-        tapLookup.presentation
-    }
-
-    /// The surface the dictionary popover is up from — a transcript word or
-    /// the live strip; nil while it is dismissed. Paging and fallback
-    /// promotion never write it.
-    var lookupAnchor: LookupAnchor? {
-        tapLookup.anchor
-    }
-
-    /// The popover item `anchor` presents, or nil when the popover is down or
-    /// another anchor owns it.
-    func lookupPopoverItem(for anchor: LookupAnchor) -> LookupPresentation? {
-        tapLookup.popoverItem(for: anchor)
-    }
-
     // MARK: - Tap entry point
 
     /// UI entry for a dictionary tap: forwards the tap-time request and the
     /// favorites snapshot to the session, which owns generation, resolution,
-    /// and landing. The returned task lets callers await the landing.
+    /// and landing. The returned task lets callers await the landing. The
+    /// favorites identity is derived here so no tap site re-derives it.
     @discardableResult
     func handleLookupTap(
         _ request: TapLookupRequest, anchor: LookupAnchor
     ) -> Task<Void, Never> {
         tapLookup.tap(request, anchor: anchor, favorites: favorites.snapshot.identity)
-    }
-
-    // MARK: - Popover lifecycle
-
-    /// The popover's set-nil path (dismiss, Escape): the session clears the
-    /// anchor only when the dismissing surface owns it, so a stale binding
-    /// from a virtualized-off-screen row cannot clobber a newer selection.
-    /// Pinned state persists.
-    func dismissLookupPopover(from anchor: LookupAnchor) {
-        tapLookup.dismissPopover(from: anchor)
     }
 
     // MARK: - Fallback pills
@@ -65,18 +34,10 @@ extension AppModel {
     /// "related:" suggestion on a not-found one: the session switches the
     /// display to that result as found, recomputes the pill row from the
     /// retained results, re-promotes favorites, resets the pager, and keeps
-    /// the current anchor. No new query runs.
+    /// the current anchor. No new query runs. Like the tap entry point, the
+    /// favorites identity is derived here, once.
     func selectAlsoPill(_ result: LookupResult) {
         tapLookup.selectFallback(result, favorites: favorites.snapshot.identity)
-    }
-
-    // MARK: - Entry pager
-
-    /// Turns the `◀ i/N ▶` pager to `index` (clamped by the session):
-    /// popover and pinned card page together. A not-found pin has no
-    /// entries; the pager is inert.
-    func stepLookupEntry(to index: Int) {
-        tapLookup.stepEntry(to: index)
     }
 }
 
@@ -135,7 +96,7 @@ extension AppModel {
     ///
     /// **Both artifacts, unconditionally.** Deciding here whether a build is
     /// needed is what broke it: the natural gate is "does the file resolve",
-    /// but `resolveJMDict()` answers "does the file exist", not "is the file
+    /// but resolution answers "does the file exist", not "is the file
     /// usable". A database promoted before the gloss index existed resolves, so
     /// it short-circuited every prepare, so the adoption verdict was never
     /// reached, so the index-less database was adopted forever — and with the

@@ -89,7 +89,7 @@ extension AppModel {
     /// composition's one reporting path for it (the writer's failure callback
     /// and the lost finalize both route here).
     func latchArchiveWriteFailure(body: String) {
-        liveRecording.latchFailure()
+        liveRecording.status.latch()
         postArchiveWriteWarning(body: body)
     }
 
@@ -145,8 +145,8 @@ extension AppModel {
         guard pane.openSession(id: id) else { return false }
         // The main window's sheet is leaving the pane with the previous
         // archive; the archive window's own intents and other kinds stay.
-        if case .archiveTranslation(_, _, _, .mainWindow) = providerAwaitingDisclosure {
-            providerAwaitingDisclosure = nil
+        if case .archiveTranslation(_, _, _, .mainWindow) = translationSession.providerAwaitingDisclosure {
+            translationSession.providerAwaitingDisclosure = nil
         }
         // The transcript swapped under the pane: the dictionary anchors and
         // any in-flight lookup belong to the previous rows.
@@ -169,8 +169,8 @@ extension AppModel {
     /// archive-translation pick clear with the archive.
     func closeArchive() {
         guard pane.openSessionID != nil else { return }
-        if case .archiveTranslation(_, _, _, .mainWindow) = providerAwaitingDisclosure {
-            providerAwaitingDisclosure = nil
+        if case .archiveTranslation(_, _, _, .mainWindow) = translationSession.providerAwaitingDisclosure {
+            translationSession.providerAwaitingDisclosure = nil
         }
         pane.closeSession()
         // The pane emptied: anchors and in-flight lookups belong to the

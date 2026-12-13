@@ -55,13 +55,6 @@ final class ToastCenter {
         case yellowPersistent
         case redPersistent
         case info
-
-        var autoDismisses: Bool {
-            switch self {
-            case .yellowAuto: true
-            case .yellowPersistent, .redPersistent, .info: false
-            }
-        }
     }
 
     /// A card's progress payload (the bulk job's done/total sentences).

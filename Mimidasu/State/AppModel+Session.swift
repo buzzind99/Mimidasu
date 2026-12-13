@@ -84,7 +84,7 @@ extension AppModel {
     private func reportBeginFailure(_ error: any Error, isDictionary: Bool) {
         // Nothing the session queued will be finalized on this path, so the
         // live write window closes with the failed bring-up.
-        liveRecording.closeWindow()
+        liveRecording.status.closeWindow()
         // A raced teardown (quit-time shutdown, or a stop during start) already
         // moved the phase off `.starting` and cleared the toasts: a failure
         // landing after it must not resurrect a failed phase or repost over
@@ -136,7 +136,7 @@ extension AppModel {
             // row, so an append queued by the flush would create a fresh
             // `recording` row nothing finalizes; a cancelled bring-up's last
             // flushed sentence is dropped rather than risk that orphan row.
-            liveRecording.closeWindow()
+            liveRecording.status.closeWindow()
             await sessionController.stop()
             // The wind-back lands **after** the teardown: a session left in
             // `.stopping` would keep the stop confirmation, the sidebar title,
@@ -158,10 +158,10 @@ extension AppModel {
         // Activate translation: an external provider's worker is spawned
         // directly; Apple goes through the hidden `.translationTask` host
         // (prompting for the language pack the first time). Invalidate the
-        // config first (mirroring retryTranslation) so SwiftUI reliably
-        // re-fires the task even if a config survived.
+        // config first (mirroring the retry) so SwiftUI reliably re-fires
+        // the task even if a config survived.
         translationQueue.resetForRetry()
-        activateTranslation()
+        translationSession.activate()
 
         sessionController.startTimers()
         // The silence watchdog starts counting now, not at capture start: a
@@ -363,7 +363,7 @@ extension AppModel {
     /// The translation config is deliberately left alive: once drained, the
     /// worker is suspended harmlessly, and keeping the config non-nil lets
     /// `beginSession` restart via the reliable invalidate + reassign path
-    /// (same as `retryTranslation`). Nil-ing here and reassigning an
+    /// (same as the coordinator's retry). Nil-ing here and reassigning an
     /// identical config on start is a path SwiftUI's `.translationTask`
     /// does not reliably re-fire on. Internal: driven by `stop()` and from
     /// the quit-time teardown below.
@@ -588,5 +588,20 @@ extension AppModel {
             }
         }
         return true
+    }
+}
+
+/// The model rows' shared reads: both the Settings and onboarding rows ask
+/// whether a choice resolved to a file and whether it is the selected one,
+/// in exactly these terms.
+extension AppModel {
+    /// The verified file for `choice`, or nil while it is missing.
+    func resolvedModelURL(for choice: ASRModelChoice) -> URL? {
+        modelAvailability[choice]
+    }
+
+    /// Whether `choice` is the selected model.
+    func isModelSelected(_ choice: ASRModelChoice) -> Bool {
+        asrModelSettings.selected == choice
     }
 }

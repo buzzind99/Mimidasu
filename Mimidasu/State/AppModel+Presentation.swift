@@ -44,21 +44,25 @@ extension AppModel {
 
     /// Shared by the ⌘⇧C command and the export menu.
     func copyTranscript() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(exportText(), forType: .string)
+        copyToPasteboard(exportText())
     }
 
     /// Backs the sidebar cursor-mode `.copy` behavior.
     func copySnippet(_ text: String) {
+        copyToPasteboard(text)
+        notices.post(message: "Text copied")
+    }
+
+    /// The one pasteboard write: replace the contents with `text`.
+    private func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        notices.post(message: "Text copied")
     }
 
     func export(format: SessionExporter.Format) throws -> Data {
         switch format {
         case .txt:
-            return Data(SessionExporter.plainText(entries: pane.entries).utf8)
+            return Data(exportText().utf8)
         case .srt:
             return Data(SessionExporter.subtitles(entries: pane.entries, format: .srt).utf8)
         case .vtt:
@@ -92,7 +96,7 @@ extension AppModel {
         }
         return SessionMetadata(
             startedAt: summary.startedAt,
-            sourceLang: "ja",
+            sourceLang: TargetLanguage.japaneseCode,
             targetLang: summary.targetLang,
             model: summary.model,
             chunkMS: summary.chunkMS ?? 160
@@ -131,12 +135,13 @@ extension AppModel {
     /// Deep link into the Privacy & Security pane that owns Mimidasu's
     /// system-audio recording permission (the "Screen & System Audio
     /// Recording" list).
-    private static let audioPrivacySettingsURL = URL(
+    private static let audioPrivacySettingsURL: URL? = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-    )!
+    )
 
     private func openAudioPrivacySettings() {
-        NSWorkspace.shared.open(Self.audioPrivacySettingsURL)
+        guard let url = Self.audioPrivacySettingsURL else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// The `capture.lost` red card with the Restart-capture fix action;

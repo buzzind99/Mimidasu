@@ -103,11 +103,6 @@ final class AppModel {
         setHUDVisible(!hudVisible)
     }
 
-    /// Shows the translation-only companion overlay.
-    func showTranslationOverlay() {
-        setTranslationOverlayVisible(true)
-    }
-
     /// Hides the translation-only companion overlay.
     func hideTranslationOverlay() {
         setTranslationOverlayVisible(false)
@@ -313,17 +308,14 @@ final class AppModel {
 
     /// The live translation session — engine attach, manual retry, the
     /// one-way Apple fallback latch, the high-fidelity probe, and the
-    /// provider-selection machinery — behind the forwarding façade in the
-    /// translation surface. Test seam: session control goes through that
-    /// façade, while the Apple session panel hands sessions to the
-    /// coordinator directly.
+    /// provider-selection machinery. Exposed directly: callers (views,
+    /// session control, the Apple session panel) use the coordinator, not
+    /// a forwarding layer on the model.
     let translationSession: TranslationSessionCoordinator
 
     /// The re-translate lane — route resolution, dedicated Apple sessions,
-    /// marker sets, and the serialized runner — behind the forwarding
-    /// façade in the translation surface. Test seam: session control goes
-    /// through that façade, while the settings card and the Apple session
-    /// panel call the coordinator directly.
+    /// marker sets, and the serialized runner. Exposed directly, like the
+    /// live session above.
     let retranslate: RetranslateCoordinator
 
     /// The refresh spawned by the most recent `selectModel` (tracked so
@@ -549,7 +541,7 @@ final class AppModel {
             // Archive persistence is per session too: a previous session's
             // write latch must not disable this one, and the writer must
             // forget the previous row before this session's first append.
-            liveRecording.begin()
+            liveRecording.status.begin()
             // Dictionary state is per session too; a new session starts clean.
             tapLookup.clear()
         }
@@ -620,25 +612,6 @@ final class AppModel {
             tone: .warning
         )
     }
-
-    // MARK: - Model / app discovery
-
-    // The availability refresh lives in the model-selection surface.
-
-    // MARK: - Model selection
-
-    // Switching the active ASR model and adopting a downloaded model live in
-    // the model-selection surface.
-
-    // MARK: - Dictionary preparation
-
-    // The first-launch dictionary kick-off and the session-start gate live in
-    // the dictionary surface.
-
-    // MARK: - Session control
-
-    // Starting a session and bringing it up to `.running` live in the
-    // session surface.
 
     /// Restarts the capture stream mid-session — the `capture.lost` toast's
     /// fix action. Guarded on `.sourceLost`: a

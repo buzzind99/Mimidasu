@@ -1,18 +1,15 @@
 import Translation
 
-// The translation surface of `AppModel`: the live translation session and the
-// re-translate lane, both reached through their coordinators.
+// The translation surface of `AppModel`: the port conformance below, the
+// landing seam, and the archive-disclosure count. The coordinators
+// (`translationSession`, `retranslate`) are exposed directly — callers use
+// them, not a forwarding layer here. The app model keeps phase, toasts,
+// and the composed transcript pane; the coordinator reaches them through
+// `TranslationSessionPort`.
 //
 // **Seam rule:** a feature file that outgrows 600 **code** lines splits at the
 // next feature boundary — never mid-feature, never because it grew more
 // documentation.
-
-// Translation-engine façade of `AppModel`: forwarding accessors over
-// `TranslationSessionCoordinator`, which owns the attach ritual, the
-// manual retry, the one-way Apple fallback latch, the high-fidelity probe,
-// and the provider-selection machinery. The app model keeps phase, toasts,
-// and the composed transcript pane; the coordinator reaches them through
-// `TranslationSessionPort`.
 
 extension AppModel: TranslationSessionPort {
     // `phase` and `toasts` are stored on `AppModel`; the landing below is
@@ -91,111 +88,33 @@ extension AppModel: TranslationSessionPort {
     }
 }
 
-// MARK: - Forwarded state
+// MARK: - Shared reads
 
 extension AppModel {
-    var translationConfig: TranslationSession.Configuration? {
-        get { translationSession.translationConfig }
-        set { translationSession.translationConfig = newValue }
+    /// Translated entries only; finalized-but-untranslated sentences never
+    /// enter the overlay surfaces (each row's text lands with its
+    /// translation). Reads the landing-inclusive rows: a landing changes
+    /// these surfaces' output without changing the transcript's structure.
+    var translatedEntries: [SessionEntry] {
+        pane.entriesIncludingLandings.filter { entry in entry.joinedTranslations != nil }
     }
 
-    /// The one live-translation runtime truth, read-only by intent: every
-    /// mutation happens inside `TranslationSessionCoordinator`.
-    var translationRuntime: TranslationRuntime {
-        translationSession.runtime
-    }
-
-    /// The queue's published status — the sidebar pill, footer, and failure
-    /// cards read it here rather than through `translationRuntime`, whose
-    /// value the transcript also reads.
-    var translationStatus: TranslationStatus {
-        translationSession.translationStatus
-    }
-
-    var appleHighFidelityProbe: (installed: Bool, targetCode: String?) {
-        get { translationSession.appleHighFidelityProbe }
-        set { translationSession.appleHighFidelityProbe = newValue }
-    }
-
-    var providerAwaitingDisclosure: PendingCloudDisclosure? {
-        get { translationSession.providerAwaitingDisclosure }
-        set { translationSession.providerAwaitingDisclosure = newValue }
-    }
-
-    /// High fidelity for the pair the labels display (see
-    /// `TranslationSessionCoordinator.appleHighFidelity`).
-    var appleHighFidelity: Bool {
-        translationSession.appleHighFidelity
-    }
-
-    /// The spawned external-engine worker (`queue.run(with:)`); Apple runs
-    /// belong to SwiftUI's `.translationTask` instead. Get-only by intent:
-    /// the worker lifecycle (attach in `activate`, park in `sessionDidEnd`)
-    /// stays inside the coordinator; outsiders only read or cancel the
-    /// current task. Non-observed seam (`@ObservationIgnored` storage) —
-    /// views read `translationRuntime` instead. The probe's supersede token
-    /// lives inside `AppleTierAvailability`; no facade reaches it.
-    var translationWorker: Task<Void, Never>? {
-        translationSession.translationWorker
-    }
-}
-
-// MARK: - Forwarded commands
-
-extension AppModel {
-    /// Retry after a translation failure (the toast's Reconnect action).
-    func retryTranslation() {
-        translationSession.retry()
-    }
-
-    /// Attaches the selected provider's engine to the queue — on session
-    /// start, on `retryTranslation`, and on a live provider change.
-    func activateTranslation() {
-        translationSession.activate()
-    }
-
-    /// Applies a provider selection change while a session is live.
-    func translationProviderDidChange() {
-        translationSession.providerDidChange()
-    }
-
-    /// Marks a new provider-row click and returns its token, so an earlier
-    /// in-flight key probe cannot stage a selection the user superseded.
-    @discardableResult
-    func noteTranslationProviderIntent() -> Int {
-        translationSession.noteProviderIntent()
-    }
-
-    /// Verifies a provider's stored key, then applies the selection on
-    /// success. `intent` is the token captured synchronously by the click.
-    func verifyAndSelectTranslationProvider(
-        _ provider: TranslationProvider, intent: Int? = nil
-    ) async -> ProviderVerificationOutcome {
-        await translationSession.verifyAndSelect(provider, intent: intent)
-    }
-
-    /// Probes a draft model without persisting it, selecting its provider,
-    /// or re-attaching an engine. Returns whether the model verified.
-    func verifyModel(_ draft: String, for provider: TranslationProvider) async -> Bool {
-        await translationSession.verifyModel(draft, for: provider)
-    }
-
-    /// Confirms the cloud disclosure for the sheet the user read.
-    func confirmCloudDisclosure(_ presented: PendingCloudDisclosure) {
-        translationSession.confirmDisclosure(presented)
-    }
-
-    /// Declines the pending cloud disclosure: nothing is recorded.
-    func declineCloudDisclosure() {
-        translationSession.declineDisclosure()
-    }
-
-    /// Lands a queue status on the coordinator: it reconciles the
-    /// translation toasts and drives the latched Apple fallback. Test seam —
-    /// production now calls `handleStatus` directly from the queue's status
-    /// callback; this method remains so tests can drive status landing from
-    /// outside.
-    func handleTranslationStatus(_ status: TranslationStatus) {
-        translationSession.handleStatus(status)
+    /// The sentences a pending archive bulk run would send — the cloud
+    /// disclosure body's count line, read from the intent's own source:
+    /// the opened archive for a main-window intent, the pending session's
+    /// summary for an archive-window intent. Nil for the settings intents
+    /// (their copy carries no count) and when the source is gone.
+    func cloudDisclosureSentenceCount(_ disclosure: PendingCloudDisclosure) -> Int? {
+        switch disclosure {
+        case let .archiveTranslation(_, lang, _, .mainWindow):
+            return openArchiveLanguageSet?.sendCount(lang)
+        case let .archiveTranslation(_, lang, session, .archiveWindow):
+            guard let summary = archiveProjection.summaries.first(where: { summary in
+                summary.id == session
+            }) else { return nil }
+            return archiveLanguageSet(for: summary).sendCount(lang)
+        case .providerSwitch, .retranslateEngine:
+            return nil
+        }
     }
 }
