@@ -38,34 +38,39 @@ a verb, because every definition popup is a little *mimidasu*.
 - **Understand while it happens** — sentences appear as they're spoken, using
   one of three on-device speech models (Lite, Balanced or Full), with the
   translation right under the Japanese
-- **Pick your translation language** — English by default, with 18 more
-  targets (Chinese, Korean, Spanish, French, …) available in Settings —
-  on-device via Apple's Translation framework, with Apple Intelligence high
-  fidelity where available, or through an optional cloud provider (Google,
-  DeepL, OpenRouter, OpenAI, Anthropic, Moonshot, Z.ai, DeepSeek, xAI,
-  OpenCode Go, and OpenCode Console) using your own API key
-- **Private by design** — audio and transcription never leave your Mac, and
-  translation runs on-device unless you opt into a cloud translation provider
+- **Pick your translation language** — English by default, with more
+  targets available in Settings — the on-device list is whatever your
+  macOS offers (Chinese, Korean, Spanish, French, …) — on-device via
+  Apple's Translation framework, with Apple Intelligence high fidelity
+  where available, or through an optional cloud provider (Google, DeepL,
+  OpenRouter, OpenAI, Anthropic, Moonshot, Z.ai, DeepSeek, xAI, OpenCode
+  Go, and OpenCode Console) using your own API key
+- **Private by design** — your audio never leaves your Mac, and transcribed
+  text is sent anywhere only when you opt into a cloud translation
+  provider — translation runs on-device by default
 - **Learn as you watch** — toggle furigana or romaji over the transcript, and
-  click any word for definitions, pitch accent, and JLPT level
+  click any word for its definition, plus pitch accent and JLPT level where
+  the entry carries them
 - **Add favorites, spot them in the wild** — favorite words appear
   amber-colored in the transcript, inflected forms included (見る also
   highlights 見た and 見ます), keep an eye out for your favorite words while listening!
 - **Pause and resume** — suspend a live session without ending it, then pick
   up where you left off
-- **Keep and revisit** — every stopped session stays in an on-device archive
-  (the newest 10 in Recent, plus a Saved tier); reopen, rename, export, or
-  re-translate a whole session into another language
-- **Floating subtitles** — a click-through HUD overlays the video you're
-  watching, so Mimidasu stays out of the way
+- **Keep and revisit** — a stopped session with transcribed sentences stays
+  in an on-device archive (the newest 10 in Recent, plus a Saved tier);
+  reopen, rename, export, or re-translate a whole session into another
+  language
+- **Floating subtitles** — a HUD overlays the video you're watching — lock
+  it and clicks pass through, so Mimidasu stays out of the way
 - **Keep the transcript** — export any session as TXT, SRT, VTT, or JSON
 
 ## Requirements
 
 - Apple Silicon Mac, macOS 15.5+
 - macOS 26.4+ for Apple Intelligence high-fidelity translation (optional)
-- Internet connection for the first-launch model download (and any cloud
-  translation provider you enable)
+- Internet connection for the first-launch model download (any Apple
+  language pack for your chosen target, and any cloud translation
+  provider you enable)
 
 ## Quick start (from source)
 
@@ -77,9 +82,12 @@ scripts/build_all.sh                          # ASR runtime, tokenizer, dictiona
 open Mimidasu.xcodeproj                       # then ⌘R
 ```
 
-On first launch you pick a speech model — Lite, Balanced or Full — and it
-downloads automatically; press **Start** and grant system-audio access when
-prompted.
+The first `build_all.sh` run needs internet too: it clones the ASR runtime
+and tokenizer sources and downloads the pinned dictionary assets.
+
+On first launch you pick a speech model — Lite, Balanced or Full — and tap
+download on its card; once it downloads, press **Start** and grant
+system-audio access when prompted.
 
 ## Development
 
