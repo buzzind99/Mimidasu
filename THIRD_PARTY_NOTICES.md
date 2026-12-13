@@ -34,6 +34,10 @@
 - License: Apache-2.0 OR MIT (dual-licensed; terms usable at our option,
   see https://github.com/daac-tools/vibrato/blob/v0.5.2/README.md)
 
+## ruzstd (zstd decoder, in the tokenizer dylib)
+- Source: https://crates.io/crates/ruzstd
+- License: MIT
+
 ## IPADIC (Japanese dictionary data, compiled model)
 - Source: mecab-ipadic 2.7.0-20070801 (© NAIST), compiled by LegalOn
   Technologies into the `ipadic-mecab-2_7_0` model (connection ids
@@ -133,8 +137,8 @@ where the connection ids are remapped using CORE data in BCCWJ (except the PN ca
 
 ## JMdict (Japanese–English dictionary data)
 - Source: JMdict/EDRDG, https://www.edrdg.org/jmdict/j_jmdict.html
-  (obtained via the jmdict-simplified JSON conversion,
-  https://github.com/scriptin/jmdict-simplified)
+  (JMdict words reach the app through the pinned JMDict_Extended
+  compilation, see below.)
 - License: Creative Commons Attribution-ShareAlike 4.0,
   https://creativecommons.org/licenses/by-sa/4.0/ (dictionary content,
   © Electronic Dictionary Research & Development Group); the jmdict-simplified
