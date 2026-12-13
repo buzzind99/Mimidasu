@@ -171,7 +171,9 @@ for the CLI and dev builds.
   records why; Release builds refuse it, so `begin` throws the captured
   `dlerror` before any capture starts. The factory also holds a path-keyed
   warm-engine cache, a `retired` latch, and a runtime-poison latch for a
-  leaked `close()`; a quit-time shutdown frees the VAD cache.
+  leaked `close()`; a quit-time shutdown frees the process-cached VAD
+  models the runtime exposes (the FireRedVAD cache stays resident until
+  process exit).
 
 ### SentenceBuffer (`Session/`)
 - One final = one sentence: each ASR final is emitted immediately as exactly
@@ -797,7 +799,10 @@ for the CLI and dev builds.
   re-arms on the new model so the next start loads it hot). No resolvable
   model → `.needsModel` and onboarding; a resolved model whose native runtime
   cannot load fails Start with the captured error in Release (DEBUG runs the
-  labeled mock and records the reason).
+  labeled mock and records the reason). Downloaded models can be deleted
+  from Settings when more than one is installed and no session is live or
+  stopping; deleting the selected model falls back to another installed
+  model.
 
 ### Onboarding
 - First launch with no verified model swaps the main shell for
@@ -831,17 +836,15 @@ for the CLI and dev builds.
   single read-only `translationRuntime` (every mutation happens inside
   `TranslationSessionCoordinator`, which also owns the queue's handler
   wiring — `AppModel` stores no live-runtime state); the re-translate lane
-  exposes a read-only plan façade — `retranslatePlan(surface:target:)`,
-  `retranslatePlan(surface:target:selection:)`, and
-  `retranslateRowPlan(for:surface:target:)` — plus its commands
+  exposes a read-only plan façade — `plan(surface:target:selection:)` and
+  `rowPlan(for:surface:target:)` — plus its commands
   (`retranslateSentence`, `selectRetranslateEngine`, the session
   hand-over) and the two session configs, called on
   `model.retranslate` directly, with no lane forwarding properties on
-  `AppModel`. `handleTranslationStatus` remains as a test seam over the
-  coordinator's status landing. Split into extensions
+  `AppModel`. Split into extensions
   (`Archive` / `ArchiveTranslation` / `Dictionary` / `Presentation` /
-  `RetranslatePlan` / `Session` / `SessionLifecycle` / `TapLookup` /
-  `Translation`) — `Presentation` owns the overlay master switch, export,
+  `Session` / `SessionLifecycle` / `TapLookup` / `Translation`) —
+  `Presentation` owns the overlay master switch, export,
   and the capture-warning cards; `Session` owns the start surface (guards,
   failure freeze, the dictionary-vs-session failure-card split, the
   phase-race guard where a `stop` during `begin` tears
@@ -936,8 +939,9 @@ for the CLI and dev builds.
   through the write-back seam (`AppModel.writeBackTranslation`). Stop
   finalizes the row as an unsaved Recent with pause-excluded duration;
   empty sessions create no row. A launch sweep flips abandoned `recording`
-  rows to `interrupted` (dating the end from the last sentence when no
-  finalized duration exists). The 10-session Recent cap evicts oldest-first
+  rows to `interrupted` (the end is dated at the sweep, with duration
+  derived from the last sentence when no finalized duration exists). The
+  10-session Recent cap evicts oldest-first
   and exempts Saved and recording rows; Saved sessions have no cap. The cap
   stays best-effort and outside the finalize transaction.
 - **Projection:** `ArchiveProjection` (@MainActor `@Observable`) owns the
@@ -1078,7 +1082,7 @@ for the CLI and dev builds.
   card (runtime-discovered catalog, disabled while a session is live or
   paused), appearance card, OVERLAY card (collapsed per visit; expanded it
   edits the overlay placement/opacity defaults against the dummy panels),
-  SPEECH MODEL card with a Re-check action,
+  SPEECH MODEL card with a Re-check action and delete for downloaded models,
   SESSION diagnostics (Entries / Engine / a Translation row naming the
   attached provider), and an App Store write-review link in the footer.
 - **Onboarding:** the main shell's pre-model state (see Onboarding above).
