@@ -33,17 +33,13 @@ private final class ResolutionSignal {
 @Suite("AppModelArchiveTranslationResolution")
 struct ArchiveTranslationResolutionTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     @Test("a high-fidelity selection flies the armed high-fidelity session")
     func highFidelityStartUsesArmedHifiSession() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity lane requires macOS 26.4")
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleHighFidelity, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: engine)
 
         sut.model.beginArchiveTranslation(engine: .appleHighFidelity, lang: "fr")
 
@@ -81,9 +77,7 @@ struct ArchiveTranslationResolutionTests {
 
     @Test("an Apple start with no hand-over reports the high-fidelity model's copy")
     func hifiArmTimeoutReportsStillStarting() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity arm requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity arm requires macOS 26.4")
         let sut = await makeSUT()
         sut.model.retranslate.laneArmTimeout = .milliseconds(60)
 
@@ -117,7 +111,7 @@ struct ArchiveTranslationResolutionTests {
         sut.model.cancelArchiveTranslation()
         sut.model.retranslate.teardown()
         let engine = ScriptedArchiveEngine()
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(
             await pollUntil(timeout: resultTimeout) { !sut.model.archiveTranslationRunning },
@@ -165,9 +159,7 @@ struct ArchiveTranslationResolutionTests {
     )
     func unarmedAppleRunResolvesOnLateHandover(lane: LateHandoverLane) async throws {
         if lane.requiresStrategyAPI {
-            guard #available(macOS 26.4, *) else {
-                try Test.cancel("the high-fidelity lane requires macOS 26.4")
-            }
+            try TestEnvironment.requireMacOS26_4("the high-fidelity lane requires macOS 26.4")
         }
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
@@ -179,13 +171,13 @@ struct ArchiveTranslationResolutionTests {
                 await pollUntil(timeout: resultTimeout) { sut.model.retranslate.fastSessionConfig != nil },
                 "the run's resolution arms the fast session"
             )
-            sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+            sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
         case .highFidelity:
             #expect(
                 await pollUntil(timeout: resultTimeout) { sut.model.retranslate.hifiSessionConfig != nil },
                 "the run's resolution arms the high-fidelity session"
             )
-            sut.model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: engine)
+            sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: engine)
         }
 
         #expect(
@@ -256,17 +248,15 @@ struct ArchiveTranslationResolutionTests {
 
     @Test("a probe for another pair is not evidence against the picker's high-fidelity choice")
     func foreignProbeDoesNotDegradeTheHifiPick() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity lane requires macOS 26.4")
         let sut = await makeSUT()
         // The probe landed not-installed for another pair (`en`); the
         // archive runs to `fr`, whose availability was never probed — not
         // evidence against the picker's explicit high-fidelity choice.
-        sut.model.appleHighFidelityProbe = (false, "en")
+        sut.model.translationSession.appleHighFidelityProbe = (false, "en")
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleHighFidelity, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: engine)
 
         sut.model.beginArchiveTranslation(engine: .appleHighFidelity, lang: "fr")
 
@@ -284,17 +274,15 @@ struct ArchiveTranslationResolutionTests {
 
     @Test("a probe that landed for the archive target degrades the run to fast")
     func matchingTargetDegradesToFast() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity lane requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity lane requires macOS 26.4")
         let sut = await makeSUT()
         // The probe landed not-installed for the archive's own pair: the
         // pair genuinely cannot serve high fidelity, so the run degrades.
-        sut.model.appleHighFidelityProbe = (false, "fr")
-        let gate = PermitGate()
+        sut.model.translationSession.appleHighFidelityProbe = (false, "fr")
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         sut.model.beginArchiveTranslation(engine: .appleHighFidelity, lang: "fr")
 
@@ -328,13 +316,13 @@ struct ArchiveTranslationResolutionTests {
     @Test("an NMT pick flies fast even where high fidelity is installed, ignoring the settings pick")
     func nmtPickFliesFastWithHifiInstalled() async {
         let sut = await makeSUT()
-        sut.model.appleHighFidelityProbe = (true, "fr")
+        sut.model.translationSession.appleHighFidelityProbe = (true, "fr")
         // The settings card's selection is a live-surface preference; the
         // run takes only the picker's explicit tier.
         sut.model.translationSettings.selectRetranslate(.google)
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         sut.model.beginArchiveTranslation(engine: .appleFast, lang: "fr")
 
@@ -354,27 +342,27 @@ struct ArchiveTranslationResolutionTests {
     @Test("the high-fidelity known-unavailable plan fact is scoped to the target")
     func highFidelityKnownUnavailableIsTargetScoped() async {
         let sut = await makeSUT()
-        sut.model.appleHighFidelityProbe = (false, "en")
+        sut.model.translationSession.appleHighFidelityProbe = (false, "en")
 
         #expect(
-            sut.model.retranslatePlan(
+            sut.model.retranslate.plan(
                 surface: .archive, target: TargetLanguage(code: "en")
             ).context.tier.highFidelityKnownUnavailable,
             "the probed pair reports unavailable"
         )
         #expect(
-            !sut.model.retranslatePlan(
+            !sut.model.retranslate.plan(
                 surface: .archive, target: TargetLanguage(code: "fr")
             ).context.tier.highFidelityKnownUnavailable,
             "a foreign target has no probe evidence"
         )
         #expect(
-            !sut.model.retranslatePlan(
+            !sut.model.retranslate.plan(
                 surface: .archive, target: TargetLanguage(code: "de")
             ).context.tier.highFidelityKnownUnavailable
         )
         #expect(
-            sut.model.retranslatePlan(
+            sut.model.retranslate.plan(
                 surface: .archive, target: sut.model.translationSettings.targetLanguage
             ).context.tier.highFidelityKnownUnavailable,
             "the settings-target plan reads the settings pair's evidence"
@@ -385,12 +373,10 @@ struct ArchiveTranslationResolutionTests {
 
     @Test("the archive plan offers high fidelity without evidence and withdraws only for its pair")
     func pickerOfferReflectsProbeEvidence() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity offer requires macOS 26.4")
-        }
+        try TestEnvironment.requireMacOS26_4("the high-fidelity offer requires macOS 26.4")
         let sut = await makeSUT()
 
-        let offered = sut.model.retranslatePlan(
+        let offered = sut.model.retranslate.plan(
             surface: .archive, target: TargetLanguage(code: "fr")
         )
         #expect(
@@ -402,9 +388,9 @@ struct ArchiveTranslationResolutionTests {
             "the picker defaults to high fidelity while it is offered"
         )
 
-        sut.model.appleHighFidelityProbe = (false, "fr")
+        sut.model.translationSession.appleHighFidelityProbe = (false, "fr")
 
-        let withdrawn = sut.model.retranslatePlan(
+        let withdrawn = sut.model.retranslate.plan(
             surface: .archive, target: TargetLanguage(code: "fr")
         )
         #expect(
@@ -413,7 +399,7 @@ struct ArchiveTranslationResolutionTests {
         )
         #expect(withdrawn.defaultEngine == .appleFast, "a withdrawn offer defaults to NMT")
 
-        let foreign = sut.model.retranslatePlan(
+        let foreign = sut.model.retranslate.plan(
             surface: .archive, target: TargetLanguage(code: "en")
         )
         #expect(
@@ -436,8 +422,6 @@ struct ArchiveTranslationResolutionTests {
 @Suite("AppModelArchiveTranslationAdoption")
 struct ArchiveTranslationAdoptionTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     /// Marks the instant the run enters engine resolution before forwarding
     /// to the wired resolver. The claim is published synchronously, so tests
     /// that must synchronize on resolution itself poll `entered`.
@@ -458,12 +442,12 @@ struct ArchiveTranslationAdoptionTests {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         // Park a real lane link on a gated external engine: the row retry
         // registers through `runRetranslateLane`, so the chain bookkeeping
         // the run's resolution reads is live.
-        let gate = PermitGate()
+        let gate = CountingGate()
         let laneEngine = ScriptedArchiveEngine(gate: gate)
         install(laneEngine, for: .google, on: sut.model)
         sut.model.translationSettings.selectRetranslate(.google)
@@ -498,9 +482,9 @@ struct ArchiveTranslationAdoptionTests {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
-        let gate = PermitGate()
+        let gate = CountingGate()
         let laneEngine = ScriptedArchiveEngine(gate: gate)
         install(laneEngine, for: .google, on: sut.model)
         sut.model.translationSettings.selectRetranslate(.google)
@@ -567,7 +551,7 @@ struct ArchiveTranslationAdoptionTests {
         )
 
         // The hand-over serves the de config only.
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(
             await pollUntil(timeout: resultTimeout) {
@@ -607,7 +591,7 @@ struct ArchiveTranslationAdoptionTests {
         // hand-over stores a `de` engine.
         sut.model.selectArchiveViewingLanguage("de")
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "de")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(
             await pollUntil(timeout: resultTimeout) { !sut.model.archiveTranslationRunning },

@@ -12,8 +12,6 @@ import Testing
 @Suite("AppModel archive run gates")
 struct AppModelArchiveRunGateTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     // MARK: - Delete
 
     @Test("deleting the run's session is refused under any run language", arguments: ["fr", "de"])
@@ -98,7 +96,7 @@ struct AppModelArchiveRunGateTests {
     func landSinkUsesTheRequestSession() async {
         let sut = await makeSUT()
         let otherID = appendArchive(to: sut.store, sentences: ["bonjour", "merci"])
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -136,7 +134,7 @@ struct AppModelArchiveRunGateTests {
     @Test("the progress poster names the running status's language and the resolved progress kind")
     func progressPosterUsesTheStatusLanguageAndProgressKind() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         sut.model.archiveTranslationJob.resolveEngine = { _, _ in
             .ready(engine: engine, kind: .deepl)
@@ -183,7 +181,7 @@ extension AppModelArchiveRunGateTests {
             engine: .google, lang: "de", sessionID: otherID, presenter: .archiveWindow
         )
 
-        #expect(sut.model.providerAwaitingDisclosure == nil, "the refused request stages nothing")
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil, "the refused request stages nothing")
         #expect(sut.model.archiveTranslationJob.activity.runStatus == claimed, "the claimed run is untouched")
 
         gate.open()
@@ -197,7 +195,7 @@ extension AppModelArchiveRunGateTests {
     func requestRefusedWhileRunning() async {
         let sut = await makeSUT()
         let otherID = appendArchive(to: sut.store)
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -214,7 +212,7 @@ extension AppModelArchiveRunGateTests {
             engine: .google, lang: "de", sessionID: otherID, presenter: .archiveWindow
         )
 
-        #expect(sut.model.providerAwaitingDisclosure == nil, "the refused request stages nothing")
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil, "the refused request stages nothing")
         #expect(sut.model.archiveTranslationJob.activity.runStatus == running, "the running run is untouched")
 
         gate.release()
@@ -264,7 +262,7 @@ extension AppModelArchiveRunGateTests {
     @Test("retry-failed is refused while the job runs")
     func retryRefusedWhileRunning() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         engine.fail(on: ["こんにちは"])
         install(engine, for: .google, on: sut.model)

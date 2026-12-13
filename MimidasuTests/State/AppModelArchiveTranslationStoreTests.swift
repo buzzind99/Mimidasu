@@ -10,14 +10,12 @@ import Testing
 @Suite("AppModelArchiveTranslation store-backed runs")
 struct AppModelArchiveTranslationStoreTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     // MARK: - Lost store writes
 
     @Test("lost store writes count as failed sentences and warn once per run")
     func lostStoreWritesFailSentencesAndWarnOnce() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 

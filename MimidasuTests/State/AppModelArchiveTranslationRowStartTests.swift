@@ -13,8 +13,6 @@ import Testing
 @Suite("AppModelArchiveTranslation row starts")
 struct AppModelArchiveTranslationRowStartTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     @Test("a row start over a non-open session lands in its own store and refreshes its summary")
     func rowStartOverANonOpenSessionLandsInItsOwnStore() async {
         let sut = await makeSUT()
@@ -118,7 +116,7 @@ struct AppModelArchiveTranslationRowStartTests {
     func directRequestRefusedWhileAJobRuns() async {
         let sut = await makeSUT()
         let otherID = appendArchive(to: sut.store)
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -136,7 +134,7 @@ struct AppModelArchiveTranslationRowStartTests {
         )
 
         #expect(
-            sut.model.providerAwaitingDisclosure == nil,
+            sut.model.translationSession.providerAwaitingDisclosure == nil,
             "the refused request stages nothing for a disclosure"
         )
         #expect(
@@ -162,7 +160,7 @@ struct AppModelArchiveTranslationRowStartTests {
     func deletingTheWalksSessionIsRefused() async {
         let sut = await makeSUT()
         let otherID = appendArchive(to: sut.store, sentences: ["bonjour", "merci"])
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -210,8 +208,6 @@ struct AppModelArchiveTranslationRowStartTests {
 @Suite("AppModelArchiveTranslation row disclosures")
 struct ArchiveTranslationRowDisclosureTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     @Test("a row request stages an archive-window intent for its own session")
     func rowRequestStagesArchiveWindowIntent() async {
         let sut = await makeSUT()
@@ -222,7 +218,7 @@ struct ArchiveTranslationRowDisclosureTests {
         )
 
         #expect(
-            sut.model.providerAwaitingDisclosure
+            sut.model.translationSession.providerAwaitingDisclosure
                 == .archiveTranslation(.google, lang: "fr", session: otherID, presenter: .archiveWindow),
             "the row pick pairs its own session with the archive window"
         )
@@ -238,11 +234,11 @@ struct ArchiveTranslationRowDisclosureTests {
         sut.model.requestArchiveTranslation(
             engine: .google, lang: "fr", sessionID: otherID, presenter: .archiveWindow
         )
-        let intent = try #require(sut.model.providerAwaitingDisclosure)
+        let intent = try #require(sut.model.translationSession.providerAwaitingDisclosure)
 
-        sut.model.confirmCloudDisclosure(intent)
+        sut.model.translationSession.confirmDisclosure(intent)
 
-        #expect(sut.model.providerAwaitingDisclosure == nil, "the confirm clears the slot")
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil, "the confirm clears the slot")
         #expect(
             await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 2) },
             "the confirmed pick flies the row's session"
@@ -266,14 +262,14 @@ struct ArchiveTranslationRowDisclosureTests {
             engine: .google, lang: "fr", sessionID: sut.id, presenter: .archiveWindow
         )
         #expect(
-            sut.model.providerAwaitingDisclosure != nil,
+            sut.model.translationSession.providerAwaitingDisclosure != nil,
             "the row staged its intent"
         )
 
         sut.model.declineArchiveWindowDisclosure()
 
         #expect(
-            sut.model.providerAwaitingDisclosure == nil,
+            sut.model.translationSession.providerAwaitingDisclosure == nil,
             "the window close declines its own intent"
         )
     }
@@ -284,12 +280,12 @@ struct ArchiveTranslationRowDisclosureTests {
         let intent = PendingCloudDisclosure.archiveTranslation(
             .google, lang: "fr", session: sut.id, presenter: .mainWindow
         )
-        sut.model.providerAwaitingDisclosure = intent
+        sut.model.translationSession.providerAwaitingDisclosure = intent
 
         sut.model.declineArchiveWindowDisclosure()
 
         #expect(
-            sut.model.providerAwaitingDisclosure == intent,
+            sut.model.translationSession.providerAwaitingDisclosure == intent,
             "the banner's intent stays staged for its own sheet"
         )
     }

@@ -53,15 +53,7 @@ struct AppModelArchiveProjectionTests {
     /// A store whose database cannot open: a file where the parent directory
     /// should be.
     private func degradedArchive() -> (store: ArchiveStore, cleanup: () -> Void) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-appmodel-projection-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let blocker = root.appendingPathComponent("blocker")
-        try? Data().write(to: blocker)
-        return (
-            ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite")),
-            { try? FileManager.default.removeItem(at: root) }
-        )
+        ArchiveProjectionFixtures.degradedStore(prefix: "mimidasu-appmodel-projection")
     }
 
     private func cachedRow(_ model: AppModel, id: Int64) -> ArchivedSessionSummary? {
@@ -74,7 +66,7 @@ struct AppModelArchiveProjectionTests {
     func finalizeJoinsTheCachedList() async throws {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
-        model.liveRecording.begin()
+        model.liveRecording.status.begin()
         #expect(
             model.liveRecording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -84,7 +76,7 @@ struct AppModelArchiveProjectionTests {
         )
         await model.liveRecording.drain()
         let id = try #require(
-            model.liveRecording.recordingID,
+            model.liveRecording.status.recordingID,
             "the queued append creates the recording row"
         )
         #expect(cachedRow(model, id: id) == nil, "the recording row is not listed yet")
@@ -173,14 +165,14 @@ struct AppModelArchiveProjectionTests {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
         let seed = archiveSentence(0, text: "こんにちは")
-        model.liveRecording.begin()
+        model.liveRecording.status.begin()
         #expect(
             model.liveRecording.append(sentence: seed, metadata: archiveMetadata(target: "en")),
             "the begun recording accepts the live append"
         )
         await model.liveRecording.drain()
         let id = try #require(
-            model.liveRecording.recordingID,
+            model.liveRecording.status.recordingID,
             "the queued append creates the recording row"
         )
         model.pane.append(seed)
@@ -255,7 +247,7 @@ struct AppModelArchiveProjectionTests {
     func finalizeAndOpenKeepBothSurfacesInAgreement() async throws {
         let store = isolatedArchive()
         let model = await makeModel(store: store)
-        model.liveRecording.begin()
+        model.liveRecording.status.begin()
         #expect(
             model.liveRecording.append(
                 sentence: archiveSentence(0, text: "こんにちは"),
@@ -265,7 +257,7 @@ struct AppModelArchiveProjectionTests {
         )
         await model.liveRecording.drain()
         let recordingID = try #require(
-            model.liveRecording.recordingID,
+            model.liveRecording.status.recordingID,
             "the queued append creates the recording row"
         )
         let archiveID = try #require(
@@ -358,12 +350,12 @@ struct AppModelArchiveProjectionTests {
         let recordingID = try #require(seedRecording(store))
         let summariesBefore = model.archiveProjection.summaries
 
-        let appended = model.archiveProjection.append(
+        let appended = store.append(
             sentence: archiveSentence(1, text: "おはよう"), sessionID: recordingID, metadata: archiveMetadata(target: "en")
         )
-        #expect(appended == recordingID, "the projection's append lands against the row")
+        #expect(appended == recordingID, "the append lands against the row")
         #expect(
-            model.archiveProjection.syncPaused(session: recordingID, pausedMS: 2000),
+            store.syncPaused(session: recordingID, pausedMS: 2000),
             "the pause sync lands"
         )
         #expect(model.archiveProjection.summaries == summariesBefore, "append and syncPaused leave the list alone")

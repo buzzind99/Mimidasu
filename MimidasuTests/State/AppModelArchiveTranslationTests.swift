@@ -16,14 +16,12 @@ import Testing
 @Suite("AppModelArchiveTranslation")
 struct AppModelArchiveTranslationTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     // MARK: - Progress card
 
     @Test("the progress card advances in place and morphs into the all-success summary")
     func progressCardMorphsIntoSummary() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -99,7 +97,7 @@ struct AppModelArchiveTranslationTests {
         // A deliberate held intent survives the retry: the retry neither
         // re-raises the disclosure nor clears what is staged for another
         // sheet.
-        sut.model.providerAwaitingDisclosure = .retranslateEngine(.deepl)
+        sut.model.translationSession.providerAwaitingDisclosure = .retranslateEngine(.deepl)
         engine.clearFailures()
         summary?.action?.handler()
 
@@ -119,7 +117,7 @@ struct AppModelArchiveTranslationTests {
             "every row now carries a translation"
         )
         #expect(
-            sut.model.providerAwaitingDisclosure == .retranslateEngine(.deepl),
+            sut.model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl),
             "the retry leaves the held disclosure intent untouched"
         )
     }
@@ -196,6 +194,39 @@ struct AppModelArchiveTranslationTests {
         )
     }
 
+    @Test("retrying a run whose session left the archive posts the unavailable toast")
+    func retryAfterSessionDeletedPostsUnavailable() async {
+        let sut = await makeSUT()
+        let engine = ScriptedArchiveEngine()
+        engine.fail(on: ["さようなら"])
+        install(engine, for: .google, on: sut.model)
+
+        sut.model.beginArchiveTranslation(engine: .google, lang: "fr")
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                archiveToast(sut.model)?.title == "Archive translation finished"
+                    && !sut.model.archiveTranslationRunning
+            },
+            "the failure summary lands"
+        )
+        #expect(
+            sut.model.archiveTranslationJob.failureIndexes == [1],
+            "the run finishes with one failure"
+        )
+
+        #expect(sut.store.delete(id: sut.id), "the session leaves the archive")
+        sut.model.retryFailedArchiveTranslation()
+
+        #expect(
+            archiveToast(sut.model)?.body == "This session is no longer in the archive.",
+            "the retry refuses against the missing session"
+        )
+        #expect(
+            sut.model.archiveTranslationJob.failureIndexes == [1],
+            "no new run claims after the refusal"
+        )
+    }
+
     private func storedEntries(_ store: ArchiveStore, id: Int64) -> [SessionEntry] {
         ((try? store.sessionResult(id: id).get()) ?? nil)?.entries ?? []
     }
@@ -215,7 +246,7 @@ extension AppModelArchiveTranslationTests {
         // The host's hand-over precedes the start, so the run acquires the
         // stored session instead of waiting out an arm window.
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
         #expect(
             sut.model.retranslate.appleSessions.engine(for: .appleFast, target: "fr") != nil,
             "the hand-over stores the session"
@@ -240,7 +271,7 @@ extension AppModelArchiveTranslationTests {
     @Test("closing the archive keeps the run and its card, and the walk completes")
     func closeKeepsTheRunAndItsCard() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -281,7 +312,7 @@ extension AppModelArchiveTranslationTests {
     @Test("the progress card's Cancel action stops the run and keeps the partial rows")
     func toastCancelActionStopsRun() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -313,7 +344,7 @@ extension AppModelArchiveTranslationTests {
     @Test("deleting the running session is refused until the run ends")
     func deletingRunningSessionIsRefused() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -361,7 +392,7 @@ extension AppModelArchiveTranslationTests {
     @Test("a claimed run keeps a second start and the per-row lane out")
     func claimedRunRefusesSecondStartAndLane() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 

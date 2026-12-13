@@ -87,14 +87,12 @@ struct ArchiveWindowStateTranslationPickerTests {
 @Suite("Archive translation picker gate")
 struct ArchiveTranslationPickerGateTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     @Test("a fresh idle model leaves every picker gate term clear")
     func idleModelClearsEveryGateTerm() async {
         let sut = await makeSUT()
 
         #expect(sut.model.archiveTranslationJob.activity == .idle)
-        #expect(sut.model.providerAwaitingDisclosure == nil)
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil)
         #expect(sut.model.canOpenArchivedSession)
     }
 
@@ -121,7 +119,7 @@ struct ArchiveTranslationPickerGateTests {
     @Test("the job term flips with the run and clears when it ends")
     func jobTermFlipsWithTheRun() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -149,11 +147,11 @@ struct ArchiveTranslationPickerGateTests {
     func heldDisclosureFlipsTheDisclosureTerm() async {
         let sut = await makeSUT()
 
-        sut.model.providerAwaitingDisclosure = .archiveTranslation(
+        sut.model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
             .google, lang: "fr", session: sut.id, presenter: .archiveWindow
         )
 
-        #expect(sut.model.providerAwaitingDisclosure != nil, "the held intent disables the action")
+        #expect(sut.model.translationSession.providerAwaitingDisclosure != nil, "the held intent disables the action")
         #expect(sut.model.archiveTranslationJob.activity == .idle, "the job term stays clear")
         #expect(sut.model.canOpenArchivedSession, "the phase term stays clear")
     }

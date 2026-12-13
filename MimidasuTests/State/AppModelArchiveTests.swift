@@ -28,20 +28,6 @@ struct AppModelArchiveTests {
 
     // MARK: - Fixtures
 
-    private func metadata() -> SessionMetadata {
-        SessionMetadata(
-            startedAt: Date(timeIntervalSince1970: 1_000_000),
-            sourceLang: "ja",
-            targetLang: "en",
-            model: "test-model",
-            chunkMS: 160
-        )
-    }
-
-    private func sentence(_ index: Int, text: String) -> Sentence {
-        Sentence(index: index, startS: Double(index), endS: Double(index) + 1.5, lang: "ja", text: text)
-    }
-
     /// A recent with two sentences ("こんにちは" and "さようなら") and a 90 s
     /// duration, seeded into `store` (a fresh isolated one by default).
     private func makeModel(
@@ -52,23 +38,22 @@ struct AppModelArchiveTests {
         var id: Int64?
         for (index, text) in sentences.enumerated() {
             id = store.append(
-                sentence: sentence(index, text: text), sessionID: id, metadata: metadata()
+                sentence: testSentence(index, text: text, startS: Double(index)), sessionID: id, metadata: testMetadata()
             )
         }
         if let id {
             store.finalize(session: id, durationMS: 90000, saved: false)
         }
-        let model = AppModel(
-            favorites: isolatedFavorites(), archive: store,
-            tapLookupResolver: tapLookupResolver,
-            initialModelResolve: { _ in nil }
+        let model = makeIdleModel(
+            suite: "test.AppModelArchiveMode", archive: store,
+            tapLookupResolver: tapLookupResolver
         )
         await model.initialModelCheck?.value
         return (model, id ?? -1)
     }
 
     private func entry(_ text: String) -> SessionEntry {
-        SessionEntry(sentence: sentence(0, text: text))
+        SessionEntry(sentence: testSentence(0, text: text))
     }
 
     /// Lands one lookup so a boundary can be proven to clear real state.
@@ -81,17 +66,10 @@ struct AppModelArchiveTests {
         ).value
     }
 
-    /// A store whose database path sits under a regular file, so the open
-    /// fails terminally and every write fails. Returns the temp root for the
-    /// caller's cleanup.
-    private func makeDegradedStore() -> (store: ArchiveStore, root: URL) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-archive-mode-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let blocker = root.appendingPathComponent("blocker")
-        try? Data().write(to: blocker)
-        let store = ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite"))
-        return (store, root)
+    /// A store whose database cannot open: a file where the parent directory
+    /// should be.
+    private func makeDegradedStore() -> (store: ArchiveStore, cleanup: () -> Void) {
+        ArchiveProjectionFixtures.degradedStore(prefix: "mimidasu-archive-mode")
     }
 
     // MARK: - Availability gate
@@ -146,12 +124,12 @@ struct AppModelArchiveTests {
         let (model, id) = await makeModel(tapLookupResolver: StubTapLookupResolver())
         model.pane.append(entry("live row").sentence)
         model.showHUD()
-        model.showTranslationOverlay()
+        model.toggleTranslationOverlay()
         model.sessionStartedAt = ContinuousClock.now
         model.sessionEndedAt = ContinuousClock.now
         await seedLookup(model)
-        #expect(model.lookupPresentation != nil)
-        #expect(model.lookupAnchor == .liveStrip)
+        #expect(model.tapLookup.presentation != nil)
+        #expect(model.tapLookup.anchor == .liveStrip)
 
         let opened = model.openArchiveSession(id: id)
 
@@ -159,8 +137,8 @@ struct AppModelArchiveTests {
         #expect(model.pane.openArchive?.id == id)
         #expect(model.pane.entries.map { entry in entry.sentence.text } == ["こんにちは", "さようなら"])
         #expect(model.pane.characterCount == "こんにちは".count + "さようなら".count)
-        #expect(model.lookupPresentation == nil)
-        #expect(model.lookupAnchor == nil)
+        #expect(model.tapLookup.presentation == nil)
+        #expect(model.tapLookup.anchor == nil)
         #expect(!model.hudVisible)
         #expect(!model.translationOverlayVisible)
         #expect(model.sessionStartedAt == nil)
@@ -185,16 +163,16 @@ struct AppModelArchiveTests {
         model.openArchiveSession(id: id)
         #expect(!model.pane.entries.isEmpty)
         await seedLookup(model)
-        #expect(model.lookupPresentation != nil)
-        #expect(model.lookupAnchor != nil)
+        #expect(model.tapLookup.presentation != nil)
+        #expect(model.tapLookup.anchor != nil)
 
         model.closeArchive()
 
         #expect(model.pane.openArchive == nil)
         #expect(model.pane.entries.isEmpty)
         #expect(model.pane.characterCount == 0)
-        #expect(model.lookupPresentation == nil)
-        #expect(model.lookupAnchor == nil)
+        #expect(model.tapLookup.presentation == nil)
+        #expect(model.tapLookup.anchor == nil)
     }
 
     @Test("opening and closing an archive bumps the transcript revision")
@@ -214,7 +192,7 @@ struct AppModelArchiveTests {
     @Test("re-opening the open archive leaves its running run claimed")
     func reopenSameArchiveKeepsRunningRun() async {
         let sut = await makeSUT()
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 
@@ -257,39 +235,39 @@ struct AppModelArchiveTests {
         )
 
         model.openArchiveSession(id: first)
-        model.providerAwaitingDisclosure = mainWindowIntent
+        model.translationSession.providerAwaitingDisclosure = mainWindowIntent
         model.openArchiveSession(id: first)
         #expect(
-            model.providerAwaitingDisclosure == mainWindowIntent,
+            model.translationSession.providerAwaitingDisclosure == mainWindowIntent,
             "a same-id reopen swaps nothing and keeps the intent"
         )
 
         model.openArchiveSession(id: secondID)
-        #expect(model.providerAwaitingDisclosure == nil, "the swap clears the main window's intent")
+        #expect(model.translationSession.providerAwaitingDisclosure == nil, "the swap clears the main window's intent")
 
-        model.providerAwaitingDisclosure = mainWindowIntent
+        model.translationSession.providerAwaitingDisclosure = mainWindowIntent
         model.closeArchive()
-        #expect(model.providerAwaitingDisclosure == nil, "closing clears the main window's intent")
+        #expect(model.translationSession.providerAwaitingDisclosure == nil, "closing clears the main window's intent")
 
         model.openArchiveSession(id: first)
-        model.providerAwaitingDisclosure = archiveWindowIntent
+        model.translationSession.providerAwaitingDisclosure = archiveWindowIntent
         model.openArchiveSession(id: secondID)
         #expect(
-            model.providerAwaitingDisclosure == archiveWindowIntent,
+            model.translationSession.providerAwaitingDisclosure == archiveWindowIntent,
             "the swap keeps the archive window's own intent"
         )
 
         model.closeArchive()
         #expect(
-            model.providerAwaitingDisclosure == archiveWindowIntent,
+            model.translationSession.providerAwaitingDisclosure == archiveWindowIntent,
             "closing the archive keeps the archive window's own intent"
         )
 
         model.openArchiveSession(id: first)
-        model.providerAwaitingDisclosure = .retranslateEngine(.deepl)
+        model.translationSession.providerAwaitingDisclosure = .retranslateEngine(.deepl)
         model.closeArchive()
         #expect(
-            model.providerAwaitingDisclosure == .retranslateEngine(.deepl),
+            model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl),
             "other intent kinds survive the boundary"
         )
     }
@@ -356,8 +334,8 @@ struct AppModelArchiveTests {
 
     @Test("each failed archive command warns dismissibly without changing either surface")
     func commandWriteFailuresWarn() async {
-        let (store, root) = makeDegradedStore()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, cleanup) = makeDegradedStore()
+        defer { cleanup() }
         let cases: [(suffix: String, run: @MainActor (AppModel) -> Void)] = [
             ("This rename wasn't applied.", { model in model.renameArchive(id: 7, name: "Nope") }),
             ("This session wasn't saved.", { model in model.promoteArchive(id: 7) }),
@@ -427,7 +405,7 @@ extension AppModelArchiveTests {
     func openAnotherArchiveKeepsRunningRun() async {
         let sut = await makeSUT()
         let secondID = appendArchive(to: sut.store)
-        let gate = PermitGate()
+        let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         install(engine, for: .google, on: sut.model)
 

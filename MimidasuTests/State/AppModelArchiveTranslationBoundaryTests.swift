@@ -13,8 +13,6 @@ import Testing
 @Suite("AppModelArchiveTranslation boundaries")
 struct AppModelArchiveTranslationBoundaryTests {
 
-    private let resultTimeout: TimeInterval = 5
-
     /// The pane boundary under test: opening another archive swaps the pane;
     /// closing it empties the pane.
     enum ArchiveBoundary: String, CaseIterable, Sendable {
@@ -47,7 +45,7 @@ struct AppModelArchiveTranslationBoundaryTests {
         )
         #expect(sut.model.archiveTranslationRunning, "the boundary keeps the run claimed")
 
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(
             await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 3) },
@@ -86,7 +84,7 @@ struct AppModelArchiveTranslationBoundaryTests {
             await pollUntil(timeout: resultTimeout) { !sut.model.archiveTranslationRunning },
             "the cancel releases the claim well inside the arm window"
         )
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         #expect(sut.model.archiveTranslationJob.lastRun == nil, "no run ever starts")
         #expect(engine.recordedBatches.isEmpty, "the late hand-over engine is never flown")
@@ -103,7 +101,7 @@ struct AppModelArchiveTranslationBoundaryTests {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleHighFidelity, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleHighFidelity, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleHighFidelity, engine: engine)
         #expect(sut.model.retranslate.hifiSessionConfig != nil, "the high-fidelity session starts armed")
         #expect(
             sut.model.retranslate.appleSessions.engine(for: .appleHighFidelity, target: "fr") != nil,
@@ -132,7 +130,7 @@ struct AppModelArchiveTranslationBoundaryTests {
         let otherID = appendArchive(to: sut.store)
         let engine = ScriptedArchiveEngine()
         sut.model.retranslate.appleSessions.arm(kind: .appleFast, target: "fr")
-        sut.model.retranslate.retranslateSessionArrived(.appleFast, engine: engine)
+        sut.model.retranslate.appleSessions.retranslateSessionArrived(kind: .appleFast, engine: engine)
 
         sut.model.openArchiveSession(id: otherID)
         #expect(sut.model.pane.openArchive?.id == otherID, "the boundary swapped the pane")

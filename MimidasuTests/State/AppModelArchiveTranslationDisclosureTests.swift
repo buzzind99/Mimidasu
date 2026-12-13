@@ -2,8 +2,6 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-private let disclosureResultTimeout: TimeInterval = 5
-
 /// The cloud-disclosure half of the archive-translation coverage, split
 /// from the main suite at the file-length gate: confirming the staged
 /// archive intent starts its run, a stale confirm changes nothing, and a
@@ -17,13 +15,17 @@ extension AppModelArchiveTranslationTests {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         install(engine, for: .deepl, on: sut.model)
-        sut.model.providerAwaitingDisclosure = .archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow)
+        sut.model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
+            .deepl, lang: "fr", session: sut.id, presenter: .mainWindow
+        )
 
-        sut.model.confirmCloudDisclosure(.archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow))
+        sut.model.translationSession.confirmDisclosure(
+            .archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow)
+        )
 
-        #expect(sut.model.providerAwaitingDisclosure == nil, "the confirm clears the slot")
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil, "the confirm clears the slot")
         #expect(
-            await pollUntil(timeout: disclosureResultTimeout) { runFinished(sut.model, translated: 3) },
+            await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 3) },
             "the confirmed pick flies the run"
         )
         #expect(sut.model.archiveTranslationJob.lastRun?.request.engine == .deepl)
@@ -37,12 +39,18 @@ extension AppModelArchiveTranslationTests {
     @Test("a stale confirm leaves the staged intent and starts nothing")
     func staleConfirmStartsNothing() async {
         let sut = await makeSUT()
-        sut.model.providerAwaitingDisclosure = .archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow)
+        sut.model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
+            .deepl, lang: "fr", session: sut.id, presenter: .mainWindow
+        )
 
-        sut.model.confirmCloudDisclosure(.archiveTranslation(.google, lang: "fr", session: sut.id, presenter: .mainWindow))
+        sut.model.translationSession.confirmDisclosure(
+            .archiveTranslation(.google, lang: "fr", session: sut.id, presenter: .mainWindow)
+        )
 
         #expect(
-            sut.model.providerAwaitingDisclosure == .archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow),
+            sut.model.translationSession.providerAwaitingDisclosure == .archiveTranslation(
+                .deepl, lang: "fr", session: sut.id, presenter: .mainWindow
+            ),
             "the staged intent stays for its own sheet"
         )
         #expect(!sut.model.archiveTranslationRunning)
@@ -58,11 +66,13 @@ extension AppModelArchiveTranslationTests {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
         install(engine, for: .deepl, on: sut.model)
-        sut.model.providerAwaitingDisclosure = .archiveTranslation(.deepl, lang: "fr", session: sut.id, presenter: .mainWindow)
+        sut.model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
+            .deepl, lang: "fr", session: sut.id, presenter: .mainWindow
+        )
 
-        sut.model.declineCloudDisclosure()
+        sut.model.translationSession.declineDisclosure()
 
-        #expect(sut.model.providerAwaitingDisclosure == nil)
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil)
         #expect(!sut.model.archiveTranslationRunning)
         #expect(sut.model.archiveTranslationJob.lastRun == nil)
         #expect(engine.recordedBatches.isEmpty, "the declined pick never reaches an engine")

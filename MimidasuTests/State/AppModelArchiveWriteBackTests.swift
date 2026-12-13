@@ -11,8 +11,6 @@ import Testing
 @Suite("AppModel archive write-back")
 struct AppModelArchiveWriteBackTests {
 
-    private let runTimeout: TimeInterval = 5
-
     /// The three translations a full `fr` run of the default harness
     /// fixture lands, in sentence order.
     private let expectedFRResults = [
@@ -44,11 +42,11 @@ struct AppModelArchiveWriteBackTests {
         // module directly: the row is created the way a live session creates
         // it — through the module — so the fixture's store reads see the same
         // ordering the app relies on.
-        model.liveRecording.begin()
+        model.liveRecording.status.begin()
         model.liveRecording.append(sentence: sentence, metadata: metadata)
         await model.liveRecording.drain()
         let recordingID = try #require(
-            model.liveRecording.recordingID,
+            model.liveRecording.status.recordingID,
             "the first queued append resolves the recording row"
         )
         model.pane.append(sentence)
@@ -387,7 +385,7 @@ extension AppModelArchiveWriteBackTests {
         await model.liveRecording.drain()
 
         #expect(landed)
-        let id = try #require(model.liveRecording.recordingID, "the drained append resolves the row")
+        let id = try #require(model.liveRecording.status.recordingID, "the drained append resolves the row")
         #expect(
             ((try? store.sessionResult(id: id).get()) ?? nil)?.entries.first?.translations == [translation],
             "the queued landing lands behind the append that creates the row"
@@ -439,7 +437,7 @@ extension AppModelArchiveWriteBackTests {
 
         // Close the window without finalizing: the module still holds the
         // row, so only the window gate can refuse the landing.
-        sut.model.liveRecording.closeWindow()
+        sut.model.liveRecording.status.closeWindow()
         let landed = sut.model.applyTranslation(
             index: 0, translation: SentenceTranslation(lang: "en", text: "Hello")
         )
@@ -483,7 +481,7 @@ extension AppModelArchiveWriteBackTests {
         await sut.model.liveRecording.drain()
 
         let newID = try #require(
-            sut.model.liveRecording.recordingID, "the new session resolves its own row"
+            sut.model.liveRecording.status.recordingID, "the new session resolves its own row"
         )
         #expect(
             ((try? sut.store.sessionResult(id: newID).get()) ?? nil)?.entries.map { entry in entry.sentence.text } == ["おはよう"],
@@ -529,7 +527,7 @@ extension AppModelArchiveWriteBackTests {
         sut.model.beginArchiveTranslation(engine: .google, lang: "fr")
 
         #expect(
-            await pollUntil(timeout: runTimeout) { runFinished(sut.model, translated: 3) },
+            await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 3) },
             "the run lands every sentence through the seam"
         )
         #expect(engine.recordedBatches == [["こんにちは"], ["さようなら"], ["おはよう"]])
@@ -593,7 +591,7 @@ extension AppModelArchiveWriteBackTests {
         #expect(bulk.store.delete(id: bulk.id), "the run's row vanishes underneath")
         bulk.model.beginArchiveTranslation(engine: .google, lang: "fr")
         #expect(
-            await pollUntil(timeout: runTimeout) { runFinished(bulk.model, translated: 0) },
+            await pollUntil(timeout: resultTimeout) { runFinished(bulk.model, translated: 0) },
             "the run winds down on the lost writes"
         )
 
