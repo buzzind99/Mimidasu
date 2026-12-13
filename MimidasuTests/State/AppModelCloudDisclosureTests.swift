@@ -14,17 +14,6 @@ struct AppModelCloudDisclosureTests {
 
     // MARK: - Fixtures
 
-    private func makeSettings(provider: TranslationProvider) -> TranslationSettings {
-        let settings = isolatedTranslationSettings(suite: "test.AppModelCloudDisclosure")
-        if provider != .apple {
-            // A configured external provider is selected (the Settings key
-            // card does this once the post-save connection test succeeds).
-            try? settings.saveKey("test-key-1234", for: provider)
-            settings.select(provider)
-        }
-        return settings
-    }
-
     /// Transport that answers 200 with a body the probed provider can parse:
     /// a Google v2 translate envelope for Google, a chat-completions reply for
     /// the LLM providers.
@@ -42,14 +31,6 @@ struct AppModelCloudDisclosureTests {
         }
     }
 
-    /// Tears the model's translation worker down (stop requires a session
-    /// phase; the queue worker is what actually needs cancelling).
-    private func stopTranslation(_ model: AppModel) async {
-        model.phase = .running
-        model.stop()
-        #expect(await pollUntil(timeout: 5) { model.phase == .idle }, "stop() winds the phase down to idle")
-    }
-
     // MARK: - Disclosure gate
 
     /// The first activation of a cloud provider is held: the probe verifies
@@ -57,29 +38,25 @@ struct AppModelCloudDisclosureTests {
     /// until the disclosure is confirmed, which completes the held selection.
     @Test("the first external activation is held behind the cloud disclosure")
     func firstExternalProbeHoldsForDisclosure() async {
-        let settings = makeSettings(provider: .apple)
+        let settings = configuredSettings(.apple, suite: "test.AppModelCloudDisclosure")
         try? settings.saveKey("test-key-1234", for: .openrouter)
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelCloudDisclosure",
             translationSettings: settings,
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelCloudDisclosure"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            translationTransport: successfulProbeTransport(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            translationTransport: successfulProbeTransport()
         )
 
-        let verified = await model.verifyAndSelectTranslationProvider(.openrouter)
+        let verified = await model.translationSession.verifyAndSelect(.openrouter)
 
         #expect(verified.didVerify)
         #expect(settings.testResult(for: .openrouter) == .success)
         #expect(settings.selectedProvider == .apple, "the selection is held")
-        #expect(model.providerAwaitingDisclosure == .providerSwitch(.openrouter))
-        #expect(model.translationRuntime.externalProvider == nil, "activation waits for the selection")
+        #expect(model.translationSession.providerAwaitingDisclosure == .providerSwitch(.openrouter))
+        #expect(model.translationSession.runtime.externalProvider == nil, "activation waits for the selection")
 
-        model.confirmCloudDisclosure(.providerSwitch(.openrouter))
+        model.translationSession.confirmDisclosure(.providerSwitch(.openrouter))
 
-        #expect(model.providerAwaitingDisclosure == nil)
+        #expect(model.translationSession.providerAwaitingDisclosure == nil)
         #expect(settings.selectedProvider == .openrouter)
 
         await stopTranslation(model)
@@ -91,32 +68,28 @@ struct AppModelCloudDisclosureTests {
     /// it from the stale sheet's confirm would be a consent mismatch.
     @Test("confirming a stale disclosure does not apply a newer intent")
     func confirmingStaleDisclosureDoesNotApplyNewerIntent() async {
-        let settings = makeSettings(provider: .apple)
+        let settings = configuredSettings(.apple, suite: "test.AppModelCloudDisclosure")
         try? settings.saveKey("test-key-1234", for: .openrouter)
         try? settings.saveKey("test-key-1234", for: .deepl)
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelCloudDisclosure",
             translationSettings: settings,
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelCloudDisclosure"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            translationTransport: successfulProbeTransport(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            translationTransport: successfulProbeTransport()
         )
         // The launch check resolves nil (stubbed) and would otherwise land
         // mid-test, flipping the freshly stopped `.idle` to `.needsModel`.
         await model.initialModelCheck?.value
 
-        _ = await model.verifyAndSelectTranslationProvider(.openrouter)
-        #expect(model.providerAwaitingDisclosure == .providerSwitch(.openrouter))
+        _ = await model.translationSession.verifyAndSelect(.openrouter)
+        #expect(model.translationSession.providerAwaitingDisclosure == .providerSwitch(.openrouter))
 
         // A re-translate selection lands while the provider sheet is up.
-        model.providerAwaitingDisclosure = .retranslateEngine(.deepl)
-        model.confirmCloudDisclosure(.providerSwitch(.openrouter))
+        model.translationSession.providerAwaitingDisclosure = .retranslateEngine(.deepl)
+        model.translationSession.confirmDisclosure(.providerSwitch(.openrouter))
 
         #expect(settings.selectedProvider == .apple, "the read sheet's switch is not applied")
         #expect(
-            model.providerAwaitingDisclosure == .retranslateEngine(.deepl),
+            model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl),
             "the newer intent stays staged for its own sheet"
         )
         #expect(
@@ -134,27 +107,23 @@ struct AppModelCloudDisclosureTests {
     /// sheet, and the user re-clicks once it resolves.
     @Test("a verified provider switch does not clobber a held intent")
     func verifiedProbeDoesNotClobberHeldIntent() async {
-        let settings = makeSettings(provider: .apple)
+        let settings = configuredSettings(.apple, suite: "test.AppModelCloudDisclosure")
         try? settings.saveKey("test-key-1234", for: .openrouter)
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelCloudDisclosure",
             translationSettings: settings,
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelCloudDisclosure"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            translationTransport: successfulProbeTransport(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            translationTransport: successfulProbeTransport()
         )
         // A re-translate selection holds the slot, the way
         // `selectRetranslateEngine` stages it behind the disclosure.
-        model.providerAwaitingDisclosure = .retranslateEngine(.deepl)
+        model.translationSession.providerAwaitingDisclosure = .retranslateEngine(.deepl)
 
-        let verified = await model.verifyAndSelectTranslationProvider(.openrouter)
+        let verified = await model.translationSession.verifyAndSelect(.openrouter)
 
         #expect(verified.didVerify)
         #expect(settings.testResult(for: .openrouter) == .success)
         #expect(
-            model.providerAwaitingDisclosure == .retranslateEngine(.deepl),
+            model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl),
             "the held re-translate intent stays staged — the probe does not clobber it"
         )
         #expect(settings.selectedProvider == .apple, "the switch is not applied either")
@@ -166,28 +135,24 @@ struct AppModelCloudDisclosureTests {
     /// provider raises the disclosure again.
     @Test("declining the disclosure keeps the current provider and re-arms the gate")
     func decliningDisclosureKeepsSelection() async {
-        let settings = makeSettings(provider: .apple)
+        let settings = configuredSettings(.apple, suite: "test.AppModelCloudDisclosure")
         try? settings.saveKey("test-key-1234", for: .openrouter)
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelCloudDisclosure",
             translationSettings: settings,
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelCloudDisclosure"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            translationTransport: successfulProbeTransport(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            translationTransport: successfulProbeTransport()
         )
 
-        _ = await model.verifyAndSelectTranslationProvider(.openrouter)
-        model.declineCloudDisclosure()
+        _ = await model.translationSession.verifyAndSelect(.openrouter)
+        model.translationSession.declineDisclosure()
 
-        #expect(model.providerAwaitingDisclosure == nil)
+        #expect(model.translationSession.providerAwaitingDisclosure == nil)
         #expect(settings.selectedProvider == .apple)
 
-        let verified = await model.verifyAndSelectTranslationProvider(.openrouter)
+        let verified = await model.translationSession.verifyAndSelect(.openrouter)
 
         #expect(verified.didVerify)
-        #expect(model.providerAwaitingDisclosure == .providerSwitch(.openrouter), "the disclosure re-arms")
+        #expect(model.translationSession.providerAwaitingDisclosure == .providerSwitch(.openrouter), "the disclosure re-arms")
         #expect(settings.selectedProvider == .apple)
 
         await stopTranslation(model)
@@ -197,26 +162,22 @@ struct AppModelCloudDisclosureTests {
     /// switching from one external provider to another raises it again.
     @Test("switching between external providers raises the disclosure every time")
     func switchingExternalProvidersRepeatsDisclosure() async {
-        let settings = makeSettings(provider: .apple)
+        let settings = configuredSettings(.apple, suite: "test.AppModelCloudDisclosure")
         try? settings.saveKey("test-key-1234", for: .openrouter)
         try? settings.saveKey("test-key-1234", for: .google)
-        let model = AppModel(
+        let model = makeIdleModel(
+            suite: "test.AppModelCloudDisclosure",
             translationSettings: settings,
-            asrModelSettings: isolatedASRModelSettings(suite: "test.AppModelCloudDisclosure"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            translationTransport: successfulProbeTransport(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil }
+            translationTransport: successfulProbeTransport()
         )
 
-        _ = await model.verifyAndSelectTranslationProvider(.openrouter)
-        model.confirmCloudDisclosure(.providerSwitch(.openrouter))
+        _ = await model.translationSession.verifyAndSelect(.openrouter)
+        model.translationSession.confirmDisclosure(.providerSwitch(.openrouter))
         #expect(settings.selectedProvider == .openrouter)
 
-        _ = await model.verifyAndSelectTranslationProvider(.google)
+        _ = await model.translationSession.verifyAndSelect(.google)
 
-        #expect(model.providerAwaitingDisclosure == .providerSwitch(.google), "the switch re-raises the disclosure")
+        #expect(model.translationSession.providerAwaitingDisclosure == .providerSwitch(.google), "the switch re-raises the disclosure")
         #expect(settings.selectedProvider == .openrouter, "the selection waits for confirmation")
 
         await stopTranslation(model)
@@ -241,27 +202,27 @@ struct AppModelCloudDisclosureTests {
     func archivePickerRespectsHeldIntent() async {
         let sut = await makeSUT()
 
-        sut.model.providerAwaitingDisclosure = .retranslateEngine(.deepl)
+        sut.model.translationSession.providerAwaitingDisclosure = .retranslateEngine(.deepl)
         sut.model.requestArchiveTranslation(engine: .google, lang: "fr")
 
         #expect(
-            sut.model.providerAwaitingDisclosure == .retranslateEngine(.deepl),
+            sut.model.translationSession.providerAwaitingDisclosure == .retranslateEngine(.deepl),
             "the held intent is untouched — the raise would swap the presented sheet"
         )
         #expect(!sut.model.archiveTranslationRunning, "the blocked pick starts nothing")
 
-        sut.model.providerAwaitingDisclosure = nil
+        sut.model.translationSession.providerAwaitingDisclosure = nil
         sut.model.requestArchiveTranslation(engine: .google, lang: "fr")
 
         #expect(
-            sut.model.providerAwaitingDisclosure
+            sut.model.translationSession.providerAwaitingDisclosure
                 == .archiveTranslation(.google, lang: "fr", session: sut.id, presenter: .mainWindow),
             "the external pick stages its own disclosure intent"
         )
         #expect(!sut.model.archiveTranslationRunning)
 
         // With the slot free, the Apple Intelligence pick needs no sheet and starts.
-        sut.model.providerAwaitingDisclosure = nil
+        sut.model.translationSession.providerAwaitingDisclosure = nil
         sut.model.retranslate.laneArmTimeout = .milliseconds(40)
         sut.model.requestArchiveTranslation(engine: .appleHighFidelity, lang: "fr")
 
@@ -269,10 +230,40 @@ struct AppModelCloudDisclosureTests {
             sut.model.archiveTranslationJob.activity != .idle,
             "the Apple Intelligence pick starts its run without a sheet"
         )
-        #expect(sut.model.providerAwaitingDisclosure == nil)
+        #expect(sut.model.translationSession.providerAwaitingDisclosure == nil)
         #expect(
             await pollUntil(timeout: 5) { !sut.model.archiveTranslationRunning },
             "the sheet-less Apple start winds down"
+        )
+    }
+
+    @Test("the disclosure count reads the open archive or the listed summary by presenter")
+    func disclosureSentenceCountByPresenter() async {
+        let sut = await makeSUT()
+        sut.model.archiveProjection.reload()
+
+        #expect(
+            sut.model.cloudDisclosureSentenceCount(
+                .archiveTranslation(.google, lang: "fr", session: sut.id, presenter: .mainWindow)
+            ) == 3,
+            "the main-window count reads the opened archive's missing sentences"
+        )
+        #expect(
+            sut.model.cloudDisclosureSentenceCount(
+                .archiveTranslation(.google, lang: "fr", session: sut.id, presenter: .archiveWindow)
+            ) == 3,
+            "the archive-window count reads the listed summary's missing sentences"
+        )
+        #expect(
+            sut.model.cloudDisclosureSentenceCount(
+                .archiveTranslation(.google, lang: "fr", session: 999_999, presenter: .archiveWindow)
+            ) == nil,
+            "an unlisted session has no count to show"
+        )
+        #expect(
+            sut.model.cloudDisclosureSentenceCount(.providerSwitch(.google)) == nil
+                && sut.model.cloudDisclosureSentenceCount(.retranslateEngine(.google)) == nil,
+            "the settings intents carry no count"
         )
     }
 }

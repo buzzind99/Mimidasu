@@ -13,28 +13,6 @@ struct AppModelTranslationEngineKindTests {
 
     // MARK: - Fixtures
 
-    private func makeSettings(provider: TranslationProvider) -> TranslationSettings {
-        let settings = isolatedTranslationSettings(suite: "test.AppModelEngineKind")
-        if provider != .apple {
-            // A configured external provider is selected (the Settings key
-            // card does this once the post-save connection test succeeds and
-            // the cloud disclosure is confirmed).
-            try? settings.saveKey("test-key-1234", for: provider)
-            settings.select(provider)
-        }
-        return settings
-    }
-
-    /// Transport that always answers with the given HTTP status.
-    private func constantStatusTransport(_ status: Int) -> HTTPTranslationTransport {
-        HTTPTranslationTransport(timeout: 5) { request in
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil
-            )!
-            return (Data(), response)
-        }
-    }
-
     /// Builds an `AppModel` over the given settings with the model resolve
     /// and the high-fidelity probe stubbed hermetically.
     private func makeModel(
@@ -55,15 +33,15 @@ struct AppModelTranslationEngineKindTests {
         // OpenRouter, whose 401 is permanent — the ladder stops, `stop` winds
         // down. (Google's 401 is a transient `.serverError` and would retry.)
         let model = makeModel(
-            settings: makeSettings(provider: .openrouter),
+            settings: configuredSettings(.openrouter, suite: "test.AppModelEngineKind"),
             transport: constantStatusTransport(401)
         )
         // Let the launch check land while detached: a late `resolved` would
         // otherwise flip the freshly stopped `.idle` to `.needsModel`.
         await model.initialModelCheck?.value
         model.phase = .running
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .external)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .external)
 
         #expect(model.retranslate.activeEngineKind == .openrouter)
 
@@ -76,7 +54,7 @@ struct AppModelTranslationEngineKindTests {
 
     @Test("an unprobed Apple activation reads fast provisionally")
     func unprobedAppleReadsFastProvisionally() {
-        let model = makeModel(settings: makeSettings(provider: .apple))
+        let model = makeModel(settings: configuredSettings(.apple, suite: "test.AppModelEngineKind"))
 
         #expect(model.retranslate.activeEngineKind == .appleFast)
     }
@@ -93,11 +71,9 @@ struct AppModelTranslationEngineKindTests {
     ) throws {
         // `activeEngineKind` only reports the high-fidelity identity on
         // 26.4+; below it the answer is always the fast model.
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("the high-fidelity identity requires macOS 26.4")
-        }
-        let model = makeModel(settings: makeSettings(provider: .apple))
-        model.appleHighFidelityProbe = (true, probeTarget)
+        try TestEnvironment.requireMacOS26_4("the high-fidelity identity requires macOS 26.4")
+        let model = makeModel(settings: configuredSettings(.apple, suite: "test.AppModelEngineKind"))
+        model.translationSession.appleHighFidelityProbe = (true, probeTarget)
 
         #expect(model.retranslate.activeEngineKind == expected)
     }

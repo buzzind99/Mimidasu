@@ -12,8 +12,6 @@ struct AppModelTranslationTargetTests {
 
     // MARK: - Fixtures
 
-    private let resultTimeout: TimeInterval = 5
-
     private func makeSettings(
         provider: TranslationProvider = .openrouter,
         target: TargetLanguage = TargetLanguage(code: "zh-Hans")
@@ -23,14 +21,6 @@ struct AppModelTranslationTargetTests {
         settings.select(provider)
         settings.select(target)
         return settings
-    }
-
-    /// Tears the model's translation worker down (stop requires a session
-    /// phase; the queue worker is what actually needs cancelling).
-    private func stopTranslation(_ model: AppModel) async {
-        model.phase = .running
-        model.stop()
-        #expect(await pollUntil(timeout: 5) { model.phase == .idle }, "stop() winds the phase down to idle")
     }
 
     // MARK: - Queue + Apple config
@@ -47,21 +37,21 @@ struct AppModelTranslationTargetTests {
             translationTransport: constantStatusTransport(500)
         )
 
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         #expect(model.translationQueue.targetLangCode == "zh-Hans", "attach stamps the queue")
 
         // Re-engage the Apple host: its config must carry the same target.
         model.phase = .running
         settings.select(.apple)
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .apple)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .apple)
         #expect(
-            model.translationConfig?.target == Locale.Language(identifier: "zh-Hans"),
+            model.translationSession.translationConfig?.target == Locale.Language(identifier: "zh-Hans"),
             "the Apple config targets the selected language"
         )
         #expect(
-            model.translationConfig?.source == Locale.Language(identifier: "ja"),
+            model.translationSession.translationConfig?.source == Locale.Language(identifier: "ja"),
             "the source stays fixed to Japanese"
         )
 
@@ -75,15 +65,13 @@ struct AppModelTranslationTargetTests {
     /// suite cancels visibly instead of passing silently.
     @Test("the Apple config prefers the high-fidelity strategy when available")
     func appleConfigPrefersHighFidelityWhenAvailable() async throws {
-        guard #available(macOS 26.4, *) else {
-            try Test.cancel("preferredStrategy requires macOS 26.4")
-        }
+        guard #available(macOS 26.4, *) else { try Test.cancel("preferredStrategy requires macOS 26.4") }
         let model = makeIdleModel(suite: "test.AppModelTarget")
 
-        model.retryTranslation()
-        #expect(model.translationConfig != nil, "the Apple path builds the config synchronously")
+        model.translationSession.retry()
+        #expect(model.translationSession.translationConfig != nil, "the Apple path builds the config synchronously")
         #expect(
-            model.translationConfig?.preferredStrategy == .highFidelity,
+            model.translationSession.translationConfig?.preferredStrategy == .highFidelity,
             "the config prefers the high-fidelity strategy"
         )
 
@@ -138,7 +126,7 @@ struct AppModelTranslationTargetTests {
             suite: "test.AppModelTarget", translationSettings: settings, translationTransport: transport
         )
 
-        model.retryTranslation()
+        model.translationSession.retry()
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
         #expect(await pollUntil(timeout: resultTimeout) { !bodies.bodies.isEmpty })
 
@@ -150,17 +138,6 @@ struct AppModelTranslationTargetTests {
         #expect(decoded.messages[0].content.contains("ASR output"))
 
         await stopTranslation(model)
-    }
-
-    /// Transport that always answers with the given HTTP status (a failing
-    /// engine without retry-inducing latency).
-    private func constantStatusTransport(_ status: Int) -> HTTPTranslationTransport {
-        HTTPTranslationTransport(timeout: 5) { request in
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil
-            )!
-            return (Data(), response)
-        }
     }
 
     /// Thread-safe request-body log (transports run off the main actor).

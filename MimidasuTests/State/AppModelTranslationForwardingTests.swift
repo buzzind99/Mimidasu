@@ -2,7 +2,7 @@
 import Testing
 
 /// Tests the observation paths the translation surfaces depend on: the
-/// `translationRuntime` snapshot the status surfaces read, the
+/// `runtime` snapshot the status surfaces read, the
 /// provider-intent token the disclosure sheet tracks, the lane's armed
 /// session config its `.translationTask` hosts observe, and the row plan's
 /// in-flight marker. Engine identity (`activeTranslationEngine` /
@@ -23,30 +23,30 @@ struct AppModelTranslationForwardingTests {
     func providerIntentTokensAdvance() async {
         let model = await makeModel()
 
-        let firstIntent = model.noteTranslationProviderIntent()
-        let secondIntent = model.noteTranslationProviderIntent()
+        let firstIntent = model.translationSession.noteProviderIntent()
+        let secondIntent = model.translationSession.noteProviderIntent()
         #expect(secondIntent > firstIntent, "each row click gets a new token")
     }
 
-    @Test("a coordinator-side status change propagates through the AppModel forwarder")
+    @Test("a coordinator-side status change propagates to observers")
     func statusForwarderPropagates() async {
         let model = await makeModel()
-        let observed = ObservedValuesRecorder(read: { model.translationStatus })
+        let observed = ObservedValuesRecorder(read: { model.translationSession.translationStatus })
 
         model.translationSession.publishStatus(.translating)
 
         #expect(
             await pollUntil { observed.values == [.translating] },
-            "the status forwarder fires observation"
+            "the published status fires observation"
         )
     }
 
-    @Test("a status landing through handleTranslationStatus propagates")
+    @Test("a status landing through handleStatus propagates")
     func statusHandlerPropagates() async {
         let model = await makeModel()
-        let observed = ObservedValuesRecorder(read: { model.translationStatus })
+        let observed = ObservedValuesRecorder(read: { model.translationSession.translationStatus })
 
-        model.handleTranslationStatus(.retrying("External translation failed, 1 retries left"))
+        model.translationSession.handleStatus(.retrying("External translation failed, 1 retries left"))
 
         #expect(
             await pollUntil {
@@ -80,7 +80,7 @@ struct AppModelTranslationForwardingTests {
         let target = model.translationSettings.targetLanguage
         let entry = model.pane.entries[0]
         let observed = ObservedValuesRecorder(read: {
-            model.retranslateRowPlan(for: entry, surface: .live, target: target).isRetranslating
+            model.retranslate.rowPlan(for: entry, surface: .live, target: target).isRetranslating
         })
 
         model.retranslate.retranslateSentence(sentence)
@@ -125,7 +125,7 @@ struct AppModelTranslationForwardingTests {
         let model = await makeModel()
         let target = model.translationSettings.targetLanguage
 
-        let unlanded = model.retranslatePlan(surface: .live, target: target).context.live
+        let unlanded = model.retranslate.plan(surface: .live, target: target).context.live
         #expect(
             unlanded.runsFast == !AppleTierAvailability.supportsStrategySelection,
             "above the strategy API an unlanded probe leaves the live identity unprovable"
@@ -135,7 +135,7 @@ struct AppModelTranslationForwardingTests {
         model.translationSession.activeTranslationEngine = .external
         model.translationSession.activeExternalProvider = .google
 
-        let external = model.retranslatePlan(surface: .live, target: target).context.live
+        let external = model.retranslate.plan(surface: .live, target: target).context.live
         #expect(!external.runsFast, "an external live session runs no Apple kind")
         #expect(!external.runsHighFidelity, "an external live session runs no Apple kind")
 
@@ -145,9 +145,9 @@ struct AppModelTranslationForwardingTests {
         model.translationSession.activeTranslationEngine = .apple
         model.translationSession.activeExternalProvider = nil
         let targetCode = model.translationSettings.targetLanguage.code
-        model.appleHighFidelityProbe = (false, targetCode)
+        model.translationSession.appleHighFidelityProbe = (false, targetCode)
 
-        let appleFast = model.retranslatePlan(surface: .live, target: target).context.live
+        let appleFast = model.retranslate.plan(surface: .live, target: target).context.live
         #expect(appleFast.runsFast, "a landed fast identity is provable")
         #expect(!appleFast.runsHighFidelity, "the fast identity is not the high-fidelity engine")
     }

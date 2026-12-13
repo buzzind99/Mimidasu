@@ -15,29 +15,6 @@ struct AppModelTranslationEngineTests {
 
     // MARK: - Fixtures
 
-    private func makeSettings(provider: TranslationProvider) -> TranslationSettings {
-        let settings = isolatedTranslationSettings(suite: "test.AppModelEngine")
-        if provider != .apple {
-            // A configured external provider is selected (the Settings key
-            // card does this once the post-save connection test succeeds and
-            // the cloud disclosure is confirmed).
-            try? settings.saveKey("test-key-1234", for: provider)
-            settings.select(provider)
-        }
-        return settings
-    }
-
-    /// Transport that always answers with the given HTTP status (a failing
-    /// engine without retry-inducing latency: 401 is non-transient).
-    private func constantStatusTransport(_ status: Int) -> HTTPTranslationTransport {
-        HTTPTranslationTransport(timeout: 5) { request in
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil
-            )!
-            return (Data(), response)
-        }
-    }
-
     /// Transport that answers every request with a valid chat-completions
     /// reply, so an LLM provider's translation probe succeeds.
     private func successfulTranslationTransport() -> HTTPTranslationTransport {
@@ -68,14 +45,6 @@ struct AppModelTranslationEngineTests {
         }
     }
 
-    /// Tears the model's translation worker down (stop requires a session
-    /// phase; the queue worker is what actually needs cancelling).
-    private func stopTranslation(_ model: AppModel) async {
-        model.phase = .running
-        model.stop()
-        #expect(await pollUntil(timeout: 5) { model.phase == .idle }, "stop() winds the phase down to idle")
-    }
-
     /// Builds an `AppModel` over the given settings with the model resolve
     /// and the high-fidelity probe stubbed hermetically — Apple activations
     /// never reach the real `LanguageAvailability`.
@@ -98,31 +67,32 @@ struct AppModelTranslationEngineTests {
         settings.select(.openrouter)
         let model = makeModel(settings: settings)
 
-        model.retryTranslation()
+        model.translationSession.retry()
 
-        #expect(model.translationRuntime.engine == .apple)
-        #expect(model.translationConfig != nil)
+        #expect(model.translationSession.runtime.engine == .apple)
+        #expect(model.translationSession.translationConfig != nil)
     }
 
-    @Test("each external provider builds its engine and spawns the worker")
-    func eachExternalProviderBuildsItsEngine() async {
-        for provider in [TranslationProvider.openrouter, .google, .deepl, .openai] {
-            let model = makeModel(
-                settings: makeSettings(provider: provider),
-                transport: constantStatusTransport(401)
-            )
+    @Test(
+        "each external provider builds its engine and spawns the worker",
+        arguments: [TranslationProvider.openrouter, .google, .deepl, .openai]
+    )
+    func eachExternalProviderBuildsItsEngine(provider: TranslationProvider) async {
+        let model = makeModel(
+            settings: configuredSettings(provider, suite: "test.AppModelEngine"),
+            transport: constantStatusTransport(401)
+        )
 
-            model.retryTranslation()
-            #expect(
-                await pollUntil { model.translationStatus == .ready },
-                "retryTranslation publishes .ready (\(provider))"
-            )
+        model.translationSession.retry()
+        #expect(
+            await pollUntil { model.translationSession.translationStatus == .ready },
+            "retry publishes .ready (\(provider))"
+        )
 
-            #expect(model.translationRuntime.engine == .external, "\(provider)")
-            #expect(model.translationConfig == nil, "\(provider)")
+        #expect(model.translationSession.runtime.engine == .external, "\(provider)")
+        #expect(model.translationSession.translationConfig == nil, "\(provider)")
 
-            await stopTranslation(model)
-        }
+        await stopTranslation(model)
     }
 
     // MARK: - Latched auto-fallback
@@ -130,21 +100,21 @@ struct AppModelTranslationEngineTests {
     @Test("an exhausted external engine latches Apple fallback with a degraded status")
     func externalFailureLatchesAppleFallback() async {
         let model = makeModel(
-            settings: makeSettings(provider: .openrouter),
+            settings: configuredSettings(.openrouter, suite: "test.AppModelEngine"),
             transport: constantStatusTransport(401)
         )
 
-        model.retryTranslation()
-        #expect(model.translationRuntime.engine == .external)
+        model.translationSession.retry()
+        #expect(model.translationSession.runtime.engine == .external)
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
 
-        #expect(await pollUntil { model.translationRuntime.fallbackLatched }, "the exhausted engine latches the Apple fallback")
+        #expect(await pollUntil { model.translationSession.runtime.fallbackLatched }, "the exhausted engine latches the Apple fallback")
 
-        #expect(model.translationRuntime.fallbackLatched)
-        #expect(model.translationRuntime.engine == .apple)
-        #expect(model.translationConfig != nil, "the Apple host must be re-activated")
+        #expect(model.translationSession.runtime.fallbackLatched)
+        #expect(model.translationSession.runtime.engine == .apple)
+        #expect(model.translationSession.translationConfig != nil, "the Apple host must be re-activated")
         #expect(
-            model.translationStatus
+            model.translationSession.translationStatus
                 == .degraded(
                     "External translation failed — using Apple on-device. "
                         + "Invalid API key. Check the key in Settings, then reconnect.",
@@ -161,29 +131,29 @@ struct AppModelTranslationEngineTests {
     @Test("a manual retry re-arms the one-way fallback latch")
     func manualRetryRearmsFallbackLatch() async {
         let model = makeModel(
-            settings: makeSettings(provider: .openrouter),
+            settings: configuredSettings(.openrouter, suite: "test.AppModelEngine"),
             transport: constantStatusTransport(401)
         )
 
         // First failure: latches onto Apple.
-        model.retryTranslation()
+        model.translationSession.retry()
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
-        #expect(await pollUntil { model.translationRuntime.fallbackLatched }, "the first failure latches the Apple fallback")
+        #expect(await pollUntil { model.translationSession.runtime.fallbackLatched }, "the first failure latches the Apple fallback")
 
         // Manual retry resets the latch and re-attempts the external engine
         // (the key may have been fixed).
-        model.retryTranslation()
-        #expect(!model.translationRuntime.fallbackLatched, "the retry re-arms the fallback")
-        #expect(model.translationRuntime.engine == .external)
+        model.translationSession.retry()
+        #expect(!model.translationSession.runtime.fallbackLatched, "the retry re-arms the fallback")
+        #expect(model.translationSession.runtime.engine == .external)
 
         // A second failure re-latches instead of parking on .unavailable.
         model.translationQueue.enqueue(makeSentence(index: 1, text: "こんにちは"))
         #expect(
-            await pollUntil { model.translationRuntime.fallbackLatched },
+            await pollUntil { model.translationSession.runtime.fallbackLatched },
             "the retried failure re-latches the Apple fallback"
         )
-        #expect(model.translationRuntime.engine == .apple, "no parking on .unavailable")
-        #expect(model.translationConfig != nil, "the Apple host is re-activated again")
+        #expect(model.translationSession.runtime.engine == .apple, "no parking on .unavailable")
+        #expect(model.translationSession.translationConfig != nil, "the Apple host is re-activated again")
 
         await stopTranslation(model)
     }
@@ -213,7 +183,7 @@ struct AppModelTranslationEngineTests {
             return (body, response)
         }
         let model = makeModel(
-            settings: makeSettings(provider: .openrouter),
+            settings: configuredSettings(.openrouter, suite: "test.AppModelEngine"),
             transport: transport
         )
         let recorder = TextRecorder()
@@ -226,14 +196,14 @@ struct AppModelTranslationEngineTests {
             result: { _, translation in recorder.record(translation.text) },
             status: { [weak model] status in
                 statuses.append(status)
-                model?.handleTranslationStatus(status)
+                model?.translationSession.handleStatus(status)
             },
             workerChanged: { [weak model] attached in
                 model?.translationSession.workerAttached = attached
             }
         )
 
-        model.retryTranslation()
+        model.translationSession.retry()
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
 
         // The queue publishes .ready after the result; poll on the status so
@@ -261,40 +231,40 @@ extension AppModelTranslationEngineTests {
     /// records it. While idle the change is deferred to session start.
     @Test("a mid-session provider change re-attaches the engine; idle defers")
     func providerChangeReattachesEngineMidSession() async {
-        let settings = makeSettings(provider: .openrouter)
+        let settings = configuredSettings(.openrouter, suite: "test.AppModelEngine")
         let model = makeModel(
             settings: settings,
             transport: constantStatusTransport(401)
         )
 
         // Attach the external engine (as session start would).
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .openrouter)
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .openrouter)
 
         // Idle: a selection change defers — nothing activates.
         settings.select(.apple)
         model.phase = .idle
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .external, "no activation while idle")
-        #expect(model.translationRuntime.externalProvider == .openrouter)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .external, "no activation while idle")
+        #expect(model.translationSession.runtime.externalProvider == .openrouter)
 
         // Running: the change re-attaches Apple right away.
         model.phase = .running
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .apple)
-        #expect(model.translationRuntime.externalProvider == nil)
-        #expect(model.translationConfig != nil, "the Apple host must be re-activated")
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .apple)
+        #expect(model.translationSession.runtime.externalProvider == nil)
+        #expect(model.translationSession.translationConfig != nil, "the Apple host must be re-activated")
 
         // Back to an external provider (configured + selected, as the key
         // card's verified-key path does): the new engine is built and
         // recorded.
         try? settings.saveKey("test-key-1234", for: .google)
         settings.select(.google)
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .google)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .google)
 
         await stopTranslation(model)
     }
@@ -304,26 +274,26 @@ extension AppModelTranslationEngineTests {
     /// fallback card.
     @Test("a mid-session provider change resets the fallback latch")
     func providerChangeResetsFallbackLatch() async {
-        let settings = makeSettings(provider: .openrouter)
+        let settings = configuredSettings(.openrouter, suite: "test.AppModelEngine")
         let model = makeModel(
             settings: settings,
             transport: constantStatusTransport(401)
         )
 
-        model.retryTranslation()
+        model.translationSession.retry()
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
-        #expect(await pollUntil { model.translationRuntime.fallbackLatched }, "the failure latches the Apple fallback")
+        #expect(await pollUntil { model.translationSession.runtime.fallbackLatched }, "the failure latches the Apple fallback")
 
         // A verified Google key selects it (the key card's success path);
         // the explicit change then rebuilds the queue onto the Google engine.
         try? settings.saveKey("test-key-1234", for: .google)
         settings.select(.google)
         model.phase = .running
-        model.translationProviderDidChange()
+        model.translationSession.providerDidChange()
 
-        #expect(!model.translationRuntime.fallbackLatched, "an explicit change re-arms the fallback")
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .google)
+        #expect(!model.translationSession.runtime.fallbackLatched, "an explicit change re-arms the fallback")
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .google)
         #expect(
             !model.toasts.toasts.contains { toast in toast.key == ToastKey.translationFallback },
             "the fallback card is dismissed"
@@ -338,31 +308,34 @@ extension AppModelTranslationEngineTests {
     /// provider once it verifies.
     @Test("selecting an unconfigured provider keeps the active engine")
     func unconfiguredProviderChangeKeepsActiveEngine() async {
-        let settings = makeSettings(provider: .openrouter)
+        let settings = configuredSettings(.openrouter, suite: "test.AppModelEngine")
         let model = makeModel(
             settings: settings,
             transport: constantStatusTransport(401)
         )
 
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
-        #expect(model.translationRuntime.externalProvider == .openrouter)
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
+        #expect(model.translationSession.runtime.externalProvider == .openrouter)
 
         // Selecting DeepL with no key: the OpenRouter engine stays attached.
         model.phase = .running
         settings.select(.deepl)
-        model.translationProviderDidChange()
+        model.translationSession.providerDidChange()
 
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .openrouter, "the unconfigured selection doesn't evict the active engine")
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(
+            model.translationSession.runtime.externalProvider == .openrouter,
+            "the unconfigured selection doesn't evict the active engine"
+        )
 
         // A verified DeepL key selects it (the key card's success path) and
         // then activates it.
         try? settings.saveKey("test-key-1234", for: .deepl)
         settings.select(.deepl)
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .deepl)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .deepl)
 
         await stopTranslation(model)
     }
@@ -375,26 +348,26 @@ extension AppModelTranslationEngineTests {
     /// contract).
     @Test("a verified probe holds for disclosure; confirming attaches its engine")
     func verifiedProbeSelectsProvider() async {
-        let settings = makeSettings(provider: .google)
+        let settings = configuredSettings(.google, suite: "test.AppModelEngine")
         try? settings.saveKey("test-key-1234", for: .openrouter)
         let model = makeModel(
             settings: settings,
             transport: successfulTranslationTransport()
         )
         await model.initialModelCheck?.value
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         model.phase = .running
 
-        _ = await model.verifyAndSelectTranslationProvider(.openrouter)
-        model.confirmCloudDisclosure(.providerSwitch(.openrouter))
+        _ = await model.translationSession.verifyAndSelect(.openrouter)
+        model.translationSession.confirmDisclosure(.providerSwitch(.openrouter))
         #expect(settings.selectedProvider == .openrouter, "confirming moves the selection")
-        #expect(model.translationRuntime.externalProvider == .google, "activation waits for the settings-change observer")
+        #expect(model.translationSession.runtime.externalProvider == .google, "activation waits for the settings-change observer")
 
         // SettingsView's onChange applies the selection change.
-        model.translationProviderDidChange()
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .openrouter)
+        model.translationSession.providerDidChange()
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .openrouter)
 
         await stopTranslation(model)
     }
@@ -405,7 +378,7 @@ extension AppModelTranslationEngineTests {
     /// never engages.
     @Test("a verified Apple probe selects Apple directly")
     func verifiedAppleProbeSelectsAppleDirectly() async {
-        let settings = makeSettings(provider: .google)
+        let settings = configuredSettings(.google, suite: "test.AppModelEngine")
         // A stored Apple "key" satisfies `verifyKey`'s has-key read; the
         // tester's `.apple` case returns without touching the network.
         try? settings.saveKey("test-key-1234", for: .apple)
@@ -418,11 +391,11 @@ extension AppModelTranslationEngineTests {
         await model.initialModelCheck?.value
         model.phase = .running
 
-        let verified = await model.verifyAndSelectTranslationProvider(.apple)
+        let verified = await model.translationSession.verifyAndSelect(.apple)
 
         #expect(verified.didVerify)
         #expect(settings.selectedProvider == .apple, "the selection applies immediately")
-        #expect(model.providerAwaitingDisclosure == nil, "on-device needs no disclosure")
+        #expect(model.translationSession.providerAwaitingDisclosure == nil, "on-device needs no disclosure")
 
         await stopTranslation(model)
     }
@@ -432,22 +405,22 @@ extension AppModelTranslationEngineTests {
     /// untouched.
     @Test("a failed probe records the failure and leaves the active engine untouched")
     func failedProbeKeepsActiveEngine() async {
-        let settings = makeSettings(provider: .openrouter)
+        let settings = configuredSettings(.openrouter, suite: "test.AppModelEngine")
         try? settings.saveKey("test-key-1234", for: .google)
         let model = makeModel(
             settings: settings,
             transport: constantStatusTransport(403)
         )
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         model.phase = .running
 
-        let verified = await model.verifyAndSelectTranslationProvider(.google)
+        let verified = await model.translationSession.verifyAndSelect(.google)
 
         #expect(verified == .failed)
         #expect(settings.selectedProvider == .openrouter, "the selection stays put")
         #expect(settings.testResult(for: .google) == .failure("Invalid API key"))
-        #expect(model.translationRuntime.externalProvider == .openrouter, "the active engine is untouched")
+        #expect(model.translationSession.runtime.externalProvider == .openrouter, "the active engine is untouched")
 
         await stopTranslation(model)
     }
@@ -457,7 +430,7 @@ extension AppModelTranslationEngineTests {
         let settings = isolatedTranslationSettings(suite: "test.AppModelEngine")
         let model = makeModel(settings: settings)
 
-        let verified = await model.verifyAndSelectTranslationProvider(.deepl)
+        let verified = await model.translationSession.verifyAndSelect(.deepl)
 
         #expect(verified == .failed)
         #expect(settings.testResult(for: .deepl) == .failure("Connection failed"))
@@ -469,29 +442,29 @@ extension AppModelTranslationEngineTests {
     /// reset and the external engine comes back.
     @Test("verifying the already-selected provider re-attaches its engine and resets the latch")
     func verifyingSelectedProviderReattaches() async {
-        let settings = makeSettings(provider: .openrouter)
+        let settings = configuredSettings(.openrouter, suite: "test.AppModelEngine")
         let model = makeModel(
             settings: settings,
             transport: failThenSucceedTransport()
         )
         await model.initialModelCheck?.value
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
 
         // A failed translation latches the Apple fallback…
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
-        #expect(await pollUntil { model.translationRuntime.fallbackLatched })
-        #expect(model.translationRuntime.engine == .apple)
+        #expect(await pollUntil { model.translationSession.runtime.fallbackLatched })
+        #expect(model.translationSession.runtime.engine == .apple)
 
         // …then a successful probe of the selected provider re-engages it.
         model.phase = .running
-        let verified = await model.verifyAndSelectTranslationProvider(.openrouter)
+        let verified = await model.translationSession.verifyAndSelect(.openrouter)
 
         #expect(verified.didVerify)
         #expect(settings.testResult(for: .openrouter) == .success)
-        #expect(!model.translationRuntime.fallbackLatched, "re-engagement re-arms the latch")
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .openrouter)
+        #expect(!model.translationSession.runtime.fallbackLatched, "re-engagement re-arms the latch")
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .openrouter)
 
         await stopTranslation(model)
     }
@@ -503,32 +476,32 @@ extension AppModelTranslationEngineTests {
     /// attached engine.
     @Test("a successful model probe records success without persisting or re-attaching")
     func successfulModelProbeDoesNotPersist() async {
-        let settings = makeSettings(provider: .google)
+        let settings = configuredSettings(.google, suite: "test.AppModelEngine")
         try? settings.saveKey("test-key-1234", for: .openai)
         let model = makeModel(
             settings: settings,
             transport: successfulTranslationTransport()
         )
         await model.initialModelCheck?.value
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         model.phase = .running
 
-        let verified = await model.verifyModel("gpt-6-luna", for: .openai)
+        let verified = await model.translationSession.verifyModel("gpt-6-luna", for: .openai)
 
         #expect(verified)
         #expect(settings.testResult(for: .openai) == .success)
         #expect(settings.model(for: .openai).isEmpty, "the draft is not persisted")
         #expect(settings.selectedProvider == .google, "the selection is unchanged")
-        #expect(model.translationRuntime.engine == .external, "the active engine is untouched")
-        #expect(model.translationRuntime.externalProvider == .google)
+        #expect(model.translationSession.runtime.engine == .external, "the active engine is untouched")
+        #expect(model.translationSession.runtime.externalProvider == .google)
 
         await stopTranslation(model)
     }
 
     @Test("a failed model probe records the fixed copy and leaves the stored model and engine alone")
     func failedModelProbeLeavesStoredModel() async {
-        let settings = makeSettings(provider: .google)
+        let settings = configuredSettings(.google, suite: "test.AppModelEngine")
         try? settings.saveKey("test-key-1234", for: .openai)
         let attempts = Mutex(0)
         let transport = HTTPTranslationTransport(timeout: 5) { request in
@@ -540,11 +513,11 @@ extension AppModelTranslationEngineTests {
         }
         let model = makeModel(settings: settings, transport: transport)
         await model.initialModelCheck?.value
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         model.phase = .running
 
-        let verified = await model.verifyModel("gpt-6-luna", for: .openai)
+        let verified = await model.translationSession.verifyModel("gpt-6-luna", for: .openai)
 
         #expect(!verified)
         #expect(
@@ -553,8 +526,8 @@ extension AppModelTranslationEngineTests {
         )
         #expect(settings.model(for: .openai).isEmpty, "the stored model is unchanged")
         #expect(settings.selectedProvider == .google, "the selection is unchanged")
-        #expect(model.translationRuntime.engine == .external, "the active engine is untouched")
-        #expect(model.translationRuntime.externalProvider == .google)
+        #expect(model.translationSession.runtime.engine == .external, "the active engine is untouched")
+        #expect(model.translationSession.runtime.externalProvider == .google)
         #expect(attempts.withLock { count in count } == 2, "the probe tries the compatible fallback once")
 
         await stopTranslation(model)
@@ -565,7 +538,7 @@ extension AppModelTranslationEngineTests {
     /// seeds the new engine with that cache.
     @Test("a compatible-mode model probe caches the downgrade and the UI commit re-attaches")
     func compatibleModelProbeCachesAndReattaches() async throws {
-        let settings = makeSettings(provider: .google)
+        let settings = configuredSettings(.google, suite: "test.AppModelEngine")
         try? settings.saveKey("test-key-1234", for: .openai)
         let attempts = Mutex(0)
         let bodies = Mutex([Data]())
@@ -584,11 +557,11 @@ extension AppModelTranslationEngineTests {
         }
         let model = makeModel(settings: settings, transport: transport)
         await model.initialModelCheck?.value
-        model.retryTranslation()
-        #expect(await pollUntil { model.translationStatus == .ready })
+        model.translationSession.retry()
+        #expect(await pollUntil { model.translationSession.translationStatus == .ready })
         model.phase = .running
 
-        let verified = await model.verifyModel("gpt-6-sol", for: .openai)
+        let verified = await model.translationSession.verifyModel("gpt-6-sol", for: .openai)
 
         #expect(verified)
         #expect(settings.model(for: .openai).isEmpty, "the probe does not persist the draft")
@@ -597,7 +570,7 @@ extension AppModelTranslationEngineTests {
             "the downgrade is cached under the resolved draft, not the provider default"
         )
         #expect(settings.selectedProvider == .google, "the selection waits for the caller")
-        #expect(model.translationRuntime.externalProvider == .google, "the probe does not re-attach")
+        #expect(model.translationSession.runtime.externalProvider == .google, "the probe does not re-attach")
         #expect(attempts.withLock { count in count } == 2)
 
         // The key card commits the verified draft, then the settings observer
@@ -605,11 +578,11 @@ extension AppModelTranslationEngineTests {
         // rejected fast-mode fields on its first request.
         settings.setModel("gpt-6-sol", for: .openai)
         settings.select(.openai)
-        model.translationProviderDidChange()
+        model.translationSession.providerDidChange()
 
         #expect(settings.model(for: .openai) == "gpt-6-sol")
-        #expect(model.translationRuntime.engine == .external)
-        #expect(model.translationRuntime.externalProvider == .openai)
+        #expect(model.translationSession.runtime.engine == .external)
+        #expect(model.translationSession.runtime.externalProvider == .openai)
 
         model.translationQueue.enqueue(makeSentence(index: 0, text: "テスト"))
         #expect(await pollUntil { bodies.withLock { log in log.count == 3 } })
@@ -628,7 +601,7 @@ extension AppModelTranslationEngineTests {
         let settings = isolatedTranslationSettings(suite: "test.AppModelEngine")
         let model = makeModel(settings: settings)
 
-        let verified = await model.verifyModel("gpt-6-luna", for: .openai)
+        let verified = await model.translationSession.verifyModel("gpt-6-luna", for: .openai)
 
         #expect(!verified)
         #expect(settings.testResult(for: .openai) == .failure("Connection failed"))
@@ -637,7 +610,7 @@ extension AppModelTranslationEngineTests {
 
     @Test("verifying a configured LLM provider caches its compatible-mode downgrade")
     func verifyKeyCachesCompatibleMode() async {
-        let settings = makeSettings(provider: .openai)
+        let settings = configuredSettings(.openai, suite: "test.AppModelEngine")
         let attempts = Mutex(0)
         let transport = HTTPTranslationTransport(timeout: 5) { request in
             let attempt = attempts.withLock { state -> Int in
@@ -654,7 +627,7 @@ extension AppModelTranslationEngineTests {
         let model = makeModel(settings: settings, transport: transport)
         await model.initialModelCheck?.value
 
-        let verified = await model.verifyAndSelectTranslationProvider(.openai)
+        let verified = await model.translationSession.verifyAndSelect(.openai)
 
         #expect(verified.didVerify)
         #expect(settings.testResult(for: .openai) == .success)

@@ -17,8 +17,7 @@ struct AppModelTranslationTests {
     // MARK: - Fixtures
 
     private let sentenceText = "テスト"
-    /// First translate loads the pack model; generous for slow machines.
-    private let resultTimeout: TimeInterval = 20
+    // First translate loads the pack model; generous for slow machines.
 
     /// Stubbed launch check: the real locator hashes the dev GGUF and feeds
     /// the engine warm-up — real blocking work tests must never trigger.
@@ -27,9 +26,7 @@ struct AppModelTranslationTests {
     }
 
     private func makeInstalledJAToENSession() async throws -> TranslationSession {
-        guard #available(macOS 26.0, *) else {
-            try Test.cancel("TranslationSession(installedSource:) requires macOS 26")
-        }
+        guard #available(macOS 26.0, *) else { try Test.cancel("TranslationSession(installedSource:) requires macOS 26") }
         guard await TestEnvironment.jaToENPackInstalled() else {
             try Test.cancel("ja→en translation pack is not installed")
         }
@@ -51,7 +48,7 @@ struct AppModelTranslationTests {
         model.sessionController.onSentence?(makeSentence(index: 0, text: sentenceText))
 
         #expect(
-            await pollUntil(timeout: resultTimeout) {
+            await pollUntil(timeout: generousTimeout) {
                 !(model.pane.entries.first?.translations.isEmpty ?? true)
             },
             "the translation lands in the transcript"
@@ -60,7 +57,7 @@ struct AppModelTranslationTests {
         #expect(translation.lang == "en")
         #expect(!translation.text.isEmpty)
         #expect(model.pane.entries[0].joinedTranslations == translation.text)
-        #expect(model.translationStatus == .ready)
+        #expect(model.translationSession.translationStatus == .ready)
     }
 
     // MARK: - Enqueue cache
@@ -76,7 +73,7 @@ struct AppModelTranslationTests {
 
         model.sessionController.onSentence?(makeSentence(index: 0, text: sentenceText))
         #expect(
-            await pollUntil(timeout: resultTimeout) {
+            await pollUntil(timeout: generousTimeout) {
                 !(model.pane.entries.first?.translations.isEmpty ?? true)
             },
             "the first translation lands before the repeat"
