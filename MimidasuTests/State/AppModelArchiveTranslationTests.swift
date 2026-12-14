@@ -184,14 +184,12 @@ struct AppModelArchiveTranslationTests {
             sut.model.archiveTranslationJob.lastRun?.request.sessionID == sut.id,
             "the retry stays on the original run's archive"
         )
-        #expect(
-            storedEntries(sut.store, id: sut.id).allSatisfy { entry in entry.translation(for: "fr") != nil },
-            "the retry lands into the run's own archive"
-        )
-        #expect(
-            storedEntries(sut.store, id: otherID).allSatisfy { entry in entry.translations.isEmpty },
-            "the open session is never modified"
-        )
+        expectStoredEntries(sut.store, id: sut.id, count: 3, "the retry lands into the run's own archive") { entry in
+            entry.translation(for: "fr") != nil
+        }
+        expectStoredEntries(sut.store, id: otherID, count: 1, "the open session is never modified") { entry in
+            entry.translations.isEmpty
+        }
     }
 
     @Test("retrying a run whose session left the archive posts the unavailable toast")
@@ -228,7 +226,19 @@ struct AppModelArchiveTranslationTests {
     }
 
     private func storedEntries(_ store: ArchiveStore, id: Int64) -> [SessionEntry] {
-        ((try? store.sessionResult(id: id).get()) ?? nil)?.entries ?? []
+        store.requireSession(id: id)?.entries ?? []
+    }
+
+    /// Pins the stored entry count before checking every entry, so a
+    /// failed or absent read (collapsed to `[]`) cannot pass the
+    /// `allSatisfy` vacuously.
+    private func expectStoredEntries(
+        _ store: ArchiveStore, id: Int64, count: Int, _ message: Comment,
+        matching predicate: @escaping (SessionEntry) -> Bool
+    ) {
+        let entries = storedEntries(store, id: id)
+        #expect(entries.count == count, "stored entry count for session \(id): expected \(count)")
+        #expect(entries.allSatisfy(predicate), message)
     }
 }
 
@@ -384,7 +394,7 @@ extension AppModelArchiveTranslationTests {
         sut.model.deleteArchive(id: sut.id)
 
         #expect(sut.model.pane.openArchive == nil, "the delete after the run closes the archive")
-        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) == nil, "the delete after the run removes it")
+        #expect(sut.store.requireSession(id: sut.id) == nil, "the delete after the run removes it")
     }
 
     // MARK: - One job at a time

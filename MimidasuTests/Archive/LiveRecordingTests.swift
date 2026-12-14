@@ -162,7 +162,7 @@ struct LiveRecordingTests {
         // A `recording` row is not listed, so `list()` cannot see a stray
         // one: read the unlisted surface directly (the fixture's first row
         // would be id 1).
-        #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "a refused producer writes nothing")
+        #expect(store.requireSummary(id: 1) == nil, "a refused producer writes nothing")
 
         recording.status.begin()
         #expect(recording.status.acceptsWrites, "begin opens the window")
@@ -246,7 +246,7 @@ struct LiveRecordingTests {
         #expect(finalizedRows.isEmpty, "an empty session has nothing to finalize")
         #expect(!recording.status.acceptsWrites, "the finish closes the window")
         #expect(recording.status.recordingID == nil)
-        #expect(((try? store.summaryResult(id: 1).get()) ?? nil) == nil, "no recording row was created")
+        #expect(store.requireSummary(id: 1) == nil, "no recording row was created")
     }
 
     @Test("finish with a row finalizes it and forgets the row")

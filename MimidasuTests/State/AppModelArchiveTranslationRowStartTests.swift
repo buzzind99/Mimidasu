@@ -75,7 +75,7 @@ struct AppModelArchiveTranslationRowStartTests {
         let otherID = appendArchive(to: sut.store)
         sut.model.archiveProjection.reload()
         sut.model.deleteArchive(id: otherID)
-        #expect(((try? sut.store.sessionResult(id: otherID).get()) ?? nil) == nil, "the session is gone before the start")
+        #expect(sut.store.requireSession(id: otherID) == nil, "the session is gone before the start")
         let engine = ScriptedArchiveEngine()
         install(engine, for: .google, on: sut.model)
 

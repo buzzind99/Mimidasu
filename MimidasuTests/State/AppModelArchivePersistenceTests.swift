@@ -87,7 +87,7 @@ struct AppModelArchivePersistenceTests {
 
         #expect(await pollUntil { sut.model.liveRecording.status.recordingID != nil }, "first sentence persists")
         #expect(sut.model.pane.entries.count == 1)
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "a recording row is not listed")
+        #expect(sut.store.requireSummaries().isEmpty, "a recording row is not listed")
 
         await stop(sut)
 
@@ -224,7 +224,7 @@ struct AppModelArchivePersistenceTests {
 
         await stop(sut)
 
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty)
+        #expect(sut.store.requireSummaries().isEmpty)
         #expect(!sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent })
     }
 
@@ -366,7 +366,7 @@ struct AppModelArchivePersistenceTests {
         #expect(warnings.count == 1, "one warning for the whole session")
 
         await stop(sut)
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty)
+        #expect(sut.store.loadSummaries() == .failure(.openFailed))
         #expect(!sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent })
     }
 
@@ -405,7 +405,7 @@ struct AppModelArchivePersistenceTests {
 
         #expect(await pollUntil { sut.model.liveRecording.isFailed }, "the lost finalize latches")
         #expect(!sut.model.archiveAvailable, "the latched session reads as unavailable")
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "the rejected row never lists as finalized")
+        #expect(sut.store.requireSummaries().isEmpty, "the rejected row never lists as finalized")
         #expect(
             ((try? sut.store.sessionResult(id: id).get()) ?? nil)?.summary.status == .recording,
             "the row stays the live recording for the launch sweep"

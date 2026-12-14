@@ -147,7 +147,7 @@ struct AppModelArchiveWriteBackTests {
         #expect(sut.model.archiveProjection.openSummary == openSummaryBefore, "the open summary is untouched")
         #expect(sut.model.pane.openArchive?.summary == openSummaryBefore, "the pane reads the unchanged summary")
         #expect(sut.model.pane.openArchive?.summary.langs == langsBefore, "the open summary is untouched")
-        #expect(((try? sut.store.sessionResult(id: sut.id).get()) ?? nil) == nil, "the store still holds nothing")
+        #expect(sut.store.requireSession(id: sut.id) == nil, "the store still holds nothing")
         #expect(archiveWarnings(sut.model).isEmpty, "the seam itself posts no warning")
     }
 
@@ -599,8 +599,8 @@ extension AppModelArchiveWriteBackTests {
         // store holds nothing, neither cached surface changes, one closable
         // card carries the shared copy, and no pane row claims a translation
         // the store lacks.
-        #expect(((try? perRow.store.sessionResult(id: perRow.id).get()) ?? nil) == nil, "per-row: the store holds no session")
-        #expect(((try? bulk.store.sessionResult(id: bulk.id).get()) ?? nil) == nil, "bulk: the store holds no session")
+        #expect(perRow.store.requireSession(id: perRow.id) == nil, "per-row: the store holds no session")
+        #expect(bulk.store.requireSession(id: bulk.id) == nil, "bulk: the store holds no session")
         #expect(
             perRow.model.archiveProjection.summaries == perRowSummariesBefore,
             "per-row: the cached rows are unchanged"

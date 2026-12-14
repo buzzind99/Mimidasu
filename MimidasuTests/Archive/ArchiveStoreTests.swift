@@ -83,7 +83,7 @@ struct ArchiveStoreTests {
 
         startSession(store)
 
-        #expect(((try? store.loadSummaries().get()) ?? []).isEmpty)
+        #expect(store.requireSummaries().isEmpty)
     }
 
     @Test("sentence spans and text round-trip through load")
@@ -253,7 +253,7 @@ struct ArchiveStoreTests {
         #expect(loaded?.summary.displayTitle.isEmpty == false)
         #expect(loaded?.entries.map { entry in entry.sentence.text } == ["一つ目"])
         #expect(loaded?.characterCount == 3)
-        #expect(((try? store.sessionResult(id: id + 999).get()) ?? nil) == nil)
+        #expect(store.requireSession(id: id + 999) == nil)
     }
 
     @Test("delete removes the session and cascades to its sentences and translations")
@@ -268,8 +268,8 @@ struct ArchiveStoreTests {
         store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: id)
         #expect(store.delete(id: id))
 
-        #expect(((try? store.loadSummaries().get()) ?? []).isEmpty)
-        #expect(((try? store.sessionResult(id: id).get()) ?? nil) == nil)
+        #expect(store.requireSummaries().isEmpty)
+        #expect(store.requireSession(id: id) == nil)
         #expect(try rawRowCount(at: location, table: "sentences", id: id) == 0, "no orphan sentence survives")
         #expect(try rawRowCount(at: location, table: "translations", id: id) == 0, "no orphan translation survives")
     }
@@ -287,7 +287,7 @@ struct ArchiveStoreTests {
         #expect(((try? store.loadSummaries().get()) ?? []).first?.name == "Interview with Tanaka-san")
 
         #expect(store.rename(id: id, name: "   "))
-        #expect(((try? store.loadSummaries().get()) ?? []).first?.name == nil)
+        #expect(store.requireSummaries().first?.name == nil)
     }
 
     @Test("rows list newest first")
@@ -499,11 +499,11 @@ extension ArchiveStoreTests {
                 == ArchiveLanguageCount(lang: "fr", translated: 1)
         )
         #expect(
-            ((try? store.summaryResult(id: first).get()) ?? nil)?.languageCount(for: "de") == nil,
+            store.requireSummary(id: first)?.languageCount(for: "de") == nil,
             "another session's language stays out of the scoped read"
         )
         #expect(
-            ((try? store.summaryResult(id: first).get()) ?? nil)?.languageCount(for: "it") == nil,
+            store.requireSummary(id: first)?.languageCount(for: "it") == nil,
             "another session's untranslated membership stays out too"
         )
 
@@ -570,7 +570,7 @@ extension ArchiveStoreTests {
         #expect(store.delete(id: id))
 
         let reopened = ArchiveStore(location: location)
-        #expect(((try? reopened.summaryResult(id: id).get()) ?? nil) == nil, "the deleted id can't be queried")
+        #expect(reopened.requireSummary(id: id) == nil, "the deleted id can't be queried")
         #expect(try rawRowCount(at: location, table: "session_languages", id: id) == 0, "no orphan membership row survives")
     }
 }

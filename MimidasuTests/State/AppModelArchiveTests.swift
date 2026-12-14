@@ -326,7 +326,7 @@ struct AppModelArchiveTests {
         #expect(model.pane.openArchive?.summary == model.archiveProjection.openSummary)
 
         model.renameArchive(id: id, name: "  ")
-        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == nil)
+        #expect(model.archive.requireSummaries().first?.name == nil)
         #expect(model.archiveProjection.summaries.first?.name == nil, "the cached row clears the name")
         #expect(model.pane.openArchive?.summary.name == nil)
         #expect(model.pane.openArchive?.summary == model.archiveProjection.openSummary)
@@ -376,8 +376,8 @@ struct AppModelArchiveTests {
         #expect(model.archiveProjection.openSummary == nil)
         #expect(model.archiveProjection.summaries.isEmpty)
         #expect(model.pane.entries.isEmpty)
-        #expect(((try? model.archive.loadSummaries().get()) ?? []).isEmpty)
-        #expect(((try? model.archive.sessionResult(id: id).get()) ?? nil) == nil)
+        #expect(model.archive.requireSummaries().isEmpty)
+        #expect(model.archive.requireSession(id: id) == nil)
     }
 
     // MARK: - Finalize guard

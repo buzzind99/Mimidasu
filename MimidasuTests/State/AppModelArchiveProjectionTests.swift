@@ -157,7 +157,7 @@ struct AppModelArchiveProjectionTests {
         #expect(cachedRow(sut.model, id: sut.id) == nil, "the deleted row leaves the cache")
         #expect(sut.model.archiveProjection.openSummary == nil, "the deleted open summary clears")
         #expect(sut.model.pane.openArchive == nil, "the pane closes with the deleted session")
-        #expect(((try? sut.store.summaryResult(id: sut.id).get()) ?? nil) == nil, "the store holds nothing")
+        #expect(sut.store.requireSummary(id: sut.id) == nil, "the store holds nothing")
     }
 
     @Test("a live recording write lands in its row and adds no window row")
@@ -340,7 +340,7 @@ struct AppModelArchiveProjectionTests {
         #expect(cachedRow(sut.model, id: sut.id) == nil, "the deleted row leaves the cache")
         #expect(sut.model.archiveProjection.openSummary == nil, "the deleted open summary clears")
         #expect(sut.model.pane.openArchive == nil, "the pane closes with the deleted session")
-        #expect(((try? sut.store.summaryResult(id: sut.id).get()) ?? nil) == nil, "the store holds nothing")
+        #expect(sut.store.requireSummary(id: sut.id) == nil, "the store holds nothing")
     }
 
     @Test("append and pause leave the cached list and the open summary alone")

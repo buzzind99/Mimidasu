@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Testing
 
 /// Counts the projection's typed reads so a test can pin exactly which reads
 /// one operation triggered.
@@ -68,5 +69,47 @@ enum ArchiveProjectionFixtures {
             ArchiveStore(location: blocker.appendingPathComponent("archives.sqlite")),
             { try? FileManager.default.removeItem(at: root) }
         )
+    }
+}
+
+/// Failed-read-recording spellings of the store's typed reads for terminal
+/// asserts: `.success` returns its value (a `.success(nil)` stays nil — a
+/// genuinely absent id), while `.failure` records a test issue and returns
+/// the collapsed empty/absent value. Prefer these in terminal asserts over
+/// `((try? x.get()) ?? [])` / `?? nil`, which would mask a store failure as
+/// empty/absent. Do not use inside poll conditions — a poll already fails
+/// on timeout. Call only on the test task — an issue recorded from
+/// detached/background work does not attribute to the test and the failure
+/// signal is lost, the same reason `SyncPark` reports via its `timedOut`
+/// flag instead of recording.
+extension ArchiveStore {
+    func requireSummaries() -> [ArchivedSessionSummary] {
+        switch loadSummaries() {
+        case let .success(rows):
+            return rows
+        case let .failure(failure):
+            Issue.record("loadSummaries failed: \(failure)")
+            return []
+        }
+    }
+
+    func requireSession(id: Int64) -> ArchivedSession? {
+        switch sessionResult(id: id) {
+        case let .success(session):
+            return session
+        case let .failure(failure):
+            Issue.record("sessionResult failed: \(failure)")
+            return nil
+        }
+    }
+
+    func requireSummary(id: Int64) -> ArchivedSessionSummary? {
+        switch summaryResult(id: id) {
+        case let .success(summary):
+            return summary
+        case let .failure(failure):
+            Issue.record("summaryResult failed: \(failure)")
+            return nil
+        }
     }
 }

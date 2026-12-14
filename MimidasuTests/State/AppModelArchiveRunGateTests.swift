@@ -80,7 +80,7 @@ struct AppModelArchiveRunGateTests {
 
         sut.model.deleteArchive(id: otherID)
 
-        #expect(((try? sut.store.sessionResult(id: otherID).get()) ?? nil) == nil, "the foreign session is deleted")
+        #expect(sut.store.requireSession(id: otherID) == nil, "the foreign session is deleted")
         #expect(sut.model.pane.openArchive?.id == sut.id, "the run's pane is untouched")
 
         gate.open()

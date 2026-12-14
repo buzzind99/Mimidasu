@@ -117,7 +117,7 @@ struct AppModelSessionLifecycleTests {
 
         await stopAndWait(sut)
 
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "an empty session persists nothing")
+        #expect(sut.store.requireSummaries().isEmpty, "an empty session persists nothing")
         #expect(
             !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
             "no finalize, no Recent toast"
@@ -136,7 +136,7 @@ struct AppModelSessionLifecycleTests {
         await stopAndWait(sut)
 
         #expect(sut.model.sessionEndedAt != nil, "the host completion runs regardless")
-        #expect(((try? sut.store.loadSummaries().get()) ?? []).isEmpty, "the latched row is never finalized")
+        #expect(sut.store.requireSummaries().isEmpty, "the latched row is never finalized")
         #expect(
             !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
             "a rejected finalize must not announce itself"

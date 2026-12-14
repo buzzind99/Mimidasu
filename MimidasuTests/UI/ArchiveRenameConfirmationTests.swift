@@ -149,7 +149,8 @@ struct ArchiveRenameConfirmationActionTests {
         confirmation.cancel()
 
         #expect(pending == nil)
-        #expect(((try? model.archive.loadSummaries().get()) ?? []).first?.name == nil)
+        #expect(model.archive.requireSummaries().map(\.id) == [id], "the finalized row is listed")
+        #expect(model.archive.requireSummaries().first?.name == nil)
     }
 }
 
