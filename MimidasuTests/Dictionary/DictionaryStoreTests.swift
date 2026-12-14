@@ -299,8 +299,8 @@ final class DictionaryStoreTests {
         (.prepareFailed(returnCode: 3), "Dictionary decompression failed (return code 3)."),
         (.smokeTestFailed(reason: "open returned null"),
          "Dictionary failed its smoke query: open returned null."),
-        (.indexBuildFailed(reason: "JMDict database error 8: attempt to write a readonly database."),
-         "Dictionary index could not be built: JMDict database error 8: attempt to write a readonly database..")
+        (.indexBuildFailed(reason: "SQLite error 8: attempt to write a readonly database"),
+         "Dictionary index could not be built: SQLite error 8: attempt to write a readonly database.")
     ])
     func errorDescriptions(
         error: DictionaryStore.DictionaryStoreError, expected: String

@@ -397,7 +397,7 @@ private extension AppModelSessionBeginFailureTests {
         // that cannot create the index — keeps the hard gate but is reported
         // as a dictionary problem: the session never began.
         let failure = DictionaryStore.DictionaryStoreError.indexBuildFailed(
-            reason: "JMDict database error 8: attempt to write a readonly database. (macOS 15.5, SQLite 3.43.2)"
+            reason: "SQLite error 8: attempt to write a readonly database (macOS 15.5, SQLite 3.43.2)"
         )
         let message = failure.localizedDescription
         let sut = await makeSUT(

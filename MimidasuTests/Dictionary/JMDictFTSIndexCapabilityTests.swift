@@ -266,7 +266,7 @@ struct JMDictFTSIndexCapabilityTests {
 
         let reason = DictionaryStore.indexBuildFailureReason(error)
 
-        #expect(reason.contains("JMDict database error 1: error in tokenizer constructor."))
+        #expect(reason.contains("SQLite error 1: error in tokenizer constructor"))
         #expect(reason.contains(SQLiteDatabase.libraryVersion))
         #expect(reason.contains(Self.expectedMacOSVersionText()))
         #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))
@@ -284,7 +284,7 @@ struct JMDictFTSIndexCapabilityTests {
 
         let reason = DictionaryStore.indexBuildFailureReason(error)
 
-        #expect(reason.contains("JMDict database error 8: attempt to write a readonly database."))
+        #expect(reason.contains("SQLite error 8: attempt to write a readonly database"))
         #expect(reason.contains(Self.expectedMacOSVersionText()))
         #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))
         #expect(reason.contains(SQLiteDatabase.libraryVersion))

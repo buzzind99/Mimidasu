@@ -11,7 +11,7 @@ extension DictionaryStore {
     private static func describe(_ error: SQLiteDatabase.Error) -> String {
         switch error {
         case .unavailable: "database unavailable"
-        case let .sqlite(code, message): DictionaryError.sqliteError(code: code, message: message).localizedDescription
+        case let .sqlite(code, message): "SQLite error \(code): \(message)"
         }
     }
 

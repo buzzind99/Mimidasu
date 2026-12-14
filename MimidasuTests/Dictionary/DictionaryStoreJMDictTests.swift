@@ -395,7 +395,7 @@ extension DictionaryStoreTests {
             Issue.record("expected .indexBuildFailed, got \(error)")
             return
         }
-        #expect(reason.hasPrefix("JMDict database error 8: attempt to write a readonly database."))
+        #expect(reason.hasPrefix("SQLite error 8: attempt to write a readonly database"))
         #expect(reason.contains(SQLiteDatabase.libraryVersion))
         #expect(reason.contains(DictionaryStore.hostDescription))
         #expect(!reason.contains(ProcessInfo.processInfo.operatingSystemVersionString))
