@@ -164,14 +164,47 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     /// on reset. Guarded by `state`: the IO path fills them inside the locked
     /// append scope, and teardown clears them under the same lock.
     private struct ResamplerCache {
+        /// Set key for non-finite/non-positive rates: `!=` never
+        /// deduplicates NaN, so those rates all key to this sentinel.
+        private static let invalidRateKey = -1.0
+
         var converter: AVAudioConverter?
         var converterRate: Double = 0
         var inputFormat: AVAudioFormat?
         var inBuffer: AVAudioPCMBuffer?
         var outBuffer: AVAudioPCMBuffer?
+        /// Rates whose converter-creation failure already logged: a
+        /// failing rate retries creation on every buffer, so only its
+        /// first failure logs until a creation succeeds or the cache
+        /// resets. Non-finite/non-positive rates key to `invalidRateKey`
+        /// because `!=` never deduplicates NaN.
+        var converterFailureLoggedRates: Set<Double> = []
+        /// Formatted failure message stashed under the state lock and
+        /// emitted by `handleAudioBufferList` after release, so IO never
+        /// pays an OSLog write under `state`.
+        var pendingFailureLog: String?
+
+        /// Whether a creation failure at `rate` should log now: true only
+        /// for the first failure of each failing rate since the last
+        /// success or reset.
+        mutating func shouldLogConverterFailure(atRate rate: Double) -> Bool {
+            let key = rate.isFinite && rate > 0 ? rate : Self.invalidRateKey
+            guard !converterFailureLoggedRates.contains(key) else { return false }
+            converterFailureLoggedRates.insert(key)
+            return true
+        }
     }
 
     private var resampler = ResamplerCache()
+
+    /// Log-once latch for `extractMono`'s unsupported-format error, which
+    /// runs outside the state lock on every IO buffer: the first failing
+    /// buffer logs, the rest stay silent until the latch re-arms on the
+    /// next start, successful resume, or pipeline reset. An in-place
+    /// tap-format change without pause/start does not re-arm it.
+    /// Internal (not private) because the PCM extension lives in another
+    /// file.
+    let unsupportedFormatLogged = Mutex(false)
 
     var isRunning: Bool {
         state.withLock { current in current.isRunning }
@@ -249,6 +282,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
             throw error
         }
 
+        unsupportedFormatLogged.withLock { logged in logged = false }
         state.withLock { current in
             current.isRunning = true
             current.isPaused = false
@@ -317,6 +351,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         guard status == noErr else {
             throw CaptureError.classifyStartStatus(status)
         }
+        unsupportedFormatLogged.withLock { logged in logged = false }
         state.withLock { current in current.isPaused = false }
     }
 
@@ -360,6 +395,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
             halRig.teardownDetached(on: listenerQueue)
         }
         state.withLock { _ in resampler = ResamplerCache() }
+        unsupportedFormatLogged.withLock { logged in logged = false }
     }
 
     deinit {
@@ -389,13 +425,19 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         // was extracting. The locked re-check makes teardown/pause vs. an
         // in-flight callback mutually exclusive.
         var formatUnavailable = false
+        var pendingFailureLog: String?
         state.withLock { current in
             guard current.isRunning, !current.isPaused else { return }
-            guard append(mono, format: format, to: &current) else {
+            if append(mono, format: format, to: &current) {
+                emitFixedChunks(&current)
+            } else {
                 formatUnavailable = true
-                return
             }
-            emitFixedChunks(&current)
+            pendingFailureLog = resampler.pendingFailureLog
+            resampler.pendingFailureLog = nil
+        }
+        if let pendingFailureLog {
+            captureLog.error("\(pendingFailureLog, privacy: .public)")
         }
         if formatUnavailable {
             onIOError?(.formatUnavailable)
@@ -425,19 +467,30 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
         standardFormatWithSampleRate: Self.outputSampleRate, channels: 1
     )
 
+    /// Stashes a converter-creation failure message at most once per
+    /// failing rate (the IO path retries creation on every buffer).
+    /// Caller holds the state lock, like every other resampler access;
+    /// the message is emitted after release so IO never pays an OSLog
+    /// write under `state`.
+    private func noteConverterFailure(rate: Double, outputFormat: AVAudioFormat?) {
+        guard resampler.shouldLogConverterFailure(atRate: rate) else { return }
+        let formatText = outputFormat.map { format in "\(format)" } ?? "nil"
+        resampler.pendingFailureLog = "AVAudioConverter creation failed: \(rate) → \(formatText)"
+    }
+
     private func resample(_ mono: [Float], from rate: Double) -> [Float]? {
         if resampler.converterRate != rate {
             guard let inFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
                   let outputFormat,
                   let newConverter = AVAudioConverter(from: inFormat, to: outputFormat)
             else {
-                let formatText = outputFormat.map { format in "\(format)" } ?? "nil"
-                debugLog("AVAudioConverter creation failed: \(rate) → \(formatText)")
+                noteConverterFailure(rate: rate, outputFormat: outputFormat)
                 return nil
             }
             resampler.converter = newConverter
             resampler.inputFormat = inFormat
             resampler.converterRate = rate
+            resampler.converterFailureLoggedRates.removeAll()
             resampler.inBuffer = nil
             resampler.outBuffer = nil
         }
