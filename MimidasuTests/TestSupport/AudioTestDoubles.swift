@@ -1,20 +1,33 @@
 import Foundation
 @testable import Mimidasu
+import Synchronization
 
 /// Appends chunks/errors from a capture's callbacks. A reference box so the
 /// escaping callbacks can append; a fresh instance per test keeps tests
-/// isolated. Reads happen after the callback's handoff, so no lock is
-/// needed — the same discipline the per-suite copies documented.
+/// isolated. Lock-guarded like the other sinks because production
+/// `onChunk` fires on the capture queue.
 final class AudioDeliveryRecorder: @unchecked Sendable {
-    private(set) var chunks: [AudioChunk] = []
-    private(set) var errors: [CaptureError] = []
+    private struct State {
+        var chunks: [AudioChunk] = []
+        var errors: [CaptureError] = []
+    }
+
+    private let state = Mutex(State())
+
+    var chunks: [AudioChunk] {
+        state.withLock { current in current.chunks }
+    }
+
+    var errors: [CaptureError] {
+        state.withLock { current in current.errors }
+    }
 
     func record(_ chunk: AudioChunk) {
-        chunks.append(chunk)
+        state.withLock { current in current.chunks.append(chunk) }
     }
 
     func record(_ error: CaptureError) {
-        errors.append(error)
+        state.withLock { current in current.errors.append(error) }
     }
 }
 

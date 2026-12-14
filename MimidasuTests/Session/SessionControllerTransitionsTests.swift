@@ -202,6 +202,7 @@ struct SessionControllerTransitionsTests {
         await secondStop.value
 
         #expect(park.callCount == 1, "the engine finishes exactly once")
+        #expect(!park.timedOut, "the finish park opened before its deadline")
         #expect(sut.sentences().map { sentence in sentence.text } == [finishTailSentence])
     }
 
@@ -244,6 +245,7 @@ struct SessionControllerTransitionsTests {
         await secondPause.value
 
         #expect(park.callCount == 1, "the flush decode ran exactly once")
+        #expect(!park.timedOut, "the flush park opened before its deadline")
         #expect(sut.sentences().map { sentence in sentence.text } == [flushTailSentence])
     }
 

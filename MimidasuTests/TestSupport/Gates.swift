@@ -112,15 +112,24 @@ typealias PermitGate = CountingGate
 /// protocol methods (an engine's flush/finish): `park()` marks the call
 /// entered and blocks until `open()`. Calls after the open pass straight
 /// through, so a regression that calls twice cannot hang the suite; the wait
-/// is bounded so one that never opens surfaces as a failure, not a wedge.
+/// is bounded so one that never opens sets `timedOut` instead of wedging.
+/// The parking test asserts that flag after the call returns: parks run on
+/// detached tasks, where a recorded issue would not attribute to the test.
 final class SyncPark: @unchecked Sendable {
     private let condition = NSCondition()
     private var enteredValue = false
     private var openValue = false
+    private var timedOutValue = false
     private var calls = 0
 
     var isEntered: Bool {
         condition.withLock { enteredValue }
+    }
+
+    /// Whether any park hit its deadline without an open. Read by the
+    /// parking test after the parked call returns.
+    var timedOut: Bool {
+        condition.withLock { timedOutValue }
     }
 
     var callCount: Int {
@@ -135,7 +144,10 @@ final class SyncPark: @unchecked Sendable {
         condition.broadcast()
         let deadline = Date().addingTimeInterval(10)
         while !openValue {
-            guard condition.wait(until: deadline) else { break }
+            guard condition.wait(until: deadline) else {
+                timedOutValue = true
+                break
+            }
         }
     }
 

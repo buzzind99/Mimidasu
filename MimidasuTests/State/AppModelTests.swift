@@ -443,6 +443,7 @@ struct AppModelTests {
         gate.open()
         await check.value
         #expect(!model.isCheckingModel)
+        #expect(!gate.timedOut, "the model-check gate opened before its deadline")
     }
 
     @Test("start is a no-op when not idle")

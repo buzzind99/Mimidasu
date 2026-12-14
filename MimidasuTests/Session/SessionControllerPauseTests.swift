@@ -219,6 +219,7 @@ struct SessionControllerPauseTests {
 
         #expect(sut.sentences().map { sentence in sentence.text } == [flushTailSentence])
         #expect(park.callCount == 1, "the flush decode ran exactly once")
+        #expect(!park.timedOut, "the flush park opened before its deadline")
     }
 
     @Test("a pause after stop does not start another flush")
@@ -261,6 +262,7 @@ struct SessionControllerPauseTests {
         await secondPause.value
 
         #expect(park.callCount == 1, "the flush decode ran exactly once")
+        #expect(!park.timedOut, "the flush park opened before its deadline")
         #expect(sut.sentences().map { sentence in sentence.text } == [flushTailSentence])
     }
 

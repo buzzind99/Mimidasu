@@ -58,6 +58,7 @@ final class ScriptedASREngine: ASREngine, @unchecked Sendable {
     private struct State {
         var pollQueue: [ASREvent]
         var finishEvents: [ASREvent]
+        var flushEvents: [ASREvent]
         var prepareError: ASREngineError?
         var pushedChunks: [[Float]] = []
         var pushedTotal = 0
@@ -66,7 +67,6 @@ final class ScriptedASREngine: ASREngine, @unchecked Sendable {
     }
 
     private let log: CallLog?
-    private let flushEvents: [ASREvent]
     private let openStreamError: ASREngineError?
     private let finishConsumes: Bool
     private let logPrepare: Bool
@@ -93,7 +93,6 @@ final class ScriptedASREngine: ASREngine, @unchecked Sendable {
         logPoll: Bool = false
     ) {
         self.log = log
-        flushEvents = flush
         self.openStreamError = openStreamError
         self.finishConsumes = finishConsumes
         self.logPrepare = logPrepare
@@ -102,7 +101,7 @@ final class ScriptedASREngine: ASREngine, @unchecked Sendable {
         self.logFlush = logFlush
         self.logPoll = logPoll
         self.isMock = isMock
-        state = State(pollQueue: poll, finishEvents: finish, prepareError: prepareError)
+        state = State(pollQueue: poll, finishEvents: finish, flushEvents: flush, prepareError: prepareError)
     }
 
     /// Appends one more poll event; the poll tick picks it up on its next
@@ -188,7 +187,7 @@ final class ScriptedASREngine: ASREngine, @unchecked Sendable {
         }
         lock.withLock { state.flushCount += 1 }
         flushPark?.park()
-        return flushEvents
+        return lock.withLock { state.flushEvents }
     }
 }
 
@@ -298,11 +297,11 @@ final class ScriptedCapture: AudioCapturing, @unchecked Sendable {
         if let resumeGate {
             await resumeGate.acquire()
         }
-        if logReturned {
-            log?.record("\(name).resumeReturned")
-        }
         if let resumeError {
             throw resumeError
+        }
+        if logReturned {
+            log?.record("\(name).resumeReturned")
         }
     }
 }

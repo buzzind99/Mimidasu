@@ -95,6 +95,7 @@ struct SessionEngineChannelTests {
         #expect(isSuperseded(second))
         #expect(labels(of: deliveredEvents(firstOutcome) ?? []) == ["final:flush"])
         #expect(engine.flushCount == 1)
+        #expect(!park.timedOut, "the flush park opened before its deadline")
     }
 
     // MARK: - Stop and finish
@@ -124,6 +125,7 @@ struct SessionEngineChannelTests {
         #expect(engine.flushCount == 1)
         #expect(engine.finishCount == 1)
         #expect(isSuperseded(outcome))
+        #expect(!park.timedOut, "the flush park opened before its deadline")
     }
 
     @Test("a second finish waits out the one-shot and returns no events")
@@ -149,6 +151,7 @@ struct SessionEngineChannelTests {
         #expect(labels(of: firstEvents) == ["final:finish"])
         #expect(secondEvents.isEmpty)
         #expect(engine.finishCount == 1)
+        #expect(!park.timedOut, "the finish park opened before its deadline")
     }
 
     @Test("a pause after the finish is superseded")
