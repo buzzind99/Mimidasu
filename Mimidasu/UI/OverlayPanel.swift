@@ -78,6 +78,14 @@ class OverlayPanelController {
         if !(panel.contentView is any OverlayLockableHostingView) {
             installContent(in: panel)
         }
+        // Show-before-bind must not present a content-less panel: when
+        // install above bailed (no model/live bound yet), stay hidden and
+        // let the next show after bind install the content. The order-out
+        // also covers a hypothetically visible content-less panel.
+        guard panel.contentView is any OverlayLockableHostingView else {
+            panel.orderOut(nil)
+            return
+        }
         applySavedDefaults(to: panel)
         panel.orderFrontRegardless()
     }

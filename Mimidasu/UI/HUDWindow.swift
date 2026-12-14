@@ -18,7 +18,10 @@ final class HUDWindowController: OverlayPanelController {
     func bind(model: AppModel, live: LivePartialState) {
         self.model = model
         self.live = live
-        if let panel {
+        // A hidden panel has no content installed on purpose; reattaching it
+        // here would restart the observation and layout work the hide
+        // detached. The next show installs it from the current model.
+        if let panel, panel.isVisible {
             installContent(in: panel)
         }
     }
