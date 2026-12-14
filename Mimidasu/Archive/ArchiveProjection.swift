@@ -87,9 +87,12 @@ final class ArchiveProjection {
     /// Opens one stored session: loads its rows, stores its summary as the
     /// one open copy, and refreshes a listed row from that same value. An
     /// unlisted session is not inserted into the list. A genuinely missing
-    /// id returns nil leaving availability untouched; a faulted read
-    /// returns nil and records why in availability.
+    /// id returns nil leaving availability untouched. A faulted read of an
+    /// unlisted session likewise returns nil without condemning the cached
+    /// list; a faulted read of a listed session, and any open failure,
+    /// record why in availability.
     func open(id: Int64) -> ArchivedSession? {
+        let wasListed = summaries.contains { row in row.id == id }
         switch loadSession(id) {
         case let .success(.some(loaded)):
             // A stale transient fault clears only through a successful
@@ -108,7 +111,9 @@ final class ArchiveProjection {
         case .success(nil):
             return nil
         case let .failure(failure):
-            availability = Availability(failure)
+            if failure == .openFailed || wasListed {
+                availability = Availability(failure)
+            }
             return nil
         }
     }
