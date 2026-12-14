@@ -53,12 +53,18 @@ struct OverlayHeaderButtons: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // pointerStyle only applies on hover-tracking views; bare
+            // plain-style buttons need this no-op onHover to activate it.
+            .onHover { _ in }
+            .pointerStyle(.link)
+            .accessibilityLabel(locked ? lockedHelp : "Lock (click-through)")
             .help(locked ? lockedHelp : "Lock (click-through)")
         } else {
             Image(systemName: locked ? "lock.fill" : "lock.open.fill")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
         }
     }
 
@@ -75,12 +81,17 @@ struct OverlayHeaderButtons: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // pointerStyle needs hover tracking (see padlock button above).
+            .onHover { _ in }
+            .pointerStyle(.link)
+            .accessibilityLabel(button.help)
             .help(button.help)
         } else {
             Image(systemName: button.icon)
                 .font(.system(size: 10, weight: button.weight ?? .regular))
                 .foregroundStyle(button.tint)
                 .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
         }
     }
 }

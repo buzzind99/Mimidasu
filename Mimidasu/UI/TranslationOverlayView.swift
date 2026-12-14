@@ -137,6 +137,13 @@ struct TranslationOverlayView: View {
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .animation(.easeOut(duration: 0.18), value: visible)
+        .onHover { _ in }
+        .pointerStyle(visible ? .link : nil)
+        // Ghosting does not remove a button from the accessibility tree or
+        // Tab focus; a hidden control must not be announced or activatable.
+        .disabled(!visible)
+        .accessibilityHidden(!visible)
+        .accessibilityLabel(help)
         .help(help)
     }
 

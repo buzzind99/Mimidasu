@@ -269,7 +269,10 @@ private struct HUDCompletedSection: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { _ in }
+        .pointerStyle(disabled ? nil : .link)
         .disabled(disabled)
+        .accessibilityLabel(help)
         .help(help)
     }
 }
