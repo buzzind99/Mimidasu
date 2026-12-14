@@ -974,17 +974,37 @@ stage_readme() {
   local app="$1"
   local launch_notes
   if [[ "${SIGN_IDENTITY}" == "Developer ID Application:"* ]]; then
-    launch_notes='This app is signed with a Developer ID certificate and notarized
-(distributed via scripts/notarize.sh). Just double-click Mimidasu.app to
-install — no security workarounds needed.'
-  else
+    launch_notes='This app is signed with a Developer ID certificate.
+If macOS blocks the first launch:
+  1. Double-click Mimidasu.app once.
+  2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
+  3. Or run:  xattr -cr /Applications/Mimidasu.app'
+  elif [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    launch_notes='This app is signed with an ad-hoc local signature (not notarized by Apple).
+First launch may be blocked by macOS:
+  1. Double-click Mimidasu.app once.
+  2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
+  3. Or run:  xattr -cr /Applications/Mimidasu.app'
+  elif [[ "${SIGN_IDENTITY}" == "Mimidasu Dev" ]]; then
     launch_notes='This app is signed with a self-signed local certificate ("Mimidasu Dev").
 First launch may be blocked by macOS:
   1. Double-click Mimidasu.app once.
   2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
   3. Or run:  xattr -cr /Applications/Mimidasu.app'
+  else
+    launch_notes='This app is signed with a locally configured certificate (not notarized by Apple).
+First launch may be blocked by macOS:
+  1. Double-click Mimidasu.app once.
+  2. Open System Settings → Privacy & Security → scroll to "Open Anyway".
+  3. Or run:  xattr -cr /Applications/Mimidasu.app'
   fi
-  cat > "/tmp/mimidasu-launch-notes.txt" <<EOF
+  local tmp; tmp="$(mktemp)"
+  # The subshell owns the temp file: its EXIT trap removes it on success
+  # and failure (a failing step exits it and aborts the bare caller under
+  # set -e); a function-level trap would clobber a caller's EXIT trap.
+  (
+    trap 'rm -f "${tmp}"' EXIT
+    cat > "${tmp}" <<EOF
 Mimidasu — real-time system audio transcriber/translator
 
 ${launch_notes}
@@ -996,12 +1016,17 @@ translation language-pack download prompt.
 
 $(cat "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" 2>/dev/null || true)
 EOF
-  # Append the AGPL text after the heredoc so shell expansion can't touch
-  # the license text.
-  printf '\n' >> "/tmp/mimidasu-launch-notes.txt"
-  cat "${REPO_ROOT}/LICENSE.md" >> "/tmp/mimidasu-launch-notes.txt"
-  mkdir -p "${app}/Contents/Resources"
-  cp "/tmp/mimidasu-launch-notes.txt" "${app}/Contents/Resources/README.txt"
+    # Append the AGPL text after the heredoc so shell expansion can't touch
+    # the license text.
+    printf '\n' >> "${tmp}"
+    cat "${REPO_ROOT}/LICENSE.md" >> "${tmp}"
+    mkdir -p "${app}/Contents/Resources"
+    cp "${tmp}" "${app}/Contents/Resources/README.txt"
+    # cp's mode follows umask (new file) or the existing destination's
+    # mode, so set the shipped README's mode explicitly (world-readable
+    # like every other staged resource).
+    chmod 644 "${app}/Contents/Resources/README.txt"
+  )
 }
 
 # Stage a built app bundle, verify the staged bundle, and seal it — the one
@@ -1011,10 +1036,10 @@ EOF
 # Usage: stage_verify_seal "$APP" dmg|mas
 #
 # Reads the caller globals documented at the top of this file (REPO_ROOT,
-# SIGN_IDENTITY, CS_HARDEN — an array that may be unset or empty), plus, for
-# the mas channel only, MAS_PROFILE (the .provisionprofile to embed) and
-# SEAL_ENTITLEMENTS (the entitlements plist to seal with; defaults to
-# Config/Mimidasu.entitlements when unset).
+# SIGN_IDENTITY, CS_HARDEN — an array that may be unset or empty), plus
+# MAS_PROFILE (for the mas channel only; the .provisionprofile to embed) and
+# SEAL_ENTITLEMENTS (both channels; the entitlements plist to seal with;
+# defaults to Config/Mimidasu.entitlements when unset).
 #
 # Order is load-bearing. The runtime, notices/readme, the embedded profile
 # (mas), and the symbol strip all modify the bundle, and the floor gate runs

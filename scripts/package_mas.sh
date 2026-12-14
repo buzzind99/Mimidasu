@@ -136,6 +136,10 @@ echo "==> Staging runtime, embedding profile, and signing app bundle"
 # checked the local/ sources they were copied from), and seals the bundle.
 stage_verify_seal "${APP}" mas
 
+echo
+echo "==> Entitlements on the signed app:"
+codesign -d --entitlements :- "${APP}" 2>/dev/null | plutil -p - 2>/dev/null || true
+
 if [[ "${SKIP_PKG:-0}" == "1" ]]; then
   echo
   echo "SKIP_PKG=1 — signed app ready: ${APP}"

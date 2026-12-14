@@ -43,7 +43,7 @@ export APP_VERSION
 DMG="${REPO_ROOT}/build/pkg/Mimidasu-${APP_VERSION}.dmg"
 # The Mimi → Mimidasu rename changed the default profile name; a pre-rename
 # "mimi-notary" profile still works, so fall back to it when the new default
-# is absent (mirrors the legacy "Mimidasu Dev" signing fallback in bootstrap.sh).
+# is absent.
 DEFAULT_NOTARY_PROFILE="mimidasu-notary"
 LEGACY_NOTARY_PROFILE="mimi-notary"
 NOTARY_PROFILE="${NOTARY_PROFILE:-${DEFAULT_NOTARY_PROFILE}}"
