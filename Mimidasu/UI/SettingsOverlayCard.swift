@@ -39,9 +39,12 @@ struct SettingsOverlayCard: View {
     }
 
     /// The size ranges capped against this display, shared by each
-    /// slider's range and its readout: the readout shows the effective
-    /// (capped) size the dummy renders, which differs from the stored
-    /// size only when the stored size exceeds this display's cap.
+    /// slider's range and its readout. The readout caps against the
+    /// Settings (key-window) screen, resolved fresh on every body pass,
+    /// so after a cross-display drag it may differ transiently from the
+    /// dummy's cap, which follows each panel's own screen mid-edit; it
+    /// differs from the stored size only when the stored size exceeds
+    /// this display's cap.
     private var cappedHUDWidthRange: ClosedRange<Double> {
         OverlaySettings.cappedRange(
             OverlaySettings.hudWidthRange, displayDimension: Double(displayVisibleFrame.width)

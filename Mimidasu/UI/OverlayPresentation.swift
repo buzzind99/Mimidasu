@@ -48,14 +48,24 @@ enum OverlayPresentation {
     /// The HUD's show-time values, read from a snapshot. The origin is
     /// not part of the plan because the HUD refits its height after the
     /// width lands — it must be computed from that post-refit size via
-    /// `origin(forFittedSize:)`.
+    /// `origin(forFittedSize:)`. The width is capped display-only at the
+    /// same bound the settings dummy uses (the stored range capped
+    /// against the visible frame less the display margin), so a stored
+    /// width wider than the placement screen cannot push the trailing
+    /// header cluster off-screen — except on a display narrower than
+    /// the minimum width, where the range lower bound still wins. The
+    /// snapshot is never written back.
+    @MainActor
     static func hudPlan(
         snapshot: OverlaySettingsSnapshot, visibleFrame: CGRect
     ) -> HUDOverlayPlan {
-        HUDOverlayPlan(
+        let widthCap = OverlaySettings.cappedRange(
+            OverlaySettings.hudWidthRange, displayDimension: Double(visibleFrame.width)
+        ).upperBound
+        return HUDOverlayPlan(
             alpha: alpha(snapshot.panelOpacity),
             locked: snapshot.hudLockedByDefault,
-            width: CGFloat(snapshot.hudWidth),
+            width: CGFloat(min(snapshot.hudWidth, widthCap)),
             anchor: snapshot.hudAnchor,
             offset: CGPoint(
                 x: CGFloat(snapshot.hudOffsetX),
@@ -67,16 +77,31 @@ enum OverlayPresentation {
 
     /// The translation overlay's show-time values, read from a snapshot;
     /// unlike the HUD its size is fully known up front, so the placed
-    /// frame is computed here.
+    /// frame is computed here. Both size dimensions are capped
+    /// display-only at the same bounds the settings dummy uses (the
+    /// stored ranges capped against the visible frame less the display
+    /// margin), so an oversized stored size cannot push the trailing
+    /// header cluster off-screen — except on a display smaller than
+    /// the minimum size, where the range lower bounds still win. The
+    /// snapshot is never written back.
+    @MainActor
     static func translationPlan(
         snapshot: OverlaySettingsSnapshot, visibleFrame: CGRect
     ) -> TranslationOverlayPlan {
-        TranslationOverlayPlan(
+        let widthCap = OverlaySettings.cappedRange(
+            OverlaySettings.translationWidthRange,
+            displayDimension: Double(visibleFrame.width)
+        ).upperBound
+        let heightCap = OverlaySettings.cappedRange(
+            OverlaySettings.translationHeightRange,
+            displayDimension: Double(visibleFrame.height)
+        ).upperBound
+        return TranslationOverlayPlan(
             alpha: alpha(snapshot.panelOpacity),
             locked: snapshot.translationLockedByDefault,
             size: CGSize(
-                width: CGFloat(snapshot.translationWidth),
-                height: CGFloat(snapshot.translationHeight)
+                width: CGFloat(min(snapshot.translationWidth, widthCap)),
+                height: CGFloat(min(snapshot.translationHeight, heightCap))
             ),
             anchor: snapshot.translationAnchor,
             offset: CGPoint(

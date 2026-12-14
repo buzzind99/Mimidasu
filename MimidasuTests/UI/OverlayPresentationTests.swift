@@ -231,4 +231,89 @@ struct OverlayPresentationTests {
         #expect(!plan.locked)
         #expect(plan.size == CGSize(width: 360, height: 480))
     }
+
+    @Test("the HUD plan caps an oversized width at the display bound and passes in-range widths through")
+    func hudPlanWidthDisplayCap() {
+        let smallFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+        let oversized = OverlayPresentation.hudPlan(
+            snapshot: makeSnapshot(
+                hudLockedByDefault: true,
+                hudWidth: OverlaySettings.hudWidthRange.upperBound
+            ),
+            visibleFrame: smallFrame
+        )
+        #expect(oversized.width == 752)
+
+        // The cap is unconditional: an unlocked oversized HUD caps too.
+        let oversizedUnlocked = OverlayPresentation.hudPlan(
+            snapshot: makeSnapshot(
+                hudLockedByDefault: false,
+                hudWidth: OverlaySettings.hudWidthRange.upperBound
+            ),
+            visibleFrame: smallFrame
+        )
+        #expect(oversizedUnlocked.width == 752)
+        #expect(!oversizedUnlocked.locked)
+
+        let inRange = OverlayPresentation.hudPlan(
+            snapshot: makeSnapshot(hudWidth: 700),
+            visibleFrame: smallFrame
+        )
+        #expect(inRange.width == 700)
+
+        let tinyFrame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let tinyOversized = OverlayPresentation.hudPlan(
+            snapshot: makeSnapshot(
+                hudLockedByDefault: true,
+                hudWidth: OverlaySettings.hudWidthRange.upperBound
+            ),
+            visibleFrame: tinyFrame
+        )
+        #expect(tinyOversized.width == 360)
+    }
+
+    @Test("the translation plan caps oversized dimensions at the display bounds and passes in-range sizes through")
+    func translationPlanSizeDisplayCap() {
+        let smallFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+        let oversized = OverlayPresentation.translationPlan(
+            snapshot: makeSnapshot(
+                translationLockedByDefault: true,
+                translationWidth: OverlaySettings.translationWidthRange.upperBound,
+                translationHeight: OverlaySettings.translationHeightRange.upperBound
+            ),
+            visibleFrame: smallFrame
+        )
+        #expect(oversized.size == CGSize(width: 752, height: 552))
+
+        // The cap is unconditional: an unlocked oversized panel caps too.
+        let oversizedUnlocked = OverlayPresentation.translationPlan(
+            snapshot: makeSnapshot(
+                translationLockedByDefault: false,
+                translationWidth: OverlaySettings.translationWidthRange.upperBound,
+                translationHeight: OverlaySettings.translationHeightRange.upperBound
+            ),
+            visibleFrame: smallFrame
+        )
+        #expect(oversizedUnlocked.size == CGSize(width: 752, height: 552))
+        #expect(!oversizedUnlocked.locked)
+
+        let inRange = OverlayPresentation.translationPlan(
+            snapshot: makeSnapshot(translationWidth: 400, translationHeight: 500),
+            visibleFrame: smallFrame
+        )
+        #expect(inRange.size == CGSize(width: 400, height: 500))
+
+        let tinyFrame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let tinyOversized = OverlayPresentation.translationPlan(
+            snapshot: makeSnapshot(
+                translationLockedByDefault: true,
+                translationWidth: OverlaySettings.translationWidthRange.upperBound,
+                translationHeight: OverlaySettings.translationHeightRange.upperBound
+            ),
+            visibleFrame: tinyFrame
+        )
+        #expect(tinyOversized.size == CGSize(width: 280, height: 200))
+    }
 }
