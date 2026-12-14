@@ -21,7 +21,8 @@ extension AppModel {
 
     /// Master switch behind the sidebar's overlay button: any overlay open
     /// counts as on, so pressing closes both; with everything closed,
-    /// pressing reopens the subtitle overlay only.
+    /// pressing reopens the subtitle overlay, and the translation overlay
+    /// too when its open-by-default setting is on.
     func toggleOverlays() {
         if anyOverlayVisible {
             hideOverlays()

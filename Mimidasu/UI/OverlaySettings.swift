@@ -342,7 +342,8 @@ final class OverlaySettings {
         translationOffsetY = translation.offsetY
         translationLockedByDefault = translation.locked
         translationOpenByDefault =
-            (defaults.object(forKey: Self.translationOpenByDefaultKey) as? Bool) ?? false
+            (defaults.object(forKey: Self.translationOpenByDefaultKey) as? Bool)
+                ?? Self.translationOpenDefault
 
         panelOpacity = Self.loadedClampedValue(
             forKey: Self.panelOpacityKey,
