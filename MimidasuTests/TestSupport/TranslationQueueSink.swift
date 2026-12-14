@@ -5,8 +5,7 @@ import Synchronization
 /// deliveries. `receive(index:translation:)` keeps the full delivered pair;
 /// `record(result:)` is the index-only spelling for suites that assert on
 /// delivery order alone (both feed `resultIndexes`). Worker attach/release
-/// events are kept only when `captureWorkerEvents` is set. Lock-guarded
-/// because handlers fire off the main actor.
+/// events are recorded too. Lock-guarded like the other sinks.
 final class TranslationQueueSink: @unchecked Sendable {
     private struct State {
         var results: [(index: Int, translation: SentenceTranslation)] = []
@@ -16,11 +15,6 @@ final class TranslationQueueSink: @unchecked Sendable {
     }
 
     private let state = Mutex(State())
-    private let captureWorkerEvents: Bool
-
-    init(captureWorkerEvents: Bool = false) {
-        self.captureWorkerEvents = captureWorkerEvents
-    }
 
     var results: [(index: Int, translation: SentenceTranslation)] {
         state.withLock { current in current.results }
@@ -58,7 +52,6 @@ final class TranslationQueueSink: @unchecked Sendable {
     }
 
     func receive(workerActive: Bool) {
-        guard captureWorkerEvents else { return }
         state.withLock { current in current.workerEvents.append(workerActive) }
     }
 }

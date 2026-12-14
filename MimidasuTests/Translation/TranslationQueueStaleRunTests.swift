@@ -36,7 +36,7 @@ struct TranslationQueueStaleRunTests {
     func staleRunSuccessReleasesInFlight() async {
         let engine = GatedTranslationEngine()
         let queue = TranslationQueue()
-        let sink = TranslationQueueSink(captureWorkerEvents: true)
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in
                 sink.receive(index: index, translation: translation)
@@ -83,7 +83,7 @@ struct TranslationQueueStaleRunTests {
     @Test("the worker handler observes engine attach and release")
     func workerHandlerObservesAttachAndRelease() async {
         let queue = TranslationQueue()
-        let sink = TranslationQueueSink(captureWorkerEvents: true)
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in sink.receive(index: index, translation: translation) },
             status: { status in sink.receive(status: status) },
@@ -115,7 +115,7 @@ struct TranslationQueueStaleRunTests {
         let engine = GatedTranslationEngine()
         let echo = makeEchoEngine()
         let queue = TranslationQueue()
-        let sink = TranslationQueueSink(captureWorkerEvents: true)
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in
                 sink.receive(index: index, translation: translation)
@@ -163,7 +163,7 @@ struct TranslationQueueStaleRunTests {
         let engine = GatedTranslationEngine(failsOnRelease: true)
         let echo = makeEchoEngine()
         let queue = TranslationQueue()
-        let sink = TranslationQueueSink(captureWorkerEvents: true)
+        let sink = TranslationQueueSink()
         queue.setHandlers(
             result: { index, translation in
                 sink.receive(index: index, translation: translation)
