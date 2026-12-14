@@ -91,9 +91,9 @@ struct DictionaryWordRow<Extras: View, ResolvedContent: View>: View {
     /// for a kanji-written entry, Favorites shows the one it stored —
     /// sharing the rule would render a kana-only favorite's kana twice.
     let reading: String?
-    /// The romaji line's text, or nil for no line. Search derives it live
-    /// from the entry's reading; Favorites renders the snapshot it stored
-    /// when the word was starred.
+    /// The romaji line's text, or nil for no line. Both modes derive it
+    /// from the reading through the shared display entry — the same
+    /// derivation the search row makes from an entry's reading.
     let romaji: String?
     /// The span lit up in the headword, or nil for none.
     let headwordHighlightRange: Range<Int>?

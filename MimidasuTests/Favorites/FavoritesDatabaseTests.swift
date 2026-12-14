@@ -155,4 +155,50 @@ struct FavoritesDatabaseTests {
         #expect(try reopened.search("stale").isEmpty)
         #expect(try reopened.all().first { word in word.headword == "50%" }?.romaji == nil)
     }
+
+    @Test("a heal the file refuses rolls back and still opens for use")
+    func refusedHealStillOpens() throws {
+        let fixture = makeDatabase()
+        defer { fixture.cleanup() }
+        try fixture.database.insert(Self.ko)
+        try fixture.database.insert(FavoriteWord(headword: "聞く", reading: "きく", addedAt: 1001))
+        try stampStaleRomaji(location: fixture.location, headword: "見る", romaji: "aaaa")
+        try stampStaleRomaji(location: fixture.location, headword: "聞く", romaji: "bbbb")
+        // A counting trigger that refuses whichever row's update comes
+        // second — the heal's scan order is unspecified — faults the
+        // heal mid-transaction the way a busy/full disk would: the
+        // first row's healed UPDATE must roll back with it, which a
+        // single-row fixture cannot prove.
+        let raw = try SQLiteDatabase.writable(path: fixture.location.path)
+        try raw.execute("CREATE TABLE heal_fault_counter (n INTEGER NOT NULL)")
+        try raw.execute("INSERT INTO heal_fault_counter VALUES (0)")
+        try raw.execute(
+            "CREATE TRIGGER block_second_update BEFORE UPDATE OF romaji ON favorites "
+                + "BEGIN UPDATE heal_fault_counter SET n = n + 1; "
+                + "SELECT RAISE(ABORT, 'update refused') WHERE (SELECT n FROM heal_fault_counter) >= 2; END;"
+        )
+
+        let reopened = FavoritesDatabase(location: fixture.location)
+
+        // Both rows still carry their stale spellings and neither healed
+        // spelling answers search, and the feature opened anyway —
+        // reads and writes work.
+        #expect(try reopened.search("aaaa").map(\.headword) == ["見る"])
+        #expect(try reopened.search("bbbb").map(\.headword) == ["聞く"])
+        #expect(try reopened.search("miru").isEmpty)
+        #expect(try reopened.search("kiku").isEmpty)
+        #expect(try reopened.all().count == 2)
+        try reopened.insert(FavoriteWord(headword: "読む", reading: "よむ", addedAt: 1002))
+        #expect(try reopened.all().count == 3)
+
+        // Positive control: with the refusal gone the same rows heal on
+        // the next open, proving the heal above was attempted and refused
+        // rather than skipped.
+        try raw.execute("DROP TRIGGER block_second_update")
+        let healed = FavoritesDatabase(location: fixture.location)
+        #expect(try healed.search("miru").map(\.headword) == ["見る"])
+        #expect(try healed.search("kiku").map(\.headword) == ["聞く"])
+        #expect(try healed.search("aaaa").isEmpty)
+        #expect(try healed.search("bbbb").isEmpty)
+    }
 }

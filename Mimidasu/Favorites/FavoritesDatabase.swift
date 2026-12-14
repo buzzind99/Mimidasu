@@ -28,8 +28,10 @@ final class FavoritesDatabase: Sendable {
     /// Internal so the exact declarations can be exercised against a
     /// throwaway connection, without copying their text. The `romaji`
     /// column is a maintained cache, not a stored snapshot: `init`
-    /// rewrites it from each row's reading at open, and `insert` binds
-    /// the derived value, so schema and column stay as they are.
+    /// best-effort rewrites it from each row's reading at open (a
+    /// refused heal leaves the stale spellings until a later open
+    /// heals them), and `insert` binds the derived value, so schema
+    /// and column stay as they are.
     static let schema = [
         """
         CREATE TABLE IF NOT EXISTS favorites (
@@ -57,7 +59,17 @@ final class FavoritesDatabase: Sendable {
             for statement in Self.schema {
                 try db.execute(statement)
             }
-            try Self.healRomaji(db)
+            do {
+                try Self.healRomaji(db)
+            } catch {
+                print("favorites: romaji heal failed, search may use stale spellings: \(error)")
+                // A failed COMMIT (or heal body) whose rollback also failed
+                // can leave the handle inside the heal transaction; attempt a
+                // cleanup ROLLBACK so the opened handle starts clean if that
+                // retry lands. With no transaction active this errors and is
+                // swallowed.
+                try? db.execute("ROLLBACK")
+            }
             state = Mutex(.open(db))
         } catch {
             print("favorites: database unavailable at \(location.path): \(error)")
@@ -195,12 +207,17 @@ final class FavoritesDatabase: Sendable {
     /// Rewrites the romaji cache from each row's reading, in one
     /// transaction, before the instance opens for search: a spelling
     /// captured by an older converter is replaced by the derivation the
-    /// row displays today, so SQL search over the column and the row's
-    /// computed romaji never disagree. Rows whose reading derives
-    /// nothing (absent or unmappable) heal to "" — the writer's spelling
-    /// of nil. A fault rolls the whole heal back and propagates into
-    /// `init`'s catch, which degrades the instance: heal failure means
-    /// degraded, never a half-healed file left for search to read.
+    /// row displays today, so that once the heal lands, SQL search over
+    /// the column and the row's computed romaji agree again. Rows whose
+    /// reading derives nothing (absent or unmappable) heal to "" — the
+    /// writer's spelling of nil. A body or COMMIT fault rolls the heal
+    /// back best-effort and a BEGIN fault starts nothing
+    /// (`SQLiteDatabase.transaction` swallows a failed rollback; the
+    /// file on disk is never left half-healed either way). `init` logs
+    /// the fault, attempts a cleanup rollback before opening so the
+    /// live handle does not inherit a zombie transaction, and opens
+    /// anyway, so search over the column is the only stale surface —
+    /// display derives romaji from the reading on every read.
     private static func healRomaji(_ db: SQLiteDatabase) throws {
         try db.transaction {
             let select = try db.statement("SELECT headword, reading, romaji FROM favorites")
