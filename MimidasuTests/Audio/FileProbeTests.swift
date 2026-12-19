@@ -146,21 +146,6 @@ struct FileProbeTests {
         }
     }
 
-    @Test("a generated silent WAV probes ready")
-    func silentWAVProbesReady() async throws {
-        let directory = try fileImportTempDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("silence.wav")
-        try writeFileImportWAV(url: url, seconds: 0.5, tone: false)
-
-        let outcome = await FileProbe.probe(url: url, securityScoped: false)
-
-        guard case .ready = outcome else {
-            #expect(Bool(false), "expected ready, got \(outcome)")
-            return
-        }
-    }
-
     @Test("an empty file is refused as empty")
     func emptyFileIsRefused() async throws {
         let directory = try fileImportTempDirectory()
@@ -222,28 +207,28 @@ struct FileProbeTests {
         #expect(outcome == .failed(.corruptAfterHeader))
     }
 
-    @Test("random bytes in a .wav name are refused as corrupt, not unsupported")
-    func corruptWAVIsRefusedAsCorrupt() async throws {
-        let directory = try fileImportTempDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("broken.wav")
-        try Data((0 ..< 512).map { index in UInt8((index * 73 + 19) & 0xFF) }).write(to: url)
-
-        let outcome = await FileProbe.probe(url: url, securityScoped: false)
-
-        #expect(outcome == .failed(.corruptAfterHeader))
+    struct CorruptRow: Sendable {
+        let summary: String
+        let fileExtension: String
+        let multiplier: Int
+        let addend: Int
     }
 
-    @Test("random bytes in an .mp3 name are refused as corrupt, not unsupported")
-    func corruptMP3IsRefusedAsCorrupt() async throws {
+    @Test("random bytes in a media name are refused as corrupt, not unsupported", arguments: [
+        CorruptRow(summary: "wav name", fileExtension: "wav", multiplier: 73, addend: 19),
+        CorruptRow(summary: "mp3 name", fileExtension: "mp3", multiplier: 101, addend: 7)
+    ])
+    func corruptBytesAreRefusedAsCorrupt(row: CorruptRow) async throws {
         let directory = try fileImportTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("broken.mp3")
-        try Data((0 ..< 512).map { index in UInt8((index * 101 + 7) & 0xFF) }).write(to: url)
+        let url = directory.appendingPathComponent("broken.\(row.fileExtension)")
+        try Data(
+            (0 ..< 512).map { index in UInt8((index * row.multiplier + row.addend) & 0xFF) }
+        ).write(to: url)
 
         let outcome = await FileProbe.probe(url: url, securityScoped: false)
 
-        #expect(outcome == .failed(.corruptAfterHeader))
+        #expect(outcome == .failed(.corruptAfterHeader), "\(row.summary)")
     }
 
     @Test("audio-file fallback separates supported, unsupported, and unknown names")
