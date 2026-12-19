@@ -1,9 +1,14 @@
+import Foundation
 @testable import Mimidasu
 import Testing
 
 /// The ordered end seam: every collaborator appends to one shared log so a
 /// single happy-path run pins the whole sequence, and the duration /
-/// finalize pair decides whether the archive toast follows.
+/// finalize pair decides whether the archive toast follows. The host cases
+/// at the end of the suite drive the same seam through the real `AppModel`:
+/// the host completion stamps the end anchor and clears the chrome, the
+/// Recent toast stays gated on a finalized row, and the finalize observes
+/// the controller drain.
 @MainActor
 @Suite("SessionLifecycle end sequence", Tier2Trait())
 struct SessionLifecycleTests {
@@ -126,11 +131,183 @@ struct SessionLifecycleTests {
         #expect(teardownEndedAt == durationEndedAt, "one ended-at instant, not two clocks")
     }
 
-    // MARK: - The stop seam on the real controller
+    // MARK: - AppModel host cases
 
-    @Test("SessionController satisfies the stop seam")
-    func sessionControllerConformsToStopping() {
-        #expect(SessionController.self is any SessionStopping.Type)
+    private struct HostSUT {
+        let model: AppModel
+        let store: ArchiveStore
+        let engine: ScriptedASREngine
+    }
+
+    private func makeHostSUT(
+        polled: [ASREvent] = [],
+        drained: [ASREvent] = [],
+        store: ArchiveStore = isolatedArchive()
+    ) async -> HostSUT {
+        let engine = ScriptedASREngine(poll: polled, finish: drained, finishConsumes: true)
+        let capture = ScriptedCapture()
+        let model = makeIdleModel(
+            suite: "test.AppModelSessionLifecycle",
+            makeSessionController: { live, latency, _, translationQueue in
+                SessionController(
+                    live: live, latency: latency, translationQueue: translationQueue,
+                    makeEngine: { _, _ in ASREngineBuild(engine: engine) },
+                    makeCapture: { capture },
+                    warmUpEnabled: { false },
+                    // No `.translationTask` host exists in tests, so a landed
+                    // sentence never drains; the short bound keeps `stop` from
+                    // waiting out the production 5 s window.
+                    translationDrainTimeout: 0.05
+                )
+            },
+            archive: store,
+            retireWarmEngine: {}
+        )
+        await model.initialModelCheck?.value
+        await model.refreshModelAvailability(
+            resolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
+        )
+        return HostSUT(model: model, store: store, engine: engine)
+    }
+
+    private func startRunning(_ sut: HostSUT) async {
+        sut.model.start()
+        #expect(await pollUntil { sut.model.phase == .running }, "session comes up")
+    }
+
+    private func stopAndWait(_ sut: HostSUT) async {
+        sut.model.stop()
+        #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
+    }
+
+    private let sentenceFinal = ASREvent.final(
+        text: "こんにちは。", startSample: 0, endSample: 16000
+    )
+    private let preStopToastKey = "test.lifecycle.preStop"
+    private let postStopToastKey = "test.lifecycle.postStop"
+
+    @Test(
+        "a stop stamps the end anchor, clears the chrome, and never repeats",
+        .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    )
+    func stopRunsTheHostCompletionOnce() async {
+        let sut = await makeHostSUT()
+        await startRunning(sut)
+        sut.model.toasts.post(
+            key: preStopToastKey, style: .yellowPersistent,
+            title: "Pre-stop", body: "posted before the teardown"
+        )
+        sut.model.notices.post(message: "Pre-stop notice")
+
+        await stopAndWait(sut)
+
+        #expect(sut.model.sessionEndedAt != nil, "the host completion stamped the end anchor")
+        #expect(
+            !sut.model.toasts.toasts.contains { toast in toast.key == preStopToastKey },
+            "the chrome clear removed the pre-stop card"
+        )
+        #expect(sut.model.notices.message == nil, "the notice pill cleared with the chrome")
+
+        // A stop from `.idle` is refused by the machine: no second teardown
+        // may restamp the anchor or sweep chrome posted after the first one.
+        let stamped = sut.model.sessionEndedAt
+        sut.model.toasts.post(
+            key: postStopToastKey, style: .yellowPersistent,
+            title: "Post-stop", body: "posted after the teardown"
+        )
+        sut.model.stop()
+
+        #expect(sut.model.phase == .idle, "the refused stop leaves the phase alone")
+        #expect(sut.model.sessionEndedAt == stamped, "the refused stop must not restamp")
+        #expect(
+            sut.model.toasts.toasts.contains { toast in toast.key == postStopToastKey },
+            "no second chrome clear ran"
+        )
+    }
+
+    @Test(
+        "a stop without a recording row posts no archived-recent toast",
+        .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    )
+    func stopWithoutRecordingRowPostsNoRecentToast() async {
+        let sut = await makeHostSUT()
+        await startRunning(sut)
+
+        await stopAndWait(sut)
+
+        #expect(sut.store.requireSummaries().isEmpty, "an empty session persists nothing")
+        #expect(
+            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
+            "no finalize, no Recent toast"
+        )
+    }
+
+    @Test(
+        "a stop whose finalize fails posts no archived-recent toast",
+        .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    )
+    func failedFinalizePostsNoRecentToast() async {
+        let sut = await makeHostSUT(polled: [sentenceFinal])
+        await startRunning(sut)
+        #expect(await pollUntil { sut.model.liveRecording.status.recordingID != nil }, "the sentence creates the row")
+        // A latched write makes `finalizeLiveSession` refuse the row while
+        // the rest of the teardown still runs.
+        sut.model.liveRecording.status.latch()
+
+        await stopAndWait(sut)
+
+        #expect(sut.model.sessionEndedAt != nil, "the host completion runs regardless")
+        #expect(sut.store.requireSummaries().isEmpty, "the latched row is never finalized")
+        #expect(
+            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
+            "a rejected finalize must not announce itself"
+        )
+    }
+
+    @Test(
+        "the finalize observes the drain, and its toast outlives the chrome clear",
+        .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    )
+    func finalizeObservesDrainAndKeepsItsToast() async {
+        // The only sentence in this session comes out of the teardown drain:
+        // the poll script is empty, so nothing persists until `stop()`
+        // flushes the engine. The finalized row below exists only if the
+        // drain ran (and persisted) before the archive finalize.
+        let sut = await makeHostSUT(drained: [sentenceFinal])
+        await startRunning(sut)
+        #expect(sut.model.liveRecording.status.recordingID == nil, "nothing persisted before the stop")
+        sut.model.toasts.post(
+            key: preStopToastKey, style: .yellowPersistent,
+            title: "Pre-stop", body: "posted before the teardown"
+        )
+        sut.model.notices.post(message: "Pre-stop notice")
+
+        await stopAndWait(sut)
+
+        // The phase reaches idle when the host completion runs, one step
+        // before the archive finalize: the row shows up only after the
+        // writer's drain and the finalize that follows it.
+        #expect(
+            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
+            "the drain-flushed sentence should finalize into a Recent row"
+        )
+        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first else {
+            Issue.record("the drain-flushed sentence should finalize into a Recent row")
+            return
+        }
+        #expect(summary.status == .complete)
+        #expect(summary.sentenceCount == 1, "the drain-flushed sentence is in the finalized row")
+        #expect(sut.model.pane.entries.count == 1)
+        #expect(sut.model.sessionEndedAt != nil, "the end anchor is stamped")
+        #expect(
+            sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.archiveRecent },
+            "the finalize posted the Recent toast"
+        )
+        #expect(
+            !sut.model.toasts.toasts.contains { toast in toast.key == preStopToastKey },
+            "the chrome clear ran before the finalize's toast survived it"
+        )
+        #expect(sut.model.notices.message == nil, "the notice pill cleared with the chrome")
     }
 }
 

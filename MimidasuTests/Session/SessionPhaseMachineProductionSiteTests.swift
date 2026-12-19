@@ -2,15 +2,13 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// The production `AppModel.phase` write sites, encoded as a spec table.
+/// The production `AppModel.phase` write sites, encoded as a key table.
 ///
-/// Each row names the production file and the function enclosing the write,
-/// the value production writes, the guard immediately before it, and the
-/// phase outcome the machine must reproduce. The rows are the contract: if
-/// the machine and this table disagree, the table is what production does.
-///
-/// Rows whose production guard admits more than one phase are listed once per
-/// admitted phase — the write site number stays the same.
+/// Each row names the production file and function enclosing one
+/// `reducePhase(.…)` call, and the action that call passes. Rows sharing
+/// one call site collapse to a single row; the phase outcome each action
+/// produces is owned by the exhaustive transition-table replay in
+/// `SessionPhaseMachineTests`, not repeated here.
 ///
 /// Sites are pinned by enclosing function, not absolute line: the source
 /// check in `ProductionWriteSiteSpecTests` resolves the production sources,
@@ -20,337 +18,104 @@ import Testing
 enum ProductionSiteTable {
 
     /// How many `reducePhase(.…)` calls the production files make in
-    /// total, counted from the rows below: every distinct site once,
-    /// plus site 19's second latch-release call in `resume()` (its two
-    /// rows share one number, function, and action, so the per-key set
-    /// compare cannot count them — this total can). A deleted or
-    /// added call site moves the total and fails the source check.
+    /// total, counted from the rows below: every distinct call site once,
+    /// plus site 19's second latch-release call in `resume()` (its row shares
+    /// one number, function, and action with the first, so the per-key set
+    /// compare cannot count them — this total can). A deleted or added call
+    /// site moves the total and fails the source check.
     static let callSiteCount = 21
 
     struct Site: Sendable {
         let number: Int
         let file: String
         let function: String
-        let value: String
-        let guardDescription: String
-        let from: SessionPhase
         let action: SessionAction
-        let to: SessionPhase
-        let category: SessionTransition.Category
     }
 
     static let sites: [Site] = [
-        // 1
         Site(
-            number: 1, file: "Mimidasu/State/AppModel+Session.swift", function: "refreshModelAvailability", value: ".needsModel",
-            guardDescription: "the machine's `.idle` + unresolved pair (was: `if url == nil, phase == .idle`)",
-            from: .idle,
-            action: .modelResolved(resolved: false),
-            to: .needsModel,
-            category: .legal
+            number: 1, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "refreshModelAvailability", action: .modelResolved(resolved: false)
         ),
-        // 2
         Site(
-            number: 2, file: "Mimidasu/State/AppModel+Session.swift", function: "refreshModelAvailability", value: ".idle",
-            guardDescription: "the machine's `.needsModel` + resolved pair (was: `else if url != nil, phase == .needsModel`)",
-            from: .needsModel,
-            action: .modelResolved(resolved: true),
-            to: .idle,
-            category: .legal
+            number: 2, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "refreshModelAvailability", action: .modelResolved(resolved: true)
         ),
-        // 3
         Site(
-            number: 3, file: "Mimidasu/State/AppModel.swift", function: "wireSessionController", value: ".sourceLost",
-            guardDescription: "the machine's `.running`/`.starting` legal-from set (after the .paused deferral)",
-            from: .running,
-            action: .captureLost("stream died"),
-            to: .sourceLost,
-            category: .legal
+            number: 3, file: "Mimidasu/State/AppModel.swift",
+            function: "wireSessionController", action: .captureLost("stream died")
         ),
-        // 3 — the second legal from-phase of the same write
         Site(
-            number: 3, file: "Mimidasu/State/AppModel.swift", function: "wireSessionController", value: ".sourceLost",
-            guardDescription: "the machine's `.running`/`.starting` legal-from set (after the .paused deferral)",
-            from: .starting,
-            action: .captureLost("stream died"),
-            to: .sourceLost,
-            category: .legal
+            number: 4, file: "Mimidasu/State/AppModel.swift",
+            function: "performCaptureRestart", action: .captureRestartRequested
         ),
-        // 4
         Site(
-            number: 4, file: "Mimidasu/State/AppModel.swift", function: "performCaptureRestart", value: ".starting",
-            guardDescription: "the machine's `.sourceLost`/`.paused` legal-from set (was an unconditional write)",
-            from: .sourceLost,
-            action: .captureRestartRequested,
-            to: .starting,
-            category: .legal
+            number: 5, file: "Mimidasu/State/AppModel.swift",
+            function: "performCaptureRestart", action: .captureRestartSucceeded
         ),
-        // 4 — the resume-deferred caller of the same write
         Site(
-            number: 4, file: "Mimidasu/State/AppModel.swift", function: "performCaptureRestart", value: ".starting",
-            guardDescription: "the machine's `.sourceLost`/`.paused` legal-from set (was an unconditional write)",
-            from: .paused,
-            action: .captureRestartRequested,
-            to: .starting,
-            category: .legal
+            number: 6, file: "Mimidasu/State/AppModel.swift",
+            function: "performCaptureRestart", action: .captureRestartFailed("boom")
         ),
-        // 5
         Site(
-            number: 5, file: "Mimidasu/State/AppModel.swift", function: "performCaptureRestart", value: ".running",
-            guardDescription: "the machine's `.starting` legal-from set (was: `guard phase == .starting`)",
-            from: .starting,
-            action: .captureRestartSucceeded,
-            to: .running,
-            category: .legal
+            number: 7, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "pause", action: .pauseRequested
         ),
-        // 6
         Site(
-            number: 6, file: "Mimidasu/State/AppModel.swift", function: "performCaptureRestart", value: ".sourceLost",
-            guardDescription: "the machine's `.starting` legal-from set (was: `guard phase == .starting`)",
-            from: .starting,
-            action: .captureRestartFailed("boom"),
-            to: .sourceLost,
-            category: .legal
+            number: 8, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "resume", action: .resumeSucceeded
         ),
-        // 7
         Site(
-            number: 7, file: "Mimidasu/State/AppModel+Session.swift", function: "pause", value: ".paused",
-            guardDescription: "the machine's `.running` legal-from set (was: `guard phase == .running`)",
-            from: .running,
-            action: .pauseRequested,
-            to: .paused,
-            category: .legal
+            number: 9, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "resume", action: .resumeFailed("boom")
         ),
-        // 8
         Site(
-            number: 8, file: "Mimidasu/State/AppModel+Session.swift", function: "resume", value: ".running",
-            guardDescription: "the machine's `.paused` legal-from set (was: `guard phase == .paused`)",
-            from: .paused,
-            action: .resumeSucceeded,
-            to: .running,
-            category: .legal
+            number: 10, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "start", action: .startRequested
         ),
-        // 9
         Site(
-            number: 9, file: "Mimidasu/State/AppModel+Session.swift", function: "resume", value: ".sourceLost",
-            guardDescription: "the machine's `.paused` legal-from set (was: `guard phase == .paused`)",
-            from: .paused,
-            action: .resumeFailed("boom"),
-            to: .sourceLost,
-            category: .legal
+            number: 11, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "reportBeginFailure", action: .beginFailed("boom")
         ),
-        // 10
         Site(
-            number: 10, file: "Mimidasu/State/AppModel+Session.swift", function: "start", value: ".starting",
-            guardDescription: "the machine's `.idle`/`.failed` legal-from set + the terminating latch"
-                + " + openArchive == nil + !isCheckingModel",
-            from: .idle,
-            action: .startRequested,
-            to: .starting,
-            category: .legal
+            number: 12, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "beginSession", action: .beginInterruptedByTeardown
         ),
-        // 10 — the `.failed` arm of the same switch
         Site(
-            number: 10, file: "Mimidasu/State/AppModel+Session.swift", function: "start", value: ".starting",
-            guardDescription: "the machine's `.idle`/`.failed` legal-from set + the terminating latch"
-                + " + openArchive == nil + !isCheckingModel",
-            from: .failed("boom"),
-            action: .startRequested,
-            to: .starting,
-            category: .legal
+            number: 12, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "beginSession", action: .teardownCompleted
         ),
-        // 11
         Site(
-            number: 11, file: "Mimidasu/State/AppModel+Session.swift", function: "reportBeginFailure",
-            value: ".failed(error.localizedDescription)",
-            guardDescription: "the machine's `.starting` legal-from set (was: `guard self.phase == .starting`)",
-            from: .starting,
-            action: .beginFailed("boom"),
-            to: .failed("boom"),
-            category: .legal
+            number: 12, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "stop", action: .teardownCompleted
         ),
-        // 12 — the teardown the interrupted bring-up owes
         Site(
-            number: 12, file: "Mimidasu/State/AppModel+Session.swift", function: "beginSession", value: "(none — the phase stays)",
-            guardDescription: "the machine's compensating branch (was: `guard phase == .starting else"
-                + " { await sessionController.stop(); ... }`)",
-            from: .stopping,
-            action: .beginInterruptedByTeardown,
-            to: .stopping,
-            category: .compensating
+            number: 13, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "beginSession", action: .beginReturnedNoModel
         ),
-        // 12 — the wind-back, after the teardown has landed
         Site(
-            number: 12, file: "Mimidasu/State/AppModel+Session.swift", function: "beginSession", value: ".idle",
-            guardDescription: "the machine's wind-back (was: `if phase == .stopping { phase = .idle }`"
-                + " after the teardown)",
-            from: .stopping,
-            action: .teardownCompleted,
-            to: .idle,
-            category: .legal
+            number: 14, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "beginSession", action: .beginSucceeded
         ),
-        // 12 — a stop that targets a start still parked on the previous
-        // teardown: nothing began, so the wind-back runs without a host end.
         Site(
-            number: 12, file: "Mimidasu/State/AppModel+Session.swift", function: "stop", value: ".idle",
-            guardDescription: "the machine's wind-back for a cancelled bring-up that never reached `begin`",
-            from: .stopping,
-            action: .teardownCompleted,
-            to: .idle,
-            category: .legal
+            number: 15, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "stop", action: .stopRequested
         ),
-        // 13
         Site(
-            number: 13, file: "Mimidasu/State/AppModel+Session.swift", function: "beginSession", value: ".needsModel",
-            guardDescription: "guard started (begin() returned false), after the interruption check",
-            from: .starting,
-            action: .beginReturnedNoModel,
-            to: .needsModel,
-            category: .legal
+            number: 16, file: "Mimidasu/State/AppModel+SessionLifecycle.swift",
+            function: "sessionTeardownDidFinish", action: .stopCompleted
         ),
-        // 14
         Site(
-            number: 14, file: "Mimidasu/State/AppModel+Session.swift", function: "beginSession", value: ".running",
-            guardDescription: "the machine's `.starting` legal-from set",
-            from: .starting,
-            action: .beginSucceeded,
-            to: .running,
-            category: .legal
+            number: 17, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "shutdownForTermination", action: .terminationStarted
         ),
-        // 15 — the `.running` arm
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", function: "stop", value: ".stopping",
-            guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
-            from: .running,
-            action: .stopRequested,
-            to: .stopping,
-            category: .legal
+            number: 18, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "resume", action: .resumeRequested
         ),
-        // 15 — the `.paused` arm
         Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", function: "stop", value: ".stopping",
-            guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
-            from: .paused,
-            action: .stopRequested,
-            to: .stopping,
-            category: .legal
-        ),
-        // 15 — the `.sourceLost` arm
-        Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", function: "stop", value: ".stopping",
-            guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
-            from: .sourceLost,
-            action: .stopRequested,
-            to: .stopping,
-            category: .legal
-        ),
-        // 15 — the `.starting` arm: a session the user cancels mid-start is
-        // stoppable, and a stop during the bring-up must never let the
-        // session come up afterwards.
-        Site(
-            number: 15, file: "Mimidasu/State/AppModel+Session.swift", function: "stop", value: ".stopping",
-            guardDescription: "the machine's `.starting`/`.running`/`.paused`/`.sourceLost` legal-from set",
-            from: .starting,
-            action: .stopRequested,
-            to: .stopping,
-            category: .legal
-        ),
-        // 16
-        Site(
-            number: 16, file: "Mimidasu/State/AppModel+SessionLifecycle.swift", function: "sessionTeardownDidFinish", value: ".idle",
-            guardDescription: "the machine's `.stopping`/`.idle` legal-from set (was unconditional, post-teardown)",
-            from: .stopping,
-            action: .stopCompleted,
-            to: .idle,
-            category: .legal
-        ),
-        // 16 — the site-12 race: the phase was already wound back to idle
-        Site(
-            number: 16, file: "Mimidasu/State/AppModel+SessionLifecycle.swift", function: "sessionTeardownDidFinish", value: ".idle",
-            guardDescription: "the machine's `.stopping`/`.idle` legal-from set; reachable from .idle when site 12 won",
-            from: .idle,
-            action: .stopCompleted,
-            to: .idle,
-            category: .legal
-        ),
-        // 17 — the `.running` arm
-        Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", function: "shutdownForTermination", value: ".stopping",
-            guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
-                + " || .paused || .stopping || .sourceLost`)",
-            from: .running,
-            action: .terminationStarted,
-            to: .stopping,
-            category: .legal
-        ),
-        // 17 — the `.sourceLost` arm
-        Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", function: "shutdownForTermination", value: ".stopping",
-            guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
-                + " || .paused || .stopping || .sourceLost`)",
-            from: .sourceLost,
-            action: .terminationStarted,
-            to: .stopping,
-            category: .legal
-        ),
-        // 17 — the `.starting` arm: quitting during the TCC-prompted bring-up
-        Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", function: "shutdownForTermination", value: ".stopping",
-            guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
-                + " || .paused || .stopping || .sourceLost`)",
-            from: .starting,
-            action: .terminationStarted,
-            to: .stopping,
-            category: .legal
-        ),
-        // 17 — the `.paused` arm: quitting while the session is paused
-        Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", function: "shutdownForTermination", value: ".stopping",
-            guardDescription: "the machine's live-phase branch (was: `else if phase == .starting || .running"
-                + " || .paused || .stopping || .sourceLost`)",
-            from: .paused,
-            action: .terminationStarted,
-            to: .stopping,
-            category: .legal
-        ),
-        // 17 — the `.stopping` arm: a stop is already staged and owns the
-        // teardown, so the machine waits for it before retiring the engine.
-        Site(
-            number: 17, file: "Mimidasu/State/AppModel+Session.swift", function: "shutdownForTermination",
-            value: "(none — the staged stop owns the teardown)",
-            guardDescription: "the machine's staged-stop branch (was: `await stopTask.value`)",
-            from: .stopping,
-            action: .terminationStarted,
-            to: .stopping,
-            category: .legal
-        ),
-        // 18 — the resume request: the machine arms the resume latch, and
-        // the phase stays `.paused` until the IOProc is actually back.
-        Site(
-            number: 18, file: "Mimidasu/State/AppModel+Session.swift", function: "resume", value: "(none — the phase stays `.paused`)",
-            guardDescription: "the machine's `.paused` legal-from set + the resume latch",
-            from: .paused,
-            action: .resumeRequested,
-            to: .paused,
-            category: .legal
-        ),
-        // 19 — the latch release when a stop won the resume race
-        Site(
-            number: 19, file: "Mimidasu/State/AppModel+Session.swift", function: "resume", value: "(none — the phase stays)",
-            guardDescription: "the machine's latch release (the stop won the race)",
-            from: .stopping,
-            action: .resumeAbandoned,
-            to: .stopping,
-            category: .legal
-        ),
-        // 19 — the latch release after the deferred capture rebuild took over
-        Site(
-            number: 19, file: "Mimidasu/State/AppModel+Session.swift", function: "resume", value: "(none — the phase stays)",
-            guardDescription: "the machine's latch release (the rebuild moved the phase to `.starting`)",
-            from: .starting,
-            action: .resumeAbandoned,
-            to: .starting,
-            category: .legal
+            number: 19, file: "Mimidasu/State/AppModel+Session.swift",
+            function: "resume", action: .resumeAbandoned
         )
     ]
 }
@@ -383,7 +148,7 @@ extension SessionAction {
     }
 }
 
-/// The machine honours the production-site spec table.
+/// The production-site spec table names every write site.
 @Suite(Tier2Trait())
 struct ProductionWriteSiteSpecTests {
 
@@ -472,29 +237,6 @@ struct ProductionWriteSiteSpecTests {
                 production: \(found[key]?.sorted() ?? [])
                 the table: \(expected[key]?.sorted() ?? [])
                 """
-            )
-        }
-    }
-
-    /// The machine reproduces today's phase outcome and category for every
-    /// production site.
-    @Test("the machine reproduces today's outcome for every production site")
-    func machineReproducesProductionOutcome() {
-        for site in ProductionSiteTable.sites {
-            var machine = SessionPhaseMachine(phase: site.from)
-            let transition = machine.reduce(site.action)
-
-            #expect(
-                machine.phase == site.to,
-                "site \(site.number) (\(site.file)#\(site.action.callLabel)) must land on \(site.to), landed on \(machine.phase)"
-            )
-            #expect(
-                transition.phase == site.to,
-                "site \(site.number) (\(site.file)#\(site.action.callLabel)) must report \(site.to), reported \(transition.phase)"
-            )
-            #expect(
-                transition.category == site.category,
-                "site \(site.number) (\(site.file)#\(site.action.callLabel)) must be \(site.category), was \(transition.category)"
             )
         }
     }

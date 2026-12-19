@@ -52,8 +52,20 @@ struct TranslationRuntimeTests {
         #expect(first == second)
     }
 
-    @Test("mutating one field breaks equality")
-    func fieldMutationBreaksEquality() {
+    enum RuntimeField {
+        case engine
+        case externalProvider
+        case workerAttached
+        case fallbackLatched
+    }
+
+    @Test("mutating one field breaks equality", arguments: [
+        RuntimeField.engine,
+        .externalProvider,
+        .workerAttached,
+        .fallbackLatched
+    ])
+    func fieldMutationBreaksEquality(field: RuntimeField) {
         var first = TranslationRuntime()
         first.engine = .external
         first.externalProvider = .google
@@ -61,7 +73,16 @@ struct TranslationRuntimeTests {
         first.fallbackLatched = true
 
         var second = first
-        second.workerAttached = false
+        switch field {
+        case .engine:
+            second.engine = .apple
+        case .externalProvider:
+            second.externalProvider = nil
+        case .workerAttached:
+            second.workerAttached = false
+        case .fallbackLatched:
+            second.fallbackLatched = false
+        }
 
         #expect(first != second)
     }

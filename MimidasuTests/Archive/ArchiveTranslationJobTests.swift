@@ -687,3 +687,47 @@ extension ArchiveTranslationJobTests {
         )
     }
 }
+
+/// The job's guard against a malformed engine response: an answer carrying no
+/// result, or an empty translation, is that sentence's retryable failure —
+/// the walk continues and the malformed answer never lands.
+extension ArchiveTranslationJobTests {
+
+    // MARK: - Malformed responses
+
+    @Test("a malformed answer fails its sentence and the walk continues", arguments: [
+        [""],
+        []
+    ])
+    func malformedAnswerCountsAsFailure(result: [String]) async {
+        let job = ArchiveTranslationJob()
+        let engine = FixedResultEngine(result: result)
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 3, scope: .all)))
+        await job.run()
+
+        #expect(recorder.landedIndexes.isEmpty, "a malformed answer never lands")
+        #expect(job.translatedCount == 0)
+        #expect(job.failureIndexes == [0, 1, 2], "every sentence fails")
+        #expect(recorder.events.last == .finished(sessionID: 42, lang: "en", translated: 0, failedIndexes: [0, 1, 2]))
+    }
+}
+
+/// Deterministic engine double: answers every call with a fixed array — the
+/// malformed responses the job has to reject (no result at all, an empty
+/// translation).
+private final class FixedResultEngine: TranslationEngine, @unchecked Sendable {
+    let preferredBatchSize = 1
+    var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
+
+    private let result: [String]
+
+    init(result: [String]) { self.result = result }
+
+    func translate(_ texts: [String]) async throws -> [String] { result }
+}

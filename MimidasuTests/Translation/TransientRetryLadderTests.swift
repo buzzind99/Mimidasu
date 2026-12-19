@@ -2,6 +2,38 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
+/// One jitter row: the pinned random source, the Retry-After on the first
+/// failure (nil for a plain rate-limited error), and the single recorded
+/// delay the ladder must sleep.
+struct LadderJitterCase {
+    let random: Double
+    let retryAfter: TimeInterval?
+    let expectedDelay: Duration
+}
+
+/// Which error type a throwing hook row raises on every attempt.
+enum LadderHookThrowKind {
+    case transportFailure
+    case plainRateLimited
+}
+
+/// One throwing rate-limit-hook row.
+struct LadderHookThrowCase {
+    let retries: Int
+    let retryAfter: TimeInterval?
+    let kind: LadderHookThrowKind
+    let expectedCalls: Int
+    let expectedRateLimits: [TimeInterval?]
+    let expectDelaysEmpty: Bool
+}
+
+/// Which way a success/silent hook row ends.
+enum LadderHookOutcomeKind {
+    case failOnceThenSucceed
+    case nonTransient
+    case cancellation
+}
+
 /// Tests the shared transient-retry ladder: attempt counts, backoff
 /// selection (including `Retry-After`), progress reporting, and the
 /// non-transient fast path. Sleeps are injected no-ops.
@@ -191,26 +223,6 @@ struct TransientRetryLadderTests {
         #expect(log.delays.isEmpty)
     }
 
-    @Test("a transport Retry-After overrides the default backoff")
-    func retryAfterRespected() async throws {
-        let log = Log()
-        // Zero jitter keeps the recorded delay exactly the Retry-After.
-        let ladder = TransientRetryLadder(
-            sleep: { duration in log.recordDelay(duration) },
-            random: { 0 }
-        )
-
-        _ = try await ladder.run {
-            log.recordCall()
-            if log.calls == 1 {
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 3)
-            }
-            return "ok"
-        }
-
-        #expect(log.delays == [.seconds(3)])
-    }
-
     @Test("onRetry reports the stage and remaining attempts")
     func progressReporting() async throws {
         let log = Log()
@@ -266,24 +278,31 @@ extension TransientRetryLadderTests {
 
     // MARK: - Jitter
 
-    @Test("zero jitter makes the fixed backoff zero")
-    func zeroJitterFixedBackoffRecordsZeroDelay() async throws {
+    @Test("jitter scales the fixed backoff and the Retry-After delay", arguments: [
+        LadderJitterCase(random: 0, retryAfter: nil, expectedDelay: .zero),
+        LadderJitterCase(random: 0.5, retryAfter: 42, expectedDelay: .milliseconds(44500)),
+        LadderJitterCase(random: 0.5, retryAfter: 3, expectedDelay: .milliseconds(4500))
+    ])
+    func jitterScalesDelays(row: LadderJitterCase) async throws {
         let log = Log()
         let ladder = TransientRetryLadder(
             sleep: { duration in log.recordDelay(duration) },
-            random: { 0 }
+            random: { row.random }
         )
 
         let result = try await ladder.run {
             log.recordCall()
             if log.calls == 1 {
+                if let retryAfter = row.retryAfter {
+                    throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: retryAfter)
+                }
                 throw TranslationEngineError.rateLimited
             }
             return "ok"
         }
 
         #expect(result == "ok")
-        #expect(log.delays == [.zero])
+        #expect(log.delays == [row.expectedDelay])
     }
 
     @Test("zero jitter records Retry-After exactly", Tier0Trait())
@@ -305,151 +324,109 @@ extension TransientRetryLadderTests {
         #expect(log.delays == [.seconds(3)])
     }
 
-    @Test("half jitter adds 2.5 seconds to a 42-second Retry-After")
-    func halfJitterLongRetryAfterAddsTwoAndHalfSeconds() async throws {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        _ = try await ladder.run {
-            log.recordCall()
-            if log.calls == 1 {
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 42)
-            }
-            return "ok"
-        }
-
-        #expect(log.delays == [.milliseconds(44500)])
-    }
-
-    @Test("half jitter adds half the Retry-After when it is under the jitter cap")
-    func halfJitterShortRetryAfterAddsHalfOfValue() async throws {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        _ = try await ladder.run {
-            log.recordCall()
-            if log.calls == 1 {
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 3)
-            }
-            return "ok"
-        }
-
-        #expect(log.delays == [.milliseconds(4500)])
-    }
-
     // MARK: - Rate-limit hook
 
-    @Test("the rate-limit hook fires on every rate-limited attempt, including the last")
-    func rateLimitHookFiresForEveryAttempt() async {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        let thrown = await #expect(throws: HTTPTranslationTransport.Failure.self) {
-            try await ladder.run {
-                log.recordCall()
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 42)
-            } onRateLimit: { retryAfter in
-                log.recordRateLimit(retryAfter)
-            }
-        }
-
-        #expect(thrown?.retryAfter == 42)
-        #expect(log.calls == 3)
-        #expect(log.rateLimits == [42, 42, 42])
-    }
-
-    @Test("the rate-limit hook fires once when no retries remain")
-    func rateLimitHookFiresOnceWithNoRetries() async {
+    @Test("the rate-limit hook fires on every rate-limited attempt, including the last", arguments: [
+        LadderHookThrowCase(
+            retries: 2, retryAfter: 42, kind: .transportFailure,
+            expectedCalls: 3, expectedRateLimits: [42, 42, 42], expectDelaysEmpty: false
+        ),
+        LadderHookThrowCase(
+            retries: 0, retryAfter: 42, kind: .transportFailure,
+            expectedCalls: 1, expectedRateLimits: [42], expectDelaysEmpty: true
+        ),
+        LadderHookThrowCase(
+            retries: 2, retryAfter: nil, kind: .plainRateLimited,
+            expectedCalls: 3, expectedRateLimits: [nil, nil, nil], expectDelaysEmpty: false
+        )
+    ])
+    func rateLimitHookFiresForEveryAttempt(row: LadderHookThrowCase) async {
         let log = Log()
         let ladder = TransientRetryLadder(
-            retries: 0,
+            retries: row.retries,
             sleep: { duration in log.recordDelay(duration) },
             random: { 0.5 }
         )
 
-        let thrown = await #expect(throws: HTTPTranslationTransport.Failure.self) {
-            try await ladder.run {
+        switch row.kind {
+        case .transportFailure:
+            let thrown = await #expect(throws: HTTPTranslationTransport.Failure.self) {
+                try await ladder.run {
+                    log.recordCall()
+                    throw HTTPTranslationTransport.Failure(
+                        engineError: .rateLimited, retryAfter: row.retryAfter ?? 0
+                    )
+                } onRateLimit: { retryAfter in
+                    log.recordRateLimit(retryAfter)
+                }
+            }
+
+            #expect(thrown?.retryAfter == row.retryAfter)
+            #expect(log.calls == row.expectedCalls)
+            #expect(log.rateLimits == row.expectedRateLimits)
+            if row.expectDelaysEmpty {
+                #expect(log.delays.isEmpty)
+            }
+        case .plainRateLimited:
+            await #expect(throws: TranslationEngineError.self) {
+                try await ladder.run {
+                    log.recordCall()
+                    throw TranslationEngineError.rateLimited
+                } onRateLimit: { retryAfter in
+                    log.recordRateLimit(retryAfter)
+                }
+            }
+
+            #expect(log.calls == row.expectedCalls)
+            #expect(log.rateLimits == row.expectedRateLimits)
+        }
+    }
+
+    @Test("the rate-limit hook fires only for a failed attempt and stays silent otherwise", arguments: [
+        LadderHookOutcomeKind.failOnceThenSucceed,
+        .nonTransient,
+        .cancellation
+    ])
+    func rateLimitHookOutcomeKinds(kind: LadderHookOutcomeKind) async throws {
+        let log = Log()
+        let ladder = makeLadder(log: log)
+
+        switch kind {
+        case .failOnceThenSucceed:
+            let result = try await ladder.run {
                 log.recordCall()
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 42)
+                if log.calls == 1 {
+                    throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 42)
+                }
+                return "ok"
             } onRateLimit: { retryAfter in
                 log.recordRateLimit(retryAfter)
             }
-        }
 
-        #expect(thrown?.retryAfter == 42)
-        #expect(log.calls == 1)
-        #expect(log.rateLimits == [42])
-        #expect(log.delays.isEmpty)
-    }
-
-    @Test("the rate-limit hook receives nil when no Retry-After was sent")
-    func rateLimitHookReceivesNilWithoutRetryAfter() async {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        await #expect(throws: TranslationEngineError.self) {
-            try await ladder.run {
-                log.recordCall()
-                throw TranslationEngineError.rateLimited
-            } onRateLimit: { retryAfter in
-                log.recordRateLimit(retryAfter)
+            #expect(result == "ok")
+            #expect(log.rateLimits == [42])
+        case .nonTransient:
+            await #expect(throws: TranslationEngineError.self) {
+                try await ladder.run {
+                    log.recordCall()
+                    throw TranslationEngineError.invalidKey
+                } onRateLimit: { retryAfter in
+                    log.recordRateLimit(retryAfter)
+                }
             }
-        }
 
-        #expect(log.calls == 3)
-        #expect(log.rateLimits == [nil, nil, nil])
-    }
-
-    @Test("the rate-limit hook fires only for the failed attempt")
-    func rateLimitHookFiresOnlyForFailedAttempt() async throws {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        let result = try await ladder.run {
-            log.recordCall()
-            if log.calls == 1 {
-                throw HTTPTranslationTransport.Failure(engineError: .rateLimited, retryAfter: 42)
+            #expect(log.calls == 1)
+            #expect(log.rateLimits.isEmpty)
+        case .cancellation:
+            await #expect(throws: CancellationError.self) {
+                try await ladder.run {
+                    throw CancellationError()
+                } onRateLimit: { retryAfter in
+                    log.recordRateLimit(retryAfter)
+                }
             }
-            return "ok"
-        } onRateLimit: { retryAfter in
-            log.recordRateLimit(retryAfter)
+
+            #expect(log.rateLimits.isEmpty)
         }
-
-        #expect(result == "ok")
-        #expect(log.rateLimits == [42])
-    }
-
-    @Test("the rate-limit hook stays silent for non-transient errors")
-    func rateLimitHookSilentForNonTransientError() async {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        await #expect(throws: TranslationEngineError.self) {
-            try await ladder.run {
-                log.recordCall()
-                throw TranslationEngineError.invalidKey
-            } onRateLimit: { retryAfter in
-                log.recordRateLimit(retryAfter)
-            }
-        }
-
-        #expect(log.calls == 1)
-        #expect(log.rateLimits.isEmpty)
-    }
-
-    @Test("the rate-limit hook stays silent on cancellation")
-    func rateLimitHookSilentOnCancellation() async {
-        let log = Log()
-        let ladder = makeLadder(log: log)
-
-        await #expect(throws: CancellationError.self) {
-            try await ladder.run {
-                throw CancellationError()
-            } onRateLimit: { retryAfter in
-                log.recordRateLimit(retryAfter)
-            }
-        }
-
-        #expect(log.rateLimits.isEmpty)
     }
 }

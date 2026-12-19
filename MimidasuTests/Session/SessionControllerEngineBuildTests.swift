@@ -95,10 +95,17 @@ struct SessionControllerEngineBuildTests {
 
     // MARK: - Chosen engine that cannot run
 
-    @Test("an engine that fails to prepare reports the reason through the unavailable channel")
-    func prepareFailureReportsEngineFailure() async {
-        let failure = ASREngineError.createFailed("model load failed")
-        let engine = ScriptedASREngine(prepareError: failure, isMock: false)
+    @Test(
+        "an engine that fails to prepare or open its stream reports the reason through the unavailable channel",
+        arguments: [true, false]
+    )
+    func startupFailureReportsEngineFailure(failsAtPrepare: Bool) async {
+        let failure = ASREngineError.createFailed("engine start failed")
+        let engine = if failsAtPrepare {
+            ScriptedASREngine(prepareError: failure, isMock: false)
+        } else {
+            ScriptedASREngine(openStreamError: failure, isMock: false)
+        }
         let (controller, capture) = makeController { _, _ in
             ASREngineBuild(engine: engine)
         }
@@ -111,25 +118,6 @@ struct SessionControllerEngineBuildTests {
 
         #expect(reported == failure, "the engine row hears why the engine could not run")
         #expect(capture.started)
-        #expect(capture.stopped, "the half-built rig is rolled back")
-        #expect(controller.sessionMetadata == nil)
-    }
-
-    @Test("an engine that fails to open its stream reports the reason too")
-    func openStreamFailureReportsEngineFailure() async {
-        let failure = ASREngineError.createFailed("stream open failed")
-        let engine = ScriptedASREngine(openStreamError: failure, isMock: false)
-        let (controller, capture) = makeController { _, _ in
-            ASREngineBuild(engine: engine)
-        }
-        var reported: ASREngineError?
-        controller.onEngineUnavailable = { error in reported = error }
-
-        await #expect(throws: ASREngineError.self) {
-            try await controller.begin(modelURL: modelURL, modelID: modelID)
-        }
-
-        #expect(reported == failure)
         #expect(capture.stopped, "the half-built rig is rolled back")
         #expect(controller.sessionMetadata == nil)
     }

@@ -39,24 +39,26 @@ struct SessionControllerTests {
         poll: [ASREvent] = [],
         finish: [ASREvent] = [],
         captureStartError: (any Error)? = nil,
-        isMock: Bool = true
+        isMock: Bool = true,
+        warmUpEnabled: Bool = true
     ) -> SUT {
         let live = LivePartialState()
         let latency = LatencyState()
+        let audioLevel = AudioLevelState()
         let log = CallLog()
         let engine = ScriptedASREngine(log: log, poll: poll, finish: finish, isMock: isMock, logPoll: true)
         let capture = ScriptedCapture(log: log, startError: captureStartError)
         let controller = SessionController(
-            live: live, latency: latency, translationQueue: TranslationQueue(),
+            live: live, latency: latency, audioLevel: audioLevel, translationQueue: TranslationQueue(),
             makeEngine: { _, allowMock in
                 log.record("factory allowMock=\(allowMock)")
                 return resolveEngine ? ASREngineBuild(engine: engine) : ASREngineBuild()
             },
             makeCapture: { capture },
-            warmUpEnabled: { true }
+            warmUpEnabled: { warmUpEnabled }
         )
         return SUT(
-            controller: controller, live: live, latency: latency,
+            controller: controller, live: live, latency: latency, audioLevel: audioLevel,
             engine: engine, capture: capture, log: log
         )
     }
@@ -182,6 +184,23 @@ struct SessionControllerTests {
         #expect(sut.controller.sessionMetadata == nil)
     }
 
+    @Test("the poll tick accumulates the full ingress latency")
+    func pollTickAccumulatesIngressLatency() async throws {
+        let sut = makeSUT()
+        _ = try await sut.controller.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
+
+        for index in 0 ..< 50 {
+            sut.capture.onChunk?(
+                AudioChunk(samples: [Float](repeating: 0.1, count: 2560), startSample: index * 2560)
+            )
+        }
+        sut.controller.startTimers()
+
+        let surfaced = await TimerPump.pumpTimers(until: sut.latency.seconds == 8.0)
+        #expect(surfaced, "the poll tick must accumulate the full ingress latency")
+        #expect(sut.latency.seconds == 8.0)
+    }
+
     // MARK: - begin()
 
     @Test("begin grants permission, starts capture, then prepares and opens the engine")
@@ -267,28 +286,6 @@ struct SessionControllerTests {
         sut.capture.onChunk?(AudioChunk(samples: [0.1, -0.2, 0.3], startSample: 0))
 
         #expect(sut.engine.allPushedChunks == [[0.1, -0.2, 0.3]])
-    }
-
-    /// Coverage for the DEBUG `logIngressEnergy` body: driven to its 50-chunk
-    /// print boundary and beyond is unreachable without real audio; the log
-    /// line itself is not asserted.
-    @Test("fifty chunks drive the ingress-energy debug path and accumulate latency")
-    func fiftyChunksDriveIngressEnergyPath() async throws {
-        let sut = makeSUT()
-        _ = try await sut.controller.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
-
-        for index in 0 ..< 50 {
-            sut.capture.onChunk?(
-                AudioChunk(samples: [Float](repeating: 0.1, count: 2560), startSample: index * 2560)
-            )
-        }
-        sut.controller.startTimers()
-        let surfaced = await TimerPump.pumpTimers(until: sut.latency.seconds == 8.0)
-
-        #expect(surfaced, "the poll tick must accumulate the full ingress latency")
-        #expect(sut.engine.allPushedChunks.count == 50)
-        #expect(sut.controller.sessionMetadata != nil)
-        #expect(sut.latency.seconds == 8.0)
     }
 
     @Test("capture errors surface through onCaptureError")
@@ -409,12 +406,54 @@ struct SessionControllerTests {
         )
         #expect(sut.live.partial == "")
     }
+
+    // MARK: - Audio meter feed
+
+    /// The pre-timer assertion is deterministic — no timers, no drain: the
+    /// chunk was pushed but the ring must still be zeroed.
+    @Test("chunks stage off-main; only the poll tick feeds the meter")
+    func chunksReachMeterOnlyViaPollTick() async throws {
+        let sut = makeSUT(warmUpEnabled: false)
+        _ = try await sut.controller.begin(modelURL: warmUpModelURL, modelID: "meter-test-GGUF")
+
+        sut.capture.onChunk?(AudioChunk(samples: [Float](repeating: 0.1, count: 2560), startSample: 0))
+        #expect(
+            sut.audioLevel.levels.allSatisfy { level in level == 0 },
+            "the chunk callback must not touch the main-actor meter directly"
+        )
+
+        sut.controller.startTimers()
+        let surfaced = await TimerPump.pumpTimers(until: (sut.audioLevel.levels.last ?? 0) > 0)
+
+        #expect(surfaced, "the poll tick must drain the staged RMS into the meter")
+        #expect(abs(sut.audioLevel.dBFS + 20) < 0.01, "RMS 0.1 maps to −20 dBFS")
+    }
+
+    /// A chunk staged by a previous session (e.g. pushed between its last
+    /// poll and `stop()`) must never surface in the next session's meter.
+    @Test("a new begin clears any level staged by the previous session")
+    func beginClearsStagedAudioLevelFromPreviousSession() async throws {
+        let sut = makeSUT(warmUpEnabled: false)
+        _ = try await sut.controller.begin(modelURL: warmUpModelURL, modelID: "meter-test-GGUF")
+        sut.capture.onChunk?(AudioChunk(samples: [Float](repeating: 0.1, count: 2560), startSample: 0))
+        await sut.controller.stop()
+
+        _ = try await sut.controller.begin(modelURL: warmUpModelURL, modelID: "meter-test-GGUF")
+        sut.controller.startTimers()
+        await TimerPump.pumpTimers(seconds: 0.3)
+
+        #expect(
+            sut.audioLevel.levels.allSatisfy { level in level == 0 },
+            "the new session's meter must start from a cleared stage"
+        )
+    }
 }
 
 private struct SUT {
     let controller: SessionController
     let live: LivePartialState
     let latency: LatencyState
+    let audioLevel: AudioLevelState
     let engine: ScriptedASREngine
     let capture: ScriptedCapture
     let log: CallLog

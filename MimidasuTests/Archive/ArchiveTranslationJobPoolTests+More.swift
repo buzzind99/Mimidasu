@@ -3,10 +3,43 @@ import Foundation
 import Synchronization
 import Testing
 
-/// One pooled two-window run driven past the pre-episode sentence's terminal
-/// rate limit: its failure is recorded, the extended cooldown wait is parked,
-/// and the run has not finished.
-struct TwoStrikeDrive {
+/// Which probe outcome a two-strike row scripts.
+enum PoolProbeOutcome {
+    case strike
+    case success
+    case otherFailure
+}
+
+/// Which failure source a ramp-reset row injects into the streak.
+enum PoolRampResetSource {
+    case engineFailure
+    case lostWrite
+    case emptyResult
+    case cancelledResult
+}
+
+/// The expected geometry of one ramp-reset row.
+struct PoolRampResetSpec {
+    let sentenceCount: Int
+    let landedAtFirstCheckpoint: Int
+    let firstMessage: String
+    let secondMessage: String
+    let reachesCap: Bool
+    let failureIndex: Int
+    let landedFinalCount: Int
+    let finalPeak: Int
+}
+
+/// Which way a mid-run bound change goes.
+enum PoolBoundDirection {
+    case decrease
+    case increase
+}
+
+/// One pooled cooldown run driven to the drained-wait point: the prime wave
+/// launched, the rate-limited opener processed, the other airborne sentence
+/// landed during the cooldown, and the wait parked at zero in flight.
+struct CooldownDrive {
     let job: ArchiveTranslationJob
     let fake: PeakTrackingEngine
     let gate: CountingGate
@@ -14,6 +47,7 @@ struct TwoStrikeDrive {
     let clock: PoolFakeClock
     let sleepGate: PoolSleepGate
     let runTask: Task<Void, Never>
+    let enteredAtPause: Int
 }
 
 /// One pooled run ramped to its cap and parked with a full window, ready
@@ -33,101 +67,124 @@ struct AimDRampDrive {
 /// launched after expiry can strike the run down.
 extension ArchiveTranslationJobPoolTests {
 
-    /// Drives a two-wide run through a pre-episode sentence whose terminal
-    /// rate limit lands after the first cooldown has expired: the failure is
-    /// recorded, the window is extended, and the run is still alive.
-    private func makeTwoStrikeDrive(
-        probeOutcome: PeakScriptedOutcome,
-        probeHookValue: TimeInterval?,
-        probeHookFires: Int
-    ) async -> TwoStrikeDrive {
+    /// The one script-parameterized drive builder: scripts the given
+    /// sentences, launches the prime wave, and drains it into the cooldown
+    /// wait in the style the caller picks — the airborne sibling lands
+    /// during the freeze, both noticing sentences fail and park the job, or
+    /// a pre-episode terminal extends the window without striking.
+    func makePoolDrive(
+        scripts: [PoolDriveScript], sentenceCount: Int, bound: Int, drain: PoolCooldownDrain,
+        validBox: ValidityBox? = nil, boundProvider: (@Sendable () -> Int)? = nil
+    ) async -> CooldownDrive {
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s0", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1)
-        fake.script(text: "s1", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1)
-        fake.script(
-            text: "s2", outcome: probeOutcome, hookValue: probeHookValue, hookFires: probeHookFires
-        )
+        for entry in scripts {
+            fake.script(text: entry.text, outcome: entry.outcome, hookValue: entry.hookValue, hookFires: entry.hookFires)
+        }
         let job = ArchiveTranslationJob()
         let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
+        wireJob(job, engine: fake, recorder: recorder, bound: bound)
+        if let boundProvider {
+            job.concurrencyBound = boundProvider
+        }
+        if let validBox { job.credentialStillValid = { _, _ in validBox.isValid } }
         let clock = PoolFakeClock()
         let sleepGate = PoolSleepGate()
         wireClock(job, clock: clock, sleepGate: sleepGate)
 
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 6)))
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: sentenceCount)))
         let runTask = Task { await job.run() }
-        #expect(await pollUntil(timeout: 10) { fake.enteredCount == 2 }, "the prime wave launches")
-        await releaseUntil(gate) { job.runProgress?.isPausedForRateLimit == true }
-        #expect(await pollUntil(timeout: 10) { job.runProgress?.isPausedForRateLimit == true }, "the opener opens the cooldown episode")
+        // The drain fills in `enteredAtPause`; the placeholder is replaced below.
+        let partialDrive = CooldownDrive(
+            job: job, fake: fake, gate: gate, recorder: recorder, clock: clock, sleepGate: sleepGate,
+            runTask: runTask, enteredAtPause: 0
+        )
+        let enteredAtPause: Int = switch drain {
+        case .airborneLands:
+            await drainAirborneLands(partialDrive)
+        case .bothNoticesPark:
+            await drainBothNoticesPark(partialDrive)
+        case .twoStrikeExtends:
+            await drainTwoStrikeExtends(partialDrive)
+        }
+        return CooldownDrive(
+            job: job, fake: fake, gate: gate, recorder: recorder, clock: clock, sleepGate: sleepGate,
+            runTask: runTask, enteredAtPause: enteredAtPause
+        )
+    }
 
-        clock.advance(by: .seconds(61))
-        await releaseUntil(gate) { job.failureIndexes.count == 2 }
+    private func drainAirborneLands(_ drive: CooldownDrive) async -> Int {
+        #expect(await pollUntil(timeout: 10) { drive.fake.enteredCount == 2 }, "the prime wave launches")
+        await releaseUntil(drive.gate) { drive.job.runProgress?.isPausedForRateLimit == true }
+        #expect(await pollUntil(timeout: 10) { drive.job.runProgress?.isPausedForRateLimit == true }, "the opener pauses new launches")
+        let landedAtPause = drive.recorder.landedIndexes.count
+        let enteredAtPause = drive.fake.enteredCount
+        await releaseUntil(drive.gate) { drive.recorder.landedIndexes.count > landedAtPause }
         #expect(
             await pollUntil(timeout: 10) {
-                job.failureIndexes.count == 2
-                    && sleepGate.parkCount >= 1
-                    && fake.enteredCount == 2
+                drive.recorder.landedIndexes.count > landedAtPause
+                    && drive.job.runProgress?.isPausedForRateLimit == true
+                    && drive.fake.enteredCount == enteredAtPause
+            },
+            "the airborne sentence lands during the cooldown without a refill"
+        )
+        #expect(await pollUntil(timeout: 10) { drive.sleepGate.parkCount >= 1 }, "the drained job parks in the cooldown wait")
+        return enteredAtPause
+    }
+
+    private func drainBothNoticesPark(_ drive: CooldownDrive) async -> Int {
+        #expect(
+            await pollUntil(timeout: 10) { drive.fake.enteredCount == 2 },
+            "both noticing sentences launch together"
+        )
+        releasePermits(drive.gate, 2)
+        #expect(
+            await pollUntil(timeout: 10) {
+                drive.fake.completionsCount == 2
+                    && drive.job.failureIndexes.count == 2
+                    && drive.sleepGate.parkCount >= 1
+                    && drive.fake.enteredCount == 2
+            },
+            "both failures process and the drained job parks"
+        )
+        return drive.fake.enteredCount
+    }
+
+    private func drainTwoStrikeExtends(_ drive: CooldownDrive) async -> Int {
+        #expect(await pollUntil(timeout: 10) { drive.fake.enteredCount == 2 }, "the prime wave launches")
+        await releaseUntil(drive.gate) { drive.job.runProgress?.isPausedForRateLimit == true }
+        #expect(
+            await pollUntil(timeout: 10) { drive.job.runProgress?.isPausedForRateLimit == true },
+            "the opener opens the cooldown episode"
+        )
+
+        drive.clock.advance(by: .seconds(61))
+        await releaseUntil(drive.gate) { drive.job.failureIndexes.count == 2 }
+        #expect(
+            await pollUntil(timeout: 10) {
+                drive.job.failureIndexes.count == 2
+                    && drive.sleepGate.parkCount >= 1
+                    && drive.fake.enteredCount == 2
             },
             "the pre-episode terminal records and extends without striking"
         )
-        #expect(job.isBusy, "a pre-episode terminal must not stop the run")
+        #expect(drive.job.isBusy, "a pre-episode terminal must not stop the run")
         #expect(
-            !recorder.events.contains { event in isFinishedEvent(event) },
+            !drive.recorder.events.contains { event in matchesEvent(event, .finished) },
             "no terminal posts for the pre-episode failure"
         )
-        return TwoStrikeDrive(job: job, fake: fake, gate: gate, recorder: recorder, clock: clock, sleepGate: sleepGate, runTask: runTask)
+        return drive.fake.enteredCount
     }
 
-    @Test("an engine cancellation without a job cancel fails only its sentence")
-    func pooledEngineCancellationFailsOnlyItsSentence() async {
+    @Test("a pooled engine-side failure fails only its sentence", arguments: [
+        PeakScriptedOutcome.throwCancellation,
+        .throwForeign,
+        .empty
+    ])
+    func pooledEngineCancellationFailsOnlyItsSentence(outcome: PeakScriptedOutcome) async {
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s1", outcome: .throwCancellation)
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        releasePermits(gate, 20)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 3)))
-        let runTask = Task { await job.run() }
-        await unblockAndFinish(job: job, gate: gate, runTask: runTask)
-
-        #expect(job.failureIndexes == [1])
-        #expect(Set(recorder.landedIndexes) == [0, 2])
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [1])
-        )
-    }
-
-    @Test("a foreign engine error fails only its sentence")
-    func pooledForeignErrorFailsOnlyItsSentence() async {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s1", outcome: .throwForeign)
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        releasePermits(gate, 20)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 3)))
-        let runTask = Task { await job.run() }
-        await unblockAndFinish(job: job, gate: gate, runTask: runTask)
-
-        #expect(job.failureIndexes == [1])
-        #expect(Set(recorder.landedIndexes) == [0, 2])
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [1])
-        )
-    }
-
-    @Test("an empty pooled result fails only its sentence")
-    func pooledEmptyResultFailsOnlyItsSentence() async {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s1", outcome: .empty)
+        fake.script(text: "s1", outcome: outcome)
         let job = ArchiveTranslationJob()
         let recorder = Recorder()
         wireJob(job, engine: fake, recorder: recorder, bound: 2)
@@ -179,26 +236,67 @@ extension ArchiveTranslationJobPoolTests {
         )
         #expect(
             recorder.events.last != nil
-                && isFinishedEvent(recorder.events.last ?? .started(total: 0))
+                && matchesEvent(recorder.events.last ?? .started(total: 0), .finished)
         )
     }
 
-    @Test("a probe launched after expiry that rate-limits stops the run")
-    func probeRateLimitStrikesAndStopsRefills() async {
-        let drive = await makeTwoStrikeDrive(
-            probeOutcome: .throwError(.rateLimited), probeHookValue: 60, probeHookFires: 1
+    @Test("only a probe that rate-limits strikes the run down; any other probe closes the episode", arguments: [
+        PoolProbeOutcome.strike,
+        .success,
+        .otherFailure
+    ])
+    func probeRateLimitStrikesAndStopsRefills(probeOutcomeKind: PoolProbeOutcome) async {
+        var probeOutcome = PeakScriptedOutcome.success
+        var probeHookValue: TimeInterval?
+        var probeHookFires = 0
+        switch probeOutcomeKind {
+        case .strike:
+            probeOutcome = .throwError(.rateLimited)
+            probeHookValue = 60
+            probeHookFires = 1
+        case .success:
+            probeOutcome = .success
+        case .otherFailure:
+            probeOutcome = .throwError(.serverError(500))
+        }
+
+        let drive = await makePoolDrive(
+            scripts: [
+                PoolDriveScript(text: "s0", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1),
+                PoolDriveScript(text: "s1", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1),
+                PoolDriveScript(text: "s2", outcome: probeOutcome, hookValue: probeHookValue, hookFires: probeHookFires)
+            ],
+            sentenceCount: 6, bound: 2, drain: .twoStrikeExtends
         )
 
         drive.clock.advance(by: .seconds(61))
         drive.sleepGate.releaseSlices(3)
-        #expect(
-            await pollUntil(timeout: 10) {
-                drive.fake.enteredCount == 3
-                    && drive.job.runProgress?.isPausedForRateLimit == false
-            },
-            "past the extended window a single probe launches"
-        )
+        if probeOutcomeKind == .strike {
+            #expect(
+                await pollUntil(timeout: 10) {
+                    drive.fake.enteredCount == 3
+                        && drive.job.runProgress?.isPausedForRateLimit == false
+                },
+                "past the extended window a single probe launches"
+            )
+        } else {
+            #expect(
+                await pollUntil(timeout: 10) { drive.fake.enteredCount == 3 },
+                "past the extended window a probe launches"
+            )
+        }
 
+        switch probeOutcomeKind {
+        case .strike:
+            await probeStrikeTail(drive)
+        case .success:
+            await probeSuccessTail(drive)
+        case .otherFailure:
+            await probeOtherFailureTail(drive)
+        }
+    }
+
+    private func probeStrikeTail(_ drive: CooldownDrive) async {
         drive.gate.release()
         await unblockAndFinish(job: drive.job, gate: drive.gate, clock: drive.clock, sleepGate: drive.sleepGate, runTask: drive.runTask)
         releasePermits(drive.gate, 10)
@@ -209,19 +307,7 @@ extension ArchiveTranslationJobPoolTests {
         #expect(finishedMatches(drive.recorder.events.last, sessionID: 42, lang: "en", translated: 0))
     }
 
-    @Test("a successful probe closes the episode and refills continue")
-    func probeSuccessClosesEpisode() async {
-        let drive = await makeTwoStrikeDrive(
-            probeOutcome: .success, probeHookValue: nil, probeHookFires: 0
-        )
-
-        drive.clock.advance(by: .seconds(61))
-        drive.sleepGate.releaseSlices(3)
-        #expect(
-            await pollUntil(timeout: 10) { drive.fake.enteredCount == 3 },
-            "past the extended window a probe launches"
-        )
-
+    private func probeSuccessTail(_ drive: CooldownDrive) async {
         drive.gate.release()
         #expect(
             await pollUntil(timeout: 10) { drive.recorder.landedIndexes.contains(2) },
@@ -237,19 +323,7 @@ extension ArchiveTranslationJobPoolTests {
         #expect(finishedMatches(drive.recorder.events.last, sessionID: 42, lang: "en", translated: 4))
     }
 
-    @Test("a probe failing some other way also closes the episode")
-    func probeOtherFailureClosesEpisode() async {
-        let drive = await makeTwoStrikeDrive(
-            probeOutcome: .throwError(.serverError(500)), probeHookValue: nil, probeHookFires: 0
-        )
-
-        drive.clock.advance(by: .seconds(61))
-        drive.sleepGate.releaseSlices(3)
-        #expect(
-            await pollUntil(timeout: 10) { drive.fake.enteredCount == 3 },
-            "past the extended window a probe launches"
-        )
-
+    private func probeOtherFailureTail(_ drive: CooldownDrive) async {
         drive.gate.release()
         #expect(
             await pollUntil(timeout: 10) { drive.job.failureIndexes.contains(2) },
@@ -271,77 +345,58 @@ extension ArchiveTranslationJobPoolTests {
 /// a second run starts clean, and a mid-run bound change only ever shrinks.
 extension ArchiveTranslationJobPoolTests {
 
-    @Test("a recorded failure resets the growth streak without shrinking the window")
-    func aimdRampResetsOnFailure() async {
+    @Test("a recorded failure resets the growth streak without shrinking the window, whatever feeds it", arguments: [
+        PoolRampResetSource.engineFailure,
+        .lostWrite,
+        .emptyResult,
+        .cancelledResult
+    ])
+    func aimdRampResetsOnFailure(source: PoolRampResetSource) async {
+        var failureIndex = 12
+        var sentenceCount = 85
+        var landedAtFirstCheckpoint = 24
+        var landedFinalCount = 84
+        var finalPeak = 4
+        var reachesCap = true
+        var firstCheckpointMessage = "one failure inside the first streak earns no widening"
+        var secondCheckpointMessage = "twenty-five clean successes after the reset widen by one"
+
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s12", outcome: .throwError(.serverError(500)))
         let job = ArchiveTranslationJob()
         let recorder = Recorder()
+        switch source {
+        case .engineFailure:
+            fake.script(text: "s12", outcome: .throwError(.serverError(500)))
+        case .emptyResult:
+            fake.script(text: "s12", outcome: .empty)
+        case .cancelledResult:
+            fake.script(text: "s12", outcome: .throwCancellation)
+        case .lostWrite:
+            failureIndex = 3
+            sentenceCount = 60
+            landedAtFirstCheckpoint = 25
+            landedFinalCount = 60
+            finalPeak = 3
+            reachesCap = false
+            recorder.unlandedIndexes = [3]
+            firstCheckpointMessage = "the lost write reaches the sink but records as a failure, so no widening"
+            secondCheckpointMessage = "twenty-five stored successes after the reset widen by one"
+        }
         wireJob(job, engine: fake, recorder: recorder, bound: 4)
 
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 85)))
-        let runTask = Task { await job.run() }
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.enteredCount == 2 && fake.currentInFlight == 2 && fake.peakInFlight == 2
-            },
-            "the cold window starts narrow"
+        let spec = PoolRampResetSpec(
+            sentenceCount: sentenceCount, landedAtFirstCheckpoint: landedAtFirstCheckpoint,
+            firstMessage: firstCheckpointMessage, secondMessage: secondCheckpointMessage, reachesCap: reachesCap,
+            failureIndex: failureIndex, landedFinalCount: landedFinalCount, finalPeak: finalPeak
         )
-
-        releasePermits(gate, 25)
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.completionsCount == 25
-                    && job.translatedCount == 24
-                    && recorder.landedIndexes.count == 24
-                    && fake.currentInFlight == 2
-                    && fake.peakInFlight == 2
-            },
-            "one failure inside the first streak earns no widening"
-        )
-
-        releasePermits(gate, 25)
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.completionsCount == 50
-                    && job.translatedCount == 49
-                    && fake.currentInFlight == 3
-                    && fake.peakInFlight == 3
-            },
-            "twenty-five clean successes after the reset widen by one"
-        )
-
-        releasePermits(gate, 25)
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.completionsCount == 75
-                    && job.translatedCount == 74
-                    && fake.currentInFlight == 4
-                    && fake.peakInFlight == 4
-            },
-            "the next clean streak reaches the cap"
-        )
-
-        releasePermits(gate, 30)
-        await unblockAndFinish(job: job, gate: gate, runTask: runTask)
-
-        #expect(job.failureIndexes == [12])
-        #expect(Set(recorder.landedIndexes).count == 84)
-        #expect(fake.enteredCount == 85)
-        #expect(fake.peakInFlight == 4)
+        await driveRampResetStreak(gate: gate, fake: fake, job: job, recorder: recorder, spec: spec)
     }
 
-    @Test("a lost write counts as a failure for the growth streak")
-    func lostWriteResetsRamp() async {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        recorder.unlandedIndexes = [3]
-        wireJob(job, engine: fake, recorder: recorder, bound: 4)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 60)))
+    private func driveRampResetStreak(
+        gate: CountingGate, fake: PeakTrackingEngine, job: ArchiveTranslationJob, recorder: Recorder, spec: PoolRampResetSpec
+    ) async {
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: spec.sentenceCount)))
         let runTask = Task { await job.run() }
         #expect(
             await pollUntil(timeout: 10) {
@@ -355,11 +410,11 @@ extension ArchiveTranslationJobPoolTests {
             await pollUntil(timeout: 10) {
                 fake.completionsCount == 25
                     && job.translatedCount == 24
-                    && recorder.landedIndexes.count == 25
+                    && recorder.landedIndexes.count == spec.landedAtFirstCheckpoint
                     && fake.currentInFlight == 2
                     && fake.peakInFlight == 2
             },
-            "the lost write reaches the sink but records as a failure, so no widening"
+            "\(spec.firstMessage)"
         )
 
         releasePermits(gate, 25)
@@ -370,16 +425,30 @@ extension ArchiveTranslationJobPoolTests {
                     && fake.currentInFlight == 3
                     && fake.peakInFlight == 3
             },
-            "twenty-five stored successes after the reset widen by one"
+            "\(spec.secondMessage)"
         )
+
+        if spec.reachesCap {
+            releasePermits(gate, 25)
+            #expect(
+                await pollUntil(timeout: 10) {
+                    fake.completionsCount == 75
+                        && job.translatedCount == 74
+                        && fake.currentInFlight == 4
+                        && fake.peakInFlight == 4
+                },
+                "the next clean streak reaches the cap"
+            )
+        }
 
         releasePermits(gate, 30)
         await unblockAndFinish(job: job, gate: gate, runTask: runTask)
 
-        #expect(job.failureIndexes == [3])
-        #expect(job.translatedCount == 59)
-        #expect(recorder.landedIndexes.count == 60, "the sink saw every result")
-        #expect(fake.peakInFlight == 3)
+        #expect(job.failureIndexes == [spec.failureIndex])
+        #expect(job.translatedCount == spec.sentenceCount - 1)
+        #expect(Set(recorder.landedIndexes).count == spec.landedFinalCount)
+        #expect(fake.enteredCount == spec.sentenceCount)
+        #expect(fake.peakInFlight == spec.finalPeak)
     }
 
     /// Drives a four-wide run through its clean ramp to the cap: the window
@@ -430,7 +499,7 @@ extension ArchiveTranslationJobPoolTests {
     /// Drives the ramped run through one extended episode: the opener
     /// halves the window once, probes relaunch two-wide after expiry, and
     /// the first probe landing closes the episode.
-    private func driveAimDEpisode(_ drive: AimDRampDrive) async {
+    func driveAimDEpisode(_ drive: AimDRampDrive) async {
         await releaseUntil(drive.gate, maxReleases: 2) { drive.job.failureIndexes.count == 2 }
         #expect(
             await pollUntil(timeout: 10) {
@@ -472,24 +541,6 @@ extension ArchiveTranslationJobPoolTests {
         )
     }
 
-    @Test("an episode halves the window once, however often it is extended")
-    func aimdHalvesOncePerEpisode() async {
-        let drive = await makeAimDRampDrive()
-        await driveAimDEpisode(drive)
-
-        releasePermits(drive.gate, 40)
-        await unblockAndFinish(job: drive.job, gate: drive.gate, clock: drive.clock, sleepGate: drive.sleepGate, runTask: drive.runTask)
-
-        #expect(drive.fake.enteredCount == 70)
-        #expect(drive.fake.peakInFlight == 4, "the lifetime peak still names the ramp, not the halved wave")
-        #expect(Set(drive.job.failureIndexes) == [50, 51])
-        #expect(Set(drive.recorder.landedIndexes).count == 68)
-        #expect(
-            drive.recorder.events.last != nil
-                && isFinishedEvent(drive.recorder.events.last ?? .started(total: 0))
-        )
-    }
-
     @Test("cancelling the host task suppresses the cancelled outcomes entirely")
     func hostTaskCancelSuppressesOutcomes() async {
         let gate = CountingGate()
@@ -510,7 +561,7 @@ extension ArchiveTranslationJobPoolTests {
         runTask.cancel()
         #expect(
             await pollUntil(timeout: 10) {
-                recorder.events.contains { event in isCancelledEvent(event) }
+                recorder.events.contains { event in matchesEvent(event, .cancelled) }
             },
             "the cancelled host task ends the run as cancelled"
         )
@@ -520,7 +571,7 @@ extension ArchiveTranslationJobPoolTests {
         #expect(recorder.landedIndexes.isEmpty)
         #expect(job.failureIndexes.isEmpty, "suppressed outcomes record no failure")
         #expect(
-            recorder.events.filter { event in isProgressEvent(event) }.isEmpty,
+            recorder.events.filter { event in matchesEvent(event, .progress) }.isEmpty,
             "suppressed outcomes publish no progress"
         )
         #expect(recorder.events.last == .cancelled(translated: 0))
@@ -572,90 +623,28 @@ extension ArchiveTranslationJobPoolTests {
         )
     }
 
-    @Test("lowering the bound mid-run stops launches and finishes the wave")
-    func midRunBoundDecreaseStopsRefills() async {
+    @Test("a mid-run bound change only ever shrinks this run, whatever its direction", arguments: [
+        PoolBoundDirection.decrease,
+        .increase
+    ])
+    func midRunBoundDecreaseStopsRefills(direction: PoolBoundDirection) async {
+        var initialBound = 4
+        var flippedBound = 1
+        switch direction {
+        case .decrease:
+            initialBound = 4
+            flippedBound = 1
+        case .increase:
+            initialBound = 2
+            flippedBound = 4
+        }
+
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)
         let job = ArchiveTranslationJob()
         let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 4)
-        let boundBox = Mutex(4)
-        job.concurrencyBound = { boundBox.withLock { current in current } }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 8)))
-        let runTask = Task { await job.run() }
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.enteredCount == 2 && fake.currentInFlight == 2 && fake.peakInFlight == 2
-            },
-            "the prime wave parks in the engine"
-        )
-
-        boundBox.withLock { current in current = 1 }
-        releasePermits(gate, 20)
-        await unblockAndFinish(job: job, gate: gate, runTask: runTask)
-
-        #expect(fake.enteredCount == 2, "no sentence launches at the lowered bound")
-        #expect(Set(recorder.landedIndexes) == [0, 1])
-        #expect(job.failureIndexes.isEmpty, "unlaunched indexes are neither landed nor failed")
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [])
-        )
-    }
-
-    @Test("lowering the bound during a cooldown wait stops the wait promptly")
-    func boundDropDuringCooldownWaitBailsPromptly() async {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        fake.script(text: "s0", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1)
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        let boundBox = Mutex(2)
-        job.concurrencyBound = { boundBox.withLock { current in current } }
-        let clock = PoolFakeClock()
-        let sleepGate = PoolSleepGate()
-        wireClock(job, clock: clock, sleepGate: sleepGate)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 4)))
-        let runTask = Task { await job.run() }
-        #expect(await pollUntil(timeout: 10) { fake.enteredCount == 2 }, "the prime wave launches")
-        await releaseUntil(gate) { job.runProgress?.isPausedForRateLimit == true }
-        #expect(await pollUntil(timeout: 10) { job.runProgress?.isPausedForRateLimit == true }, "the opener pauses new launches")
-        let (landedAtPause, enteredAtPause) = (recorder.landedIndexes.count, fake.enteredCount)
-        await releaseUntil(gate) { recorder.landedIndexes.count > landedAtPause }
-        #expect(
-            await pollUntil(timeout: 10) {
-                recorder.landedIndexes.count > landedAtPause
-                    && job.runProgress?.isPausedForRateLimit == true
-                    && fake.enteredCount == enteredAtPause
-            },
-            "the airborne sentence lands during the cooldown without a refill"
-        )
-        #expect(await pollUntil(timeout: 10) { sleepGate.parkCount >= 1 }, "the drained job parks in the cooldown wait")
-
-        let flippedAt = clock.now()
-        boundBox.withLock { current in current = 1 }
-        sleepGate.releaseSlices(1)
-        #expect(await pollUntil(timeout: 10) { job.activity == .idle }, "the dropped bound bails out of the wait")
-        #expect(clock.now() < flippedAt.advanced(by: .seconds(60)), "the run finished before the cooldown expired")
-        await unblockAndFinish(job: job, gate: gate, clock: clock, sleepGate: sleepGate, runTask: runTask)
-
-        #expect(fake.enteredCount == enteredAtPause, "no launch follows the bound drop")
-        #expect(job.failureIndexes == [0])
-        #expect(recorder.landedIndexes.contains(1))
-        #expect(finishedMatches(recorder.events.last, sessionID: 42, lang: "en", translated: recorder.landedIndexes.count))
-    }
-
-    @Test("raising the bound mid-run waits for the next run")
-    func midRunBoundIncreaseIgnoredThisRun() async {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        let boundBox = Mutex(2)
+        wireJob(job, engine: fake, recorder: recorder, bound: initialBound)
+        let boundBox = Mutex(initialBound)
         job.concurrencyBound = { boundBox.withLock { current in current } }
 
         #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 8)))
@@ -667,13 +656,24 @@ extension ArchiveTranslationJobPoolTests {
             "the prime wave parks in the engine"
         )
 
-        boundBox.withLock { current in current = 4 }
+        boundBox.withLock { current in current = flippedBound }
         releasePermits(gate, 20)
         await unblockAndFinish(job: job, gate: gate, runTask: runTask)
 
-        #expect(fake.peakInFlight == 2, "the raise never widens this run")
-        #expect(fake.enteredCount == 8)
-        #expect(Set(recorder.landedIndexes) == Set(0 ..< 8))
-        #expect(job.failureIndexes.isEmpty)
+        switch direction {
+        case .decrease:
+            #expect(fake.enteredCount == 2, "no sentence launches at the lowered bound")
+            #expect(Set(recorder.landedIndexes) == [0, 1])
+            #expect(job.failureIndexes.isEmpty, "unlaunched indexes are neither landed nor failed")
+            #expect(
+                recorder.events.last
+                    == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [])
+            )
+        case .increase:
+            #expect(fake.peakInFlight == 2, "the raise never widens this run")
+            #expect(fake.enteredCount == 8)
+            #expect(Set(recorder.landedIndexes) == Set(0 ..< 8))
+            #expect(job.failureIndexes.isEmpty)
+        }
     }
 }

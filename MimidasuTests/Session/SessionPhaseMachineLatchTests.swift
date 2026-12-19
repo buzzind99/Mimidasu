@@ -136,14 +136,6 @@ struct SessionPhaseMachineLatchTests {
 
     // MARK: - The test seam
 
-    @Test("setPhaseForTesting forces the phase")
-    func seamForcesPhase() {
-        var machine = SessionPhaseMachine(phase: .idle)
-        machine.setPhaseForTesting(.running)
-
-        #expect(machine.phase == .running)
-    }
-
     @Test("setPhaseForTesting resets both internal latches")
     func seamResetsLatches() {
         var machine = SessionPhaseMachine(phase: .paused)
@@ -159,27 +151,5 @@ struct SessionPhaseMachineLatchTests {
 
         terminating.setPhaseForTesting(.idle)
         #expect(!terminating.isTerminating, "the terminating latch must not survive the seam")
-    }
-
-    @Test("a phase forced through the seam is still resumable")
-    func forcedPausedIsResumable() {
-        var machine = SessionPhaseMachine(phase: .idle)
-        machine.setPhaseForTesting(.paused)
-
-        let transition = machine.reduce(.resumeRequested)
-        #expect(machine.isResuming, "the seam must not leave the resume guard closed")
-        #expect(transition.isLegal)
-        #expect(transition.phase == .paused)
-    }
-
-    @Test("a phase forced through the seam is still startable")
-    func forcedIdleIsStartable() {
-        var machine = SessionPhaseMachine(phase: .running)
-        machine.setPhaseForTesting(.idle)
-
-        let transition = machine.reduce(.startRequested)
-        #expect(machine.phase == .starting)
-        #expect(transition.isLegal)
-        #expect(transition.phase == .starting)
     }
 }

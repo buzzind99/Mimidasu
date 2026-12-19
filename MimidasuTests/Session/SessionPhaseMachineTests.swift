@@ -87,35 +87,20 @@ struct SessionPhaseMachineTests {
 
     // MARK: - Derived predicates
 
-    @Test("isLive is the 3-case predicate")
-    func isLiveIsThreeCase() {
+    @Test("the derived predicates are the live-phase sets, instance and static alike")
+    func derivedPredicatesMatchPhaseSets() {
         for phase in SessionPhaseFixtures.all {
             let machine = SessionPhaseMachine(phase: phase)
-            let expected = phase == .running || phase == .sourceLost || phase == .paused
-            #expect(machine.isLive == expected, "\(phase)")
-            #expect(SessionPhaseMachine.isLive(phase) == expected, "\(phase)")
-        }
-    }
+            let live = phase == .running || phase == .sourceLost || phase == .paused
+            let liveOrStarting = live || phase == .starting
+            let liveOrStopping = liveOrStarting || phase == .stopping
 
-    @Test("isLiveOrStarting is the 4-case predicate")
-    func isLiveOrStartingIsFourCase() {
-        for phase in SessionPhaseFixtures.all {
-            let machine = SessionPhaseMachine(phase: phase)
-            let expected = phase == .running || phase == .sourceLost || phase == .paused
-                || phase == .starting
-            #expect(machine.isLiveOrStarting == expected, "\(phase)")
-            #expect(SessionPhaseMachine.isLiveOrStarting(phase) == expected, "\(phase)")
-        }
-    }
-
-    @Test("isLiveOrStopping is the 5-case predicate")
-    func isLiveOrStoppingIsFiveCase() {
-        for phase in SessionPhaseFixtures.all {
-            let machine = SessionPhaseMachine(phase: phase)
-            let expected = phase == .running || phase == .sourceLost || phase == .paused
-                || phase == .starting || phase == .stopping
-            #expect(machine.isLiveOrStopping == expected, "\(phase)")
-            #expect(SessionPhaseMachine.isLiveOrStopping(phase) == expected, "\(phase)")
+            #expect(machine.isLive == live, "\(phase)")
+            #expect(SessionPhaseMachine.isLive(phase) == live, "\(phase)")
+            #expect(machine.isLiveOrStarting == liveOrStarting, "\(phase)")
+            #expect(SessionPhaseMachine.isLiveOrStarting(phase) == liveOrStarting, "\(phase)")
+            #expect(machine.isLiveOrStopping == liveOrStopping, "\(phase)")
+            #expect(SessionPhaseMachine.isLiveOrStopping(phase) == liveOrStopping, "\(phase)")
         }
     }
 }

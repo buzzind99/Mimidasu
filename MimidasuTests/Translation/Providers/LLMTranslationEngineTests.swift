@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Synchronization
 import Testing
 
 /// Tests `LLMTranslationEngine` against a scripted chat-completions transport:
@@ -620,6 +621,85 @@ extension LLMTranslationEngineTests {
 
         #expect(thrown == .invalidKey)
         #expect(script.requestCount == 2)
+    }
+}
+
+// MARK: - Compatible-mode state
+
+/// Which compatible-mode memory scenario a state row scripts.
+enum EngineStateCase { case downgradeReportsOnce, terminalSticks, seededNoReport, terminalLatchNoReport }
+
+extension LLMTranslationEngineTests {
+    @Test("compatible-mode memory: learning, seeding, and the terminal latch", arguments: [
+        EngineStateCase.downgradeReportsOnce, .terminalSticks, .seededNoReport, .terminalLatchNoReport
+    ])
+    func compatibleModeState(row: EngineStateCase) async throws {
+        let reports = Mutex(0)
+        let client = switch row {
+        case .downgradeReportsOnce:
+            EngineStateScriptedClient { _ in LLMReply(text: "hola", usedCompatibleMode: true) }
+        case .terminalSticks, .terminalLatchNoReport:
+            EngineStateScriptedClient { compatibleMode in
+                guard compatibleMode else {
+                    throw TranslationEngineError.invalidConfiguration("bad model")
+                }
+                return LLMReply(text: "hola", usedCompatibleMode: false)
+            }
+        case .seededNoReport:
+            EngineStateScriptedClient { compatibleMode in LLMReply(text: "hola", usedCompatibleMode: compatibleMode) }
+        }
+        let engine = LLMTranslationEngine(target: .english, client: client, compatibleMode: row == .seededNoReport,
+                                          onCompatibleModeLearned: { reports.withLock { count in count += 1 } })
+
+        let results: [String]
+        var expectedModes: [Bool] = []
+        var expectedUsedCompatibleMode = false
+        var expectedReports = 0
+        var reportMessage: Comment?
+        switch row {
+        case .downgradeReportsOnce:
+            results = try await engine.translate(["a", "b"])
+            expectedModes = [false, true]
+            expectedUsedCompatibleMode = true
+            expectedReports = 1
+        case .seededNoReport:
+            results = try await engine.translate(["a"])
+            expectedModes = [true]
+            expectedUsedCompatibleMode = true
+            reportMessage = "a seeded downgrade is not a new discovery"
+        case .terminalSticks, .terminalLatchNoReport:
+            await #expect(throws: TranslationEngineError.self) { try await engine.translate(["a"]) }
+            results = try await engine.translate(["b"])
+            expectedModes = [false, true]
+            if row == .terminalLatchNoReport {
+                reportMessage = "the terminal latch is not a learned downgrade"
+            }
+        }
+
+        #expect(results == (row == .downgradeReportsOnce ? ["hola", "hola"] : ["hola"]))
+        #expect(client.modes == expectedModes)
+        #expect(engine.usedCompatibleMode == expectedUsedCompatibleMode)
+        #expect(reports.withLock { count in count } == expectedReports, reportMessage)
+    }
+}
+
+/// A chat client whose replies and observed compatible-mode flags are
+/// scripted, with no transport involved.
+private final class EngineStateScriptedClient: LLMChatClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedModes: [Bool] = []
+    private let respond: @Sendable (Bool) throws -> LLMReply
+
+    init(respond: @escaping @Sendable (Bool) throws -> LLMReply) { self.respond = respond }
+
+    var modes: [Bool] { lock.withLock { recordedModes } }
+
+    func complete(
+        _ messages: [LLMChatMessage], compatibleMode: Bool, onRetry: (@Sendable (RetryProgress) -> Void)?,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)?
+    ) async throws -> LLMReply {
+        lock.withLock { recordedModes.append(compatibleMode) }
+        return try respond(compatibleMode)
     }
 }
 

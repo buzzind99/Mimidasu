@@ -14,13 +14,6 @@ struct SentenceBufferTests {
     private let punctuatedFinal = "今日はいい天気ですね。"
     private let shortFinal = "はい"
     private let symbolOnlyFinal = "..."
-    /// 46 chars with a `けど` and a `、` inside; the removed length cap cut
-    /// this at the clause boundary.
-    private let clauseRichFinal =
-        "今日はとても良い天気なので散歩に行きましたけど、そのあとに買い物に出かけて晩ご飯を食べました"
-    /// Two inner sentence ends; the old buffer emitted this as one row and the
-    /// reworked policy must not split it either.
-    private let multiSentenceFinal = "はい。そうですね。また明日。"
     private let oneSecondInSamples = 16000
     private let twoSecondsInSamples = 32000
     private let fourSecondsInSamples = 64000
@@ -71,46 +64,29 @@ struct SentenceBufferTests {
             endSample: twoSecondsInSamples
         )
 
+        #expect(sink.all.map(\.text) == [shortFinal, unpunctuatedFinal])
         #expect(sink.all.map(\.index) == [0, 1])
         #expect(sink.all.map(\.startS) == [0.0, 1.0])
         #expect(sink.all.map(\.endS) == [1.0, 2.0])
     }
 
-    @Test("does not merge two finals that arrive back to back")
-    func backToBackFinalsStaySeparate() {
-        let (buffer, sink) = makeSUT()
-
-        buffer.append(finalText: shortFinal, startSample: 0, endSample: oneSecondInSamples)
-        buffer.append(
-            finalText: unpunctuatedFinal, startSample: oneSecondInSamples,
-            endSample: twoSecondsInSamples
-        )
-
-        #expect(sink.all.map(\.text) == [shortFinal, unpunctuatedFinal])
-    }
-
     // MARK: - No text-side splits
 
-    @Test("never splits a long clause-rich final")
-    func clauseRichFinalNotSplit() {
+    /// The clause-rich final carries a `けど` and a `、` inside (the removed
+    /// length cap cut it at the clause boundary); the multi-sentence final
+    /// carries two inner sentence ends. Neither may split.
+    @Test("never splits a final at an inner boundary", arguments: [
+        "今日はとても良い天気なので散歩に行きましたけど、そのあとに買い物に出かけて晩ご飯を食べました",
+        "はい。そうですね。また明日。"
+    ])
+    func finalNotSplitAtInnerBoundary(finalText: String) {
         let (buffer, sink) = makeSUT()
 
         buffer.append(
-            finalText: clauseRichFinal, startSample: 0, endSample: fourSecondsInSamples
+            finalText: finalText, startSample: 0, endSample: fourSecondsInSamples
         )
 
-        #expect(sink.all.map(\.text) == [clauseRichFinal])
-    }
-
-    @Test("never splits a final at an inner sentence end")
-    func innerSentenceEndNotSplit() {
-        let (buffer, sink) = makeSUT()
-
-        buffer.append(
-            finalText: multiSentenceFinal, startSample: 0, endSample: fourSecondsInSamples
-        )
-
-        #expect(sink.all.map(\.text) == [multiSentenceFinal])
+        #expect(sink.all.map(\.text) == [finalText])
     }
 
     // MARK: - Content gate
@@ -126,20 +102,11 @@ struct SentenceBufferTests {
         #expect(sink.all.map(\.text) == [shortFinal])
     }
 
-    @Test("emits nothing for an empty final", arguments: ["", " ", " \n\t"])
-    func emptyFinalNotEmitted(finalText: String) {
+    @Test("emits nothing for a contentless final", arguments: ["", " ", " \n\t", "..."])
+    func contentlessFinalNotEmitted(finalText: String) {
         let (buffer, sink) = makeSUT()
 
         buffer.append(finalText: finalText, startSample: 0, endSample: oneSecondInSamples)
-
-        #expect(sink.all.isEmpty)
-    }
-
-    @Test("emits nothing for a symbol-only final")
-    func symbolOnlyFinalNotEmitted() {
-        let (buffer, sink) = makeSUT()
-
-        buffer.append(finalText: symbolOnlyFinal, startSample: 0, endSample: oneSecondInSamples)
 
         #expect(sink.all.isEmpty)
     }

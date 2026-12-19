@@ -78,18 +78,41 @@ final class PoolSleepGate: @unchecked Sendable {
     }
 }
 
-/// One pooled cooldown run driven to the drained-wait point: the prime wave
-/// launched, the rate-limited opener processed, the other airborne sentence
-/// landed during the cooldown, and the wait parked at zero in flight.
-private struct CooldownDrive {
-    let job: ArchiveTranslationJob
-    let fake: PeakTrackingEngine
-    let gate: CountingGate
-    let recorder: Recorder
-    let clock: PoolFakeClock
-    let sleepGate: PoolSleepGate
-    let runTask: Task<Void, Never>
-    let enteredAtPause: Int
+/// Which `ArchiveTranslationJob.Event` case `matchesEvent` looks for.
+enum PoolEventPattern {
+    case finished
+    case cancelled
+    case revoked
+    case progress
+}
+
+/// One serial-gate row: the engine kind (nil for the pooled default) and the
+/// concurrency bound.
+struct PoolSerialCase {
+    let kind: TranslationEngineKind?
+    let bound: Int
+}
+
+/// Which bail trigger a cooldown-wait row fires.
+enum PoolWaitBailTrigger {
+    case cancel
+    case credentialTrip
+    case boundDrop
+}
+
+/// How a pooled drive drains its prime wave into the cooldown wait.
+enum PoolCooldownDrain {
+    case airborneLands
+    case bothNoticesPark
+    case twoStrikeExtends
+}
+
+/// One scripted sentence for a pooled drive.
+struct PoolDriveScript {
+    let text: String
+    let outcome: PeakScriptedOutcome
+    let hookValue: TimeInterval?
+    let hookFires: Int
 }
 
 /// Pooled bulk-run behavior: the bounded sliding window starts narrow and
@@ -166,8 +189,17 @@ struct ArchiveTranslationJobPoolTests {
         }
     }
 
-    func isFinishedEvent(_ event: ArchiveTranslationJob.Event) -> Bool {
-        if case .finished = event { return true }
+    func matchesEvent(_ event: ArchiveTranslationJob.Event, _ pattern: PoolEventPattern) -> Bool {
+        switch pattern {
+        case .finished:
+            if case .finished = event { return true }
+        case .cancelled:
+            if case .cancelled = event { return true }
+        case .revoked:
+            if case .revoked = event { return true }
+        case .progress:
+            if case .progress = event { return true }
+        }
         return false
     }
 
@@ -181,21 +213,6 @@ struct ArchiveTranslationJobPoolTests {
               case let .finished(actualSession, actualLang, actualTranslated, _) = event
         else { return false }
         return actualSession == sessionID && actualLang == lang && actualTranslated == translated
-    }
-
-    func isCancelledEvent(_ event: ArchiveTranslationJob.Event) -> Bool {
-        if case .cancelled = event { return true }
-        return false
-    }
-
-    func isRevokedEvent(_ event: ArchiveTranslationJob.Event) -> Bool {
-        if case .revoked = event { return true }
-        return false
-    }
-
-    func isProgressEvent(_ event: ArchiveTranslationJob.Event) -> Bool {
-        if case .progress = event { return true }
-        return false
     }
 
     // MARK: - Window size
@@ -275,24 +292,45 @@ struct ArchiveTranslationJobPoolTests {
         #expect(job.failureIndexes.isEmpty)
     }
 
-    @Test("on-device and fixed-contract kinds never pool, whatever the bound")
-    func appleGoogleDeepLStaySerial() async {
-        for kind in [TranslationEngineKind.appleFast, .google, .deepl] {
-            let gate = CountingGate()
-            let fake = PeakTrackingEngine(gate: gate)
-            let job = ArchiveTranslationJob()
-            let recorder = Recorder()
-            wireJob(job, engine: fake, recorder: recorder, kind: kind, bound: 4)
-            releasePermits(gate, 20)
+    @Test("an episode halves the window once, however often it is extended")
+    func aimdHalvesOncePerEpisode() async {
+        let drive = await makeAimDRampDrive()
+        await driveAimDEpisode(drive)
 
-            #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 5)))
-            let runTask = Task { await job.run() }
-            await unblockAndFinish(job: job, gate: gate, runTask: runTask)
+        releasePermits(drive.gate, 40)
+        await unblockAndFinish(job: drive.job, gate: drive.gate, clock: drive.clock, sleepGate: drive.sleepGate, runTask: drive.runTask)
 
-            #expect(fake.peakInFlight == 1, "\(kind.rawValue) never overlaps calls")
-            #expect(fake.enteredCount == 5)
-            #expect(recorder.landedIndexes.count == 5)
-        }
+        #expect(drive.fake.enteredCount == 70)
+        #expect(drive.fake.peakInFlight == 4, "the lifetime peak still names the ramp, not the halved wave")
+        #expect(Set(drive.job.failureIndexes) == [50, 51])
+        #expect(Set(drive.recorder.landedIndexes).count == 68)
+        #expect(
+            drive.recorder.events.last != nil
+                && matchesEvent(drive.recorder.events.last ?? .started(total: 0), .finished)
+        )
+    }
+
+    @Test("on-device and fixed-contract kinds never pool, whatever the bound", arguments: [
+        PoolSerialCase(kind: .appleFast, bound: 4),
+        PoolSerialCase(kind: .google, bound: 4),
+        PoolSerialCase(kind: .deepl, bound: 4)
+    ])
+    func appleGoogleDeepLStaySerial(row: PoolSerialCase) async {
+        let gate = CountingGate()
+        let fake = PeakTrackingEngine(gate: gate)
+        let job = ArchiveTranslationJob()
+        let recorder = Recorder()
+        let kind = row.kind ?? .openai
+        wireJob(job, engine: fake, recorder: recorder, kind: kind, bound: row.bound)
+        releasePermits(gate, 20)
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 5)))
+        let runTask = Task { await job.run() }
+        await unblockAndFinish(job: job, gate: gate, runTask: runTask)
+
+        #expect(fake.peakInFlight == 1, "\(kind.rawValue) never overlaps calls")
+        #expect(fake.enteredCount == 5)
+        #expect(recorder.landedIndexes.count == 5)
     }
 
     @Test("a mid-pool cancel lands the airborne wave and launches nothing more")
@@ -356,11 +394,11 @@ struct ArchiveTranslationJobPoolTests {
         )
         #expect(
             recorder.events.last != nil
-                && isRevokedEvent(recorder.events.last ?? .started(total: 0)),
+                && matchesEvent(recorder.events.last ?? .started(total: 0), .revoked),
             "the run posts the revoked terminal"
         )
         #expect(
-            !recorder.events.contains { event in isFinishedEvent(event) },
+            !recorder.events.contains { event in matchesEvent(event, .finished) },
             "a revocation never also posts finished"
         )
     }
@@ -383,60 +421,12 @@ final class ValidityBox: @unchecked Sendable {
 /// credential trip during the wait ends the run from inside the wait.
 extension ArchiveTranslationJobPoolTests {
 
-    /// Drives a two-wide run to its drained cooldown wait: the opener has
-    /// fired and thrown its rate limit, the sentence launched alongside it
-    /// has landed during the cooldown, and the job is parked in the wait.
-    private func makeCooldownDrive(
-        hookValue: TimeInterval?,
-        hookFires: Int,
-        validBox: ValidityBox? = nil
-    ) async -> CooldownDrive {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        fake.script(
-            text: "s0",
-            outcome: .throwError(.rateLimited),
-            hookValue: hookValue,
-            hookFires: hookFires
-        )
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        if let validBox {
-            job.credentialStillValid = { _, _ in
-                validBox.isValid
-            }
-        }
-        let clock = PoolFakeClock()
-        let sleepGate = PoolSleepGate()
-        wireClock(job, clock: clock, sleepGate: sleepGate)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 4)))
-        let runTask = Task { await job.run() }
-        #expect(await pollUntil(timeout: 10) { fake.enteredCount == 2 }, "the prime wave launches")
-        await releaseUntil(gate) { job.runProgress?.isPausedForRateLimit == true }
-        #expect(await pollUntil(timeout: 10) { job.runProgress?.isPausedForRateLimit == true }, "the opener pauses new launches")
-        let landedAtPause = recorder.landedIndexes.count
-        let enteredAtPause = fake.enteredCount
-        await releaseUntil(gate) { recorder.landedIndexes.count > landedAtPause }
-        #expect(
-            await pollUntil(timeout: 10) {
-                recorder.landedIndexes.count > landedAtPause
-                    && job.runProgress?.isPausedForRateLimit == true
-                    && fake.enteredCount == enteredAtPause
-            },
-            "the airborne sentence lands during the cooldown without a refill"
-        )
-        #expect(await pollUntil(timeout: 10) { sleepGate.parkCount >= 1 }, "the drained job parks in the cooldown wait")
-        return CooldownDrive(
-            job: job, fake: fake, gate: gate, recorder: recorder, clock: clock,
-            sleepGate: sleepGate, runTask: runTask, enteredAtPause: enteredAtPause
-        )
-    }
-
     @Test("a rate limit freezes launches, not landings, until the hint expires")
     func cooldownFreezesLaunchesNotLandings() async {
-        let drive = await makeCooldownDrive(hookValue: 60, hookFires: 1)
+        let drive = await makePoolDrive(
+            scripts: [PoolDriveScript(text: "s0", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1)],
+            sentenceCount: 4, bound: 2, drain: .airborneLands
+        )
 
         drive.clock.advance(by: .seconds(61))
         drive.sleepGate.releaseSlices(3)
@@ -460,30 +450,41 @@ extension ArchiveTranslationJobPoolTests {
         )
     }
 
-    @Test("a rate limit without a hint waits out the job default window")
-    func missingHintUsesDefaultCooldown() async {
+    @Test("a rate limit without a hint waits out the job default window", arguments: [1, 0])
+    func missingHintUsesDefaultCooldown(hookFires: Int) async {
         let cooldown = ArchiveTranslationJob.rateLimitCooldownDefault
-        let drive = await makeCooldownDrive(hookValue: nil, hookFires: 1)
-        let parksBefore = drive.sleepGate.parkCount
-
-        drive.clock.advance(by: .seconds(cooldown - 1))
-        drive.sleepGate.releaseSlices(2)
-        #expect(
-            await pollUntil(timeout: 10) {
-                drive.sleepGate.parkCount > parksBefore && drive.fake.enteredCount == drive.enteredAtPause
-            },
-            "the wait re-parks and launches nothing before the default expires"
+        let drive = await makePoolDrive(
+            scripts: [PoolDriveScript(text: "s0", outcome: .throwError(.rateLimited), hookValue: nil, hookFires: hookFires)],
+            sentenceCount: 4, bound: 2, drain: .airborneLands
         )
-        #expect(drive.fake.enteredCount == drive.enteredAtPause, "launches stay frozen inside the default window")
 
-        drive.clock.advance(by: .seconds(2))
+        if hookFires == 1 {
+            let parksBefore = drive.sleepGate.parkCount
+
+            drive.clock.advance(by: .seconds(cooldown - 1))
+            drive.sleepGate.releaseSlices(2)
+            #expect(
+                await pollUntil(timeout: 10) {
+                    drive.sleepGate.parkCount > parksBefore && drive.fake.enteredCount == drive.enteredAtPause
+                },
+                "the wait re-parks and launches nothing before the default expires"
+            )
+            #expect(drive.fake.enteredCount == drive.enteredAtPause, "launches stay frozen inside the default window")
+
+            drive.clock.advance(by: .seconds(2))
+        } else {
+            drive.clock.advance(by: .seconds(cooldown + 1))
+        }
+
         drive.sleepGate.releaseSlices(3)
         #expect(
             await pollUntil(timeout: 10) {
                 drive.fake.enteredCount > 2
                     && drive.job.runProgress?.isPausedForRateLimit == false
             },
-            "passing the default window resumes launches"
+            hookFires == 1
+                ? "passing the default window resumes launches"
+                : "the synthesized window expires and launches resume"
         )
 
         releasePermits(drive.gate, 20)
@@ -493,71 +494,18 @@ extension ArchiveTranslationJobPoolTests {
         #expect(Set(drive.recorder.landedIndexes) == [1, 2, 3])
     }
 
-    @Test("a terminal rate limit whose notice never fired still opens a cooldown")
-    func synthesizedEpisodeFromUnfiredRateLimit() async {
-        let cooldown = ArchiveTranslationJob.rateLimitCooldownDefault
-        let drive = await makeCooldownDrive(hookValue: nil, hookFires: 0)
-
-        drive.clock.advance(by: .seconds(cooldown + 1))
-        drive.sleepGate.releaseSlices(3)
-        #expect(
-            await pollUntil(timeout: 10) {
-                drive.fake.enteredCount > 2
-                    && drive.job.runProgress?.isPausedForRateLimit == false
-            },
-            "the synthesized window expires and launches resume"
-        )
-
-        releasePermits(drive.gate, 20)
-        await unblockAndFinish(job: drive.job, gate: drive.gate, clock: drive.clock, sleepGate: drive.sleepGate, runTask: drive.runTask)
-
-        #expect(drive.job.failureIndexes == [0])
-        #expect(Set(drive.recorder.landedIndexes) == [1, 2, 3])
-    }
-
-    /// Drives the two noticing sentences to the drained wait: both have
-    /// fired and failed, and the longer notice owns the frozen window.
-    private func makeMaxHintDrive() async -> CooldownDrive {
-        let gate = CountingGate()
-        let fake = PeakTrackingEngine(gate: gate)
-        fake.script(
-            text: "s0", outcome: .throwError(.serverError(500)), hookValue: 60, hookFires: 1
-        )
-        fake.script(
-            text: "s1", outcome: .throwError(.serverError(500)), hookValue: nil, hookFires: 1
-        )
-        let job = ArchiveTranslationJob()
-        let recorder = Recorder()
-        wireJob(job, engine: fake, recorder: recorder, bound: 2)
-        let clock = PoolFakeClock()
-        let sleepGate = PoolSleepGate()
-        wireClock(job, clock: clock, sleepGate: sleepGate)
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 4)))
-        let runTask = Task { await job.run() }
-        #expect(
-            await pollUntil(timeout: 10) { fake.enteredCount == 2 },
-            "both noticing sentences launch together"
-        )
-        releasePermits(gate, 2)
-        #expect(
-            await pollUntil(timeout: 10) {
-                fake.completionsCount == 2
-                    && job.failureIndexes.count == 2
-                    && sleepGate.parkCount >= 1
-                    && fake.enteredCount == 2
-            },
-            "both failures process and the drained job parks"
-        )
-        return CooldownDrive(
-            job: job, fake: fake, gate: gate, recorder: recorder, clock: clock,
-            sleepGate: sleepGate, runTask: runTask, enteredAtPause: fake.enteredCount
-        )
-    }
+    // The longest-notice drive is `makePoolDrive` with two noticing
+    // sentences in the `.bothNoticesPark` drain style.
 
     @Test("the longest notice wins when concurrent fires disagree")
     func maxHintWinsOverMissingHint() async {
-        let drive = await makeMaxHintDrive()
+        let drive = await makePoolDrive(
+            scripts: [
+                PoolDriveScript(text: "s0", outcome: .throwError(.serverError(500)), hookValue: 60, hookFires: 1),
+                PoolDriveScript(text: "s1", outcome: .throwError(.serverError(500)), hookValue: nil, hookFires: 1)
+            ],
+            sentenceCount: 4, bound: 2, drain: .bothNoticesPark
+        )
         let parksBefore = drive.sleepGate.parkCount
 
         drive.clock.advance(by: .seconds(11))
@@ -587,19 +535,47 @@ extension ArchiveTranslationJobPoolTests {
         #expect(Set(drive.recorder.landedIndexes) == [2, 3])
         #expect(
             drive.recorder.events.last != nil
-                && isFinishedEvent(drive.recorder.events.last ?? .started(total: 0))
+                && matchesEvent(drive.recorder.events.last ?? .started(total: 0), .finished)
         )
     }
 
-    @Test("a cancel inside the cooldown wait bails out without launching")
-    func cancelDuringCooldownWait() async {
-        let drive = await makeCooldownDrive(hookValue: 60, hookFires: 1)
+    @Test("a bail inside the cooldown wait ends the run without launching, whatever trips it", arguments: [
+        PoolWaitBailTrigger.cancel,
+        .credentialTrip,
+        .boundDrop
+    ])
+    func cancelDuringCooldownWait(trigger: PoolWaitBailTrigger) async {
+        let validBox = ValidityBox()
+        let boundBox: Mutex<Int>? = Mutex(2)
+        let scripts = [PoolDriveScript(text: "s0", outcome: .throwError(.rateLimited), hookValue: 60, hookFires: 1)]
+        let drive: CooldownDrive = switch trigger {
+        case .cancel:
+            await makePoolDrive(scripts: scripts, sentenceCount: 4, bound: 2, drain: .airborneLands)
+        case .credentialTrip:
+            await makePoolDrive(scripts: scripts, sentenceCount: 4, bound: 2, drain: .airborneLands, validBox: validBox)
+        case .boundDrop:
+            await makePoolDrive(
+                scripts: scripts, sentenceCount: 4, bound: 2, drain: .airborneLands,
+                boundProvider: { boundBox?.withLock { current in current } ?? 2 }
+            )
+        }
 
+        switch trigger {
+        case .cancel:
+            await bailOnCancel(drive)
+        case .credentialTrip:
+            await bailOnCredentialTrip(drive, validBox: validBox)
+        case .boundDrop:
+            await bailOnBoundDrop(drive, boundBox: boundBox)
+        }
+    }
+
+    private func bailOnCancel(_ drive: CooldownDrive) async {
         drive.job.cancel()
         drive.sleepGate.releaseSlices(1)
         #expect(
             await pollUntil(timeout: 10) {
-                drive.recorder.events.contains { event in isCancelledEvent(event) }
+                drive.recorder.events.contains { event in matchesEvent(event, .cancelled) }
             },
             "the wait bails and the run posts its cancelled terminal"
         )
@@ -611,20 +587,16 @@ extension ArchiveTranslationJobPoolTests {
         #expect(drive.job.translatedCount == drive.enteredAtPause - 1)
         #expect(
             drive.recorder.events.last != nil
-                && isCancelledEvent(drive.recorder.events.last ?? .started(total: 0))
+                && matchesEvent(drive.recorder.events.last ?? .started(total: 0), .cancelled)
         )
     }
 
-    @Test("a credential trip inside the cooldown wait revokes without launching")
-    func credentialTripDuringCooldownWait() async {
-        let validBox = ValidityBox()
-        let drive = await makeCooldownDrive(hookValue: 60, hookFires: 1, validBox: validBox)
-
+    private func bailOnCredentialTrip(_ drive: CooldownDrive, validBox: ValidityBox) async {
         validBox.isValid = false
         drive.sleepGate.releaseSlices(1)
         #expect(
             await pollUntil(timeout: 10) {
-                drive.recorder.events.contains { event in isRevokedEvent(event) }
+                drive.recorder.events.contains { event in matchesEvent(event, .revoked) }
             },
             "the wait bails and the run posts its revoked terminal"
         )
@@ -634,8 +606,22 @@ extension ArchiveTranslationJobPoolTests {
         #expect(drive.recorder.landedIndexes.contains(1))
         #expect(
             drive.recorder.events.last != nil
-                && isRevokedEvent(drive.recorder.events.last ?? .started(total: 0))
+                && matchesEvent(drive.recorder.events.last ?? .started(total: 0), .revoked)
         )
+    }
+
+    private func bailOnBoundDrop(_ drive: CooldownDrive, boundBox: borrowing Mutex<Int>?) async {
+        let flippedAt = drive.clock.now()
+        boundBox?.withLock { current in current = 1 }
+        drive.sleepGate.releaseSlices(1)
+        #expect(await pollUntil(timeout: 10) { drive.job.activity == .idle }, "the dropped bound bails out of the wait")
+        #expect(drive.clock.now() < flippedAt.advanced(by: .seconds(60)), "the run finished before the cooldown expired")
+        await unblockAndFinish(job: drive.job, gate: drive.gate, clock: drive.clock, sleepGate: drive.sleepGate, runTask: drive.runTask)
+
+        #expect(drive.fake.enteredCount == drive.enteredAtPause, "no launch follows the bound drop")
+        #expect(drive.job.failureIndexes == [0])
+        #expect(drive.recorder.landedIndexes.contains(1))
+        #expect(finishedMatches(drive.recorder.events.last, sessionID: 42, lang: "en", translated: drive.recorder.landedIndexes.count))
     }
 
     @Test("a credential rotation after the last launch still finishes normally")
@@ -655,7 +641,7 @@ extension ArchiveTranslationJobPoolTests {
         releasePermits(gate, 2)
         #expect(await pollUntil(timeout: 10) { job.activity == .idle }, "both sentences land and the run finishes")
         #expect(
-            !recorder.events.contains { event in isRevokedEvent(event) },
+            !recorder.events.contains { event in matchesEvent(event, .revoked) },
             "an exhausted cursor never rechecks the credential"
         )
         #expect(finishedMatches(recorder.events.last, sessionID: 42, lang: "en", translated: 2))

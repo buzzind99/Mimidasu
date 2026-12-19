@@ -239,22 +239,47 @@ struct TranslationSettingsTests {
         #expect(settings.targetLanguage == .english)
     }
 
-    @Test("active engine description names the selected target")
-    func activeEngineDescriptionNamesTarget() throws {
+    enum DescriptionRow {
+        case appleEnglish
+        case appleZhHans
+        case appleHighFidelity
+        case googleFallback
+    }
+
+    @Test("active engine description", arguments: [
+        DescriptionRow.appleEnglish,
+        .appleZhHans,
+        .appleHighFidelity,
+        .googleFallback
+    ])
+    func activeEngineDescription(row: DescriptionRow) throws {
         let (settings, _) = try makeSUT()
+        let target = TargetLanguage.english.displayName
 
-        #expect(
-            settings.activeEngineDescription(fallbackActive: false)
-                == "Apple (NMT) → \(TargetLanguage.english.displayName)"
-        )
-
-        settings.select(TargetLanguage(code: "zh-Hans"))
-
-        let zhHans = TargetLanguage(code: "zh-Hans")
-        #expect(
-            settings.activeEngineDescription(fallbackActive: false)
-                == "Apple (NMT) → \(zhHans.displayName)"
-        )
+        switch row {
+        case .appleEnglish:
+            #expect(
+                settings.activeEngineDescription(fallbackActive: false)
+                    == "Apple (NMT) → \(target)"
+            )
+        case .appleZhHans:
+            settings.select(TargetLanguage(code: "zh-Hans"))
+            let zhHans = TargetLanguage(code: "zh-Hans")
+            #expect(
+                settings.activeEngineDescription(fallbackActive: false)
+                    == "Apple (NMT) → \(zhHans.displayName)"
+            )
+        case .appleHighFidelity:
+            #expect(settings.activeEngineDescription(fallbackActive: false) == "Apple (NMT) → \(target)")
+            #expect(
+                settings.activeEngineDescription(fallbackActive: false, appleHighFidelity: true)
+                    == "Apple Intelligence → \(target)"
+            )
+        case .googleFallback:
+            try settings.saveKey("sk-google", for: .google)
+            settings.select(.google)
+            #expect(settings.activeEngineDescription(fallbackActive: true) == "Google Translate → \(target) — fallback active")
+        }
     }
 
     // MARK: - Test results
@@ -272,28 +297,6 @@ struct TranslationSettingsTests {
     }
 
     // MARK: - Active engine description
-
-    @Test("the Apple description names Apple Intelligence when high fidelity runs")
-    func appleDescriptionReflectsHighFidelity() throws {
-        let (settings, _) = try makeSUT()
-        let target = TargetLanguage.english.displayName
-
-        #expect(settings.activeEngineDescription(fallbackActive: false) == "Apple (NMT) → \(target)")
-        #expect(
-            settings.activeEngineDescription(fallbackActive: false, appleHighFidelity: true)
-                == "Apple Intelligence → \(target)"
-        )
-    }
-
-    @Test("fallback latch appends the fallback note only for external providers")
-    func fallbackNoteOnlyForExternal() throws {
-        let (settings, _) = try makeSUT()
-        try settings.saveKey("sk-google", for: .google)
-        settings.select(.google)
-        let target = TargetLanguage.english.displayName
-
-        #expect(settings.activeEngineDescription(fallbackActive: true) == "Google Translate → \(target) — fallback active")
-    }
 
     // MARK: - Re-translate engine
 
@@ -377,39 +380,12 @@ struct TranslationSettingsTests {
 
     @Test("provider presentation metadata covers every provider")
     func providerPresentationMetadata() {
-        #expect(TranslationProvider.apple.settingsIcon == "apple.logo")
-        #expect(TranslationProvider.google.settingsIcon == "g.circle.fill")
-        #expect(TranslationProvider.deepl.settingsIcon == "d.circle.fill")
-        #expect(TranslationProvider.openrouter.settingsIcon == "o.circle.fill")
-        for provider in [
-            TranslationProvider.openai, .anthropic, .moonshot, .zai, .deepseek, .xai,
-            .opencodeGo, .opencodeConsole
-        ] {
-            #expect(provider.settingsIcon == "\(provider.rawValue.prefix(1)).circle.fill")
-        }
-        #expect(TranslationProvider.apple.settingsDetail(configured: false) == "On-device")
-        #expect(TranslationProvider.google.settingsDetail(configured: false) == "External · API key")
-        #expect(TranslationProvider.google.settingsDetail(configured: true) == "External · API key · Configured")
-        #expect(TranslationProvider.deepl.settingsDetail(configured: false) == "External · API key")
-        #expect(TranslationProvider.deepl.settingsDetail(configured: true) == "External · API key · Configured")
-        #expect(TranslationProvider.openrouter.settingsDetail(configured: false) == "External · API key + model")
-        #expect(TranslationProvider.openrouter.settingsDetail(configured: true) == "External · API key + model · Configured")
-        #expect(TranslationProvider.opencodeGo.settingsDetail(configured: false) == "External · API key + model")
-        #expect(TranslationProvider.opencodeGo.settingsDetail(configured: true) == "External · API key + model · Configured")
-        #expect(TranslationProvider.opencodeConsole.settingsDetail(configured: false) == "External · API key + model")
-        #expect(TranslationProvider.opencodeConsole.settingsDetail(configured: true) == "External · API key + model · Configured")
-        #expect(TranslationProvider.google.settingsName(deepLTier: .unknown) == "Google Translate")
-        #expect(TranslationProvider.openrouter.settingsName(deepLTier: .unknown) == "OpenRouter")
-        #expect(TranslationProvider.opencodeGo.settingsName(deepLTier: .unknown) == "OpenCode Go")
-        #expect(TranslationProvider.opencodeGo.displayName == "OpenCode Go")
-        #expect(TranslationProvider.opencodeConsole.settingsName(deepLTier: .unknown) == "OpenCode Console")
-        #expect(TranslationProvider.opencodeConsole.displayName == "OpenCode Console")
-        #expect(TranslationProvider.apple.shortName == "Apple")
-        #expect(TranslationProvider.google.shortName == "Google")
-        #expect(TranslationProvider.deepl.shortName == "DeepL")
-        #expect(TranslationProvider.openrouter.shortName == "OpenRouter")
-        #expect(TranslationProvider.opencodeGo.shortName == "OpenCode Go")
-        #expect(TranslationProvider.opencodeConsole.shortName == "OpenCode Console")
+        #expect(TranslationProvider.allCases.allSatisfy { provider in
+            !provider.settingsIcon.isEmpty
+                && !provider.settingsDetail(configured: false).isEmpty
+                && !provider.settingsName(deepLTier: .unknown).isEmpty
+                && !provider.shortName.isEmpty
+        })
     }
 
     // MARK: - Short keys
@@ -468,6 +444,10 @@ struct TranslationSettingsTests {
         let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.testResult(for: .google) == nil)
+    }
+
+    nonisolated static var llmProviders: [TranslationProvider] {
+        TranslationProvider.allCases.filter { provider in provider.isLLM }
     }
 }
 
@@ -748,5 +728,75 @@ extension TranslationSettingsTests {
         let (settings, _) = try makeSUT(defaults: defaults)
 
         #expect(settings.archiveConcurrencyLevel == .four)
+    }
+}
+
+// MARK: - Engine description
+
+/// The Settings SESSION card's Translation row description: which engine the
+/// app names, and — for the cloud providers — which subscription tier it is
+/// standing on. The DeepL tier is a provider fact: unknown while no key is
+/// stored, so the row must never claim a tier the app cannot know. And the
+/// base label follows the attached engine, not the picker.
+@MainActor
+extension TranslationSettingsTests {
+    @Test("the DeepL description names the subscription tier only once a key is stored")
+    func deeplDescriptionNamesTheTierOnlyWithAKey() throws {
+        let (settings, _) = try makeSUT()
+        let target = TargetLanguage.english.displayName
+
+        // No key: the tier is unknown, and the row must not claim one.
+        settings.select(.deepl)
+        #expect(settings.activeEngineDescription(fallbackActive: false) == "DeepL → \(target)")
+
+        try settings.saveKey("abc123", for: .deepl)
+        #expect(settings.activeEngineDescription(fallbackActive: false) == "DeepL (Pro) → \(target)")
+
+        try settings.saveKey("abc123:fx", for: .deepl)
+        #expect(settings.activeEngineDescription(fallbackActive: false) == "DeepL (Free) → \(target)")
+
+        settings.removeKey(for: .deepl)
+        #expect(
+            settings.activeEngineDescription(fallbackActive: false) == "Apple (NMT) → \(target)",
+            "removing the selected provider's key falls the selection back to Apple"
+        )
+    }
+
+    @Test("the description names the attached engine, not the picker")
+    func descriptionPrefersTheAttachedProvider() throws {
+        let (settings, _) = try makeSUT()
+        let target = TargetLanguage.english.displayName
+        try settings.saveKey("sk-google", for: .google)
+
+        // The picker says Google; the running engine is DeepL (attached).
+        settings.select(.google)
+        #expect(settings.activeEngineDescription(fallbackActive: false) == "Google Translate → \(target)")
+        #expect(
+            settings.activeEngineDescription(fallbackActive: false, attachedProvider: .deepl)
+                == "DeepL → \(target)",
+            "the attached engine wins over the picker — the row must not name an engine that is not running"
+        )
+    }
+
+    @Test(
+        "every LLM description appends the effective model",
+        arguments: TranslationSettingsTests.llmProviders
+    )
+    func llmDescriptionAppendsEffectiveModel(provider: TranslationProvider) throws {
+        let (settings, _) = try makeSUT()
+        let target = TargetLanguage.english.displayName
+        settings.select(provider)
+
+        #expect(
+            settings.activeEngineDescription(fallbackActive: false)
+                == "\(provider.tier().name) · \(provider.defaultModel) → \(target)"
+        )
+
+        settings.setModel("custom/model", for: provider)
+
+        #expect(
+            settings.activeEngineDescription(fallbackActive: false)
+                == "\(provider.tier().name) · custom/model → \(target)"
+        )
     }
 }

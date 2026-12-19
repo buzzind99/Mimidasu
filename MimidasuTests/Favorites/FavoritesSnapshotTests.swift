@@ -50,21 +50,32 @@ struct FavoritesSnapshotTests {
         #expect(snapshot(rows: [Self.taberu, Self.miru]).count == 2)
     }
 
-    @Test("empty is a healthy, available, empty list")
-    func emptyIsAvailableAndEmpty() {
-        #expect(FavoritesSnapshot.empty.availability == .available)
-        #expect(FavoritesSnapshot.empty.isAvailable)
-        #expect(FavoritesSnapshot.empty.rows.isEmpty)
-        #expect(FavoritesSnapshot.empty.count == 0)
+    enum SnapshotKind {
+        case empty
+        case unavailable
     }
 
-    @Test("unavailable is a distinct, empty list")
-    func unavailableIsUnavailableAndEmpty() {
-        #expect(FavoritesSnapshot.unavailable.availability == .unavailable)
-        #expect(!FavoritesSnapshot.unavailable.isAvailable)
-        #expect(FavoritesSnapshot.unavailable.rows.isEmpty)
-        #expect(FavoritesSnapshot.unavailable.count == 0)
-        #expect(FavoritesSnapshot.unavailable != FavoritesSnapshot.empty)
+    @Test("the empty and unavailable snapshots are distinct, empty lists", arguments: [
+        SnapshotKind.empty,
+        .unavailable
+    ])
+    func emptyOrUnavailableIsAnEmptyList(kind: SnapshotKind) {
+        let snapshot: FavoritesSnapshot
+        let expectedAvailability: FavoritesAvailability
+        switch kind {
+        case .empty:
+            snapshot = .empty
+            expectedAvailability = .available
+        case .unavailable:
+            snapshot = .unavailable
+            expectedAvailability = .unavailable
+        }
+
+        #expect(snapshot.availability == expectedAvailability)
+        #expect(snapshot.isAvailable == (expectedAvailability == .available))
+        #expect(snapshot.rows.isEmpty)
+        #expect(snapshot.count == 0)
+        #expect(kind == .empty || snapshot != FavoritesSnapshot.empty)
     }
 
     @Test("identity follows rows, including two favorites sharing a reading")

@@ -9,7 +9,6 @@ struct SessionModelsTests {
 
     // MARK: - Fixtures
 
-    private let sampleRateSamples = 16000
     private let firstTranslationText = "Hello"
     private let secondTranslationText = "Hi"
 
@@ -22,18 +21,12 @@ struct SessionModelsTests {
 
     // MARK: - SessionClock.seconds
 
-    @Test("converts a sample count at the session rate to seconds")
-    func sampleCountToSeconds() {
-        let seconds = SessionClock.seconds(sampleRateSamples)
-
-        #expect(seconds == 1.0)
-    }
-
-    @Test("half a second of samples converts to half a second")
-    func halfSecondOfSamples() {
-        let seconds = SessionClock.seconds(sampleRateSamples / 2)
-
-        #expect(seconds == 0.5)
+    @Test(
+        "converts a sample count at the session rate to seconds",
+        arguments: [(16000, 1.0), (8000, 0.5)]
+    )
+    func sampleCountToSeconds(samples: Int, expected: Double) {
+        #expect(SessionClock.seconds(samples) == expected)
     }
 
     // MARK: - SessionClock.timestamp
@@ -52,15 +45,6 @@ struct SessionModelsTests {
         #expect(timestamp == expected)
     }
 
-    // MARK: - Sentence
-
-    @Test("a sentence's id mirrors its index")
-    func sentenceIDMirrorsIndex() {
-        let sentence = Sentence(index: 7, startS: 0, endS: 1, lang: "ja", text: "テスト")
-
-        #expect(sentence.id == 7)
-    }
-
     // MARK: - SessionEntry
 
     @Test("an untranslated entry has no joined translations")
@@ -71,21 +55,16 @@ struct SessionModelsTests {
         #expect(entry.joinedTranslations == nil)
     }
 
-    @Test("an entry precomputes its timestamps from the sentence")
+    @Test("an entry precomputes its timestamps and mirrors its ids from the sentence")
     func entryPrecomputesTimestamps() {
         let sentence = Sentence(index: 3, startS: 0, endS: 61, lang: "ja", text: "テスト")
 
         let entry = SessionEntry(sentence: sentence)
 
+        #expect(sentence.id == 3)
+        #expect(entry.id == 3)
         #expect(entry.startTimestamp == "00:00")
         #expect(entry.endTimestamp == "01:01")
-    }
-
-    @Test("an entry's id mirrors the sentence index")
-    func entryIDMirrorsSentenceIndex() {
-        let entry = makeEntry()
-
-        #expect(entry.id == 0)
     }
 
     @Test("a single translation joins without a separator")

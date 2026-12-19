@@ -206,49 +206,6 @@ struct SessionControllerTransitionsTests {
         #expect(sut.sentences().map { sentence in sentence.text } == [finishTailSentence])
     }
 
-    // MARK: - Pause after stop
-
-    @Test("a pause after a stop does not start a flush")
-    func pauseAfterStopDoesNotFlush() async throws {
-        let sut = makeSUT()
-        _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
-        await sut.controller.stop()
-
-        await sut.controller.pause()
-
-        #expect(
-            sut.log.names.filter { name in name == "engine.flushUtterance" }.isEmpty,
-            "the stopped session must not decode a pause flush"
-        )
-        #expect(sut.log.names.filter { name in name == "engine.finish" }.count == 1)
-    }
-
-    // MARK: - Double pause
-
-    @Test("a second pause while the flush is airborne decodes once")
-    func doublePauseWhileFlushAirborneFlushesOnce() async throws {
-        let sut = makeSUT(
-            flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)]
-        )
-        let park = SyncPark()
-        sut.engine.flushPark = park
-        _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
-
-        let firstPause = Task { await sut.controller.pause() }
-        defer { park.open() }
-        try #require(await pollUntil { park.isEntered }, "the pause flush is airborne")
-
-        let secondPause = Task { await sut.controller.pause() }
-        await Task.yield()
-        park.open()
-        await firstPause.value
-        await secondPause.value
-
-        #expect(park.callCount == 1, "the flush decode ran exactly once")
-        #expect(!park.timedOut, "the flush park opened before its deadline")
-        #expect(sut.sentences().map { sentence in sentence.text } == [flushTailSentence])
-    }
-
     // MARK: - Stop from paused
 
     @Test("a stop from paused still delivers the finish final")

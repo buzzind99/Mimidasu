@@ -47,24 +47,32 @@ struct FavoriteIdentityTests {
         #expect(JMDictEntry.headword(keb: spellings.keb, reb: spellings.reb) == expected)
     }
 
-    @Test("an identity built from empty headwords holds no keys")
-    func initSkipsEmptyHeadwords() {
-        let identity = FavoriteIdentity(words: [
-            FavoriteWord.starred(headword: "", reading: "みる")
-        ])
-
-        #expect(identity.keys.isEmpty)
+    enum EmptyHeadwordCase {
+        case initSkips
+        case insertSkips
     }
 
-    @Test("inserting an empty headword changes nothing")
-    func insertSkipsEmptyHeadword() {
-        var identity = FavoriteIdentity(words: [
-            FavoriteWord.starred(headword: "見る", reading: "みる")
-        ])
+    @Test("an empty headword is skipped on init and on insert", arguments: [
+        EmptyHeadwordCase.initSkips,
+        .insertSkips
+    ])
+    func emptyHeadwordSkipped(row: EmptyHeadwordCase) {
+        switch row {
+        case .initSkips:
+            let identity = FavoriteIdentity(words: [
+                FavoriteWord.starred(headword: "", reading: "みる")
+            ])
 
-        identity.insert(FavoriteWord.starred(headword: "", reading: "みる"))
+            #expect(identity.keys.isEmpty)
+        case .insertSkips:
+            var identity = FavoriteIdentity(words: [
+                FavoriteWord.starred(headword: "見る", reading: "みる")
+            ])
 
-        #expect(identity.keys == [ReadingAlignment.compatibilityComposed("見る")])
+            identity.insert(FavoriteWord.starred(headword: "", reading: "みる"))
+
+            #expect(identity.keys == [ReadingAlignment.compatibilityComposed("見る")])
+        }
     }
 
     @Test("an entry with distinct writings stars on its kanji form")

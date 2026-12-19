@@ -63,7 +63,6 @@ suite	AppModelRetranslateProbeTests	2	State
 suite	AppModelRetranslateRouteTests	2	State
 suite	AppModelRetranslationTests	2	State
 suite	AppModelSessionBeginFailureTests	2	State
-suite	AppModelSessionLifecycleTests	2	State
 suite	AppModelSessionStatsTests	2	State
 suite	AppModelSessionTests	2	State
 suite	AppModelStopConfirmationTests	2	State
@@ -83,7 +82,6 @@ suite	ArchiveLanguageChipAccessibilityTests	2	UI
 suite	ArchiveLanguageSetTests	2	Archive
 suite	ArchiveModelsFormattingTests	2	Archive
 suite	ArchiveModelsTests	2	Archive
-suite	ArchiveProjectionAvailabilityTests	2	Archive
 suite	ArchiveProjectionOpenTests	2	Archive
 suite	ArchiveProjectionTests	2	Archive
 suite	ArchiveRenameConfirmationActionTests	2	UI
@@ -95,7 +93,6 @@ suite	ArchiveStoreTests	1	Archive
 suite	ArchiveTranslationAdoptionTests	2	State
 suite	ArchiveTranslationJobActivityTests	2	Archive
 suite	ArchiveTranslationJobPoolTests	1	Archive
-suite	ArchiveTranslationJobResponseTests	2	Archive
 suite	ArchiveTranslationJobTests	2	Archive
 suite	ArchiveTranslationPartialSummaryTests	1	State
 suite	ArchiveTranslationPickerGateTests	2	State
@@ -106,6 +103,7 @@ suite	ArchiveWindowStateTranslationPickerTests	2	State
 suite	AudioCaptureHALTests	2	Audio
 suite	AudioLevelStateTests	2	State
 suite	AudioLevelsTests	2	Audio
+suite	BatchEngineMatrixTests	2	Translation
 suite	CaseHeadwordSpellingsTests	2	Dictionary
 suite	CrispASREngineFunASRCacheTests	2	ASR
 suite	CrispASREngineLibraryTests	2	ASR
@@ -114,7 +112,6 @@ suite	CrispASREngineLiveTests	3	ASR
 suite	CrispASREngineSpanExclusivityTests	2	ASR
 suite	CrispASREngineSpanTests	2	ASR
 suite	CrispASREngineTests	2	ASR
-suite	DeepLEngineTests	2	Translation
 suite	DictionaryContentTests	2	UI
 suite	DictionaryDefinitionPlanTests	2	UI
 suite	DictionaryEngineLiveTests	3	Dictionary
@@ -168,7 +165,6 @@ suite	FileProbeTests	2	Audio
 suite	FileProbeTracksTests	2	Audio
 suite	GlossGradingDifferentialTests	3	Dictionary
 suite	GlossMatchOccurrenceTests	2	Dictionary
-suite	GoogleTranslateEngineTests	2	Translation
 suite	HTTPTranslationTransportSessionTests	2	Translation
 suite	HTTPTranslationTransportTests	1	Translation
 suite	HUDHistoryTests	2	UI
@@ -196,7 +192,6 @@ suite	KanaRomajiReverseTests	2	Text
 suite	KanaRomajiTests	2	Text
 suite	KeychainStoreTests	1	Security
 suite	LLMReasoningOptionsTests	2	Translation
-suite	LLMTranslationEngineStateTests	2	Translation
 suite	LLMTranslationEngineTests	2	Translation
 suite	LLMTranslationPromptTests	2	Translation
 suite	LatencyStateTests	2	State
@@ -257,7 +252,6 @@ suite	RubyTextViewTests	2	UI
 suite	SQLiteDatabaseTests	2	Dictionary
 suite	ScopedFileAccessTests	2	Audio
 suite	SentenceBufferTests	2	Session
-suite	SessionControllerAudioMeterTests	2	Session
 suite	SessionControllerBeginTests	2	Session
 suite	SessionControllerCheckoutClaimTests	2	Session
 suite	SessionControllerCheckoutEdgeTests	2	Session
@@ -300,7 +294,6 @@ suite	TranslationQueueTests	2	Translation
 suite	TranslationRuntimeTests	2	Translation
 suite	TranslationSessionCoordinatorCacheTests	2	Translation
 suite	TranslationSessionHandOverTests	2	Translation
-suite	TranslationSettingsDescriptionTests	2	Translation
 suite	TranslationSettingsTests	1	Translation
 suite	UIScaleTests	2	UI
 test	ASREngineFactoryTests/latchRetiredWithoutCloseSkipsClose	0	ASR
