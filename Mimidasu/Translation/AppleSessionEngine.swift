@@ -13,6 +13,7 @@ struct AppleSessionEngine: TranslationEngine, @unchecked Sendable {
 
     /// On-device translation never retries — the hook stays unset.
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let session: TranslationSession
 

@@ -93,8 +93,11 @@ extension TranslationEngineError {
 
 /// A batch translation engine behind `TranslationQueue` — the seam that lets
 /// Apple on-device and every cloud provider slot in behind one worker loop.
-/// Conformers must be safe to call from any task; the queue serializes calls,
-/// so engines never see concurrent `translate` invocations.
+/// Conformers must be safe to call from any task. The live queue and the
+/// re-translate lane serialize calls, but the archive bulk job may call LLM
+/// engines concurrently (bounded); on-device Apple engines must never be
+/// called concurrently and are only driven serially, as are Google/DeepL
+/// engines in the archive job.
 protocol TranslationEngine: Sendable {
     /// Upper bound on how many sentences the queue batches into one
     /// `translate` call (long batches degrade small LLMs; cloud APIs cap
@@ -104,6 +107,10 @@ protocol TranslationEngine: Sendable {
     /// Optional retry-progress hook, wired to the UI by the engine owner.
     /// Never fired on-device; cloud engines fire it per retry attempt.
     var onRetry: (@Sendable (RetryProgress) -> Void)? { get set }
+
+    /// Optional rate-limit hook, wired by the engine owner. Fired when a
+    /// provider rate-limits a request; never fired on-device.
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)? { get set }
 
     /// Whether a `.badResponse` from this engine is transient. Mirrors each
     /// engine's ladder config (`TransientRetryLadder.retriesBadResponse`):

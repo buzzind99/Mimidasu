@@ -58,7 +58,8 @@ struct HTTPTranslationTransportTests {
     @Test(
         "non-2xx responses surface the provider's classification with Retry-After",
         arguments: [
-            ("30", TimeInterval(10)),
+            ("30", TimeInterval(30)),
+            ("120", TimeInterval(60)),
             ("2", TimeInterval(2)),
             ("soon", TimeInterval?.none)
         ]

@@ -223,6 +223,7 @@ struct AppModelRetranslateLaneFailureTests {
 private final class LaneEmptyEngine: TranslationEngine, @unchecked Sendable {
     let preferredBatchSize = 4
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     func translate(_ texts: [String]) async throws -> [String] {
         []
@@ -234,6 +235,7 @@ private final class LaneEmptyEngine: TranslationEngine, @unchecked Sendable {
 private final class LaneCancellableEngine: TranslationEngine, @unchecked Sendable {
     let preferredBatchSize = 4
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let state = Mutex([[String]]())
 

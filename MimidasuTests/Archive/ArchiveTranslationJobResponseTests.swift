@@ -1,3 +1,4 @@
+import Foundation
 @testable import Mimidasu
 import Testing
 
@@ -7,6 +8,7 @@ import Testing
 private final class FixedResultEngine: TranslationEngine, @unchecked Sendable {
     let preferredBatchSize = 1
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let result: [String]
 

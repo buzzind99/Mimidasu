@@ -17,6 +17,7 @@ struct TranslationQueueErrorCopyTests {
     private final class ThrowingEngine: TranslationEngine, @unchecked Sendable {
         let preferredBatchSize = 16
         var onRetry: (@Sendable (RetryProgress) -> Void)?
+        var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
         /// Overridden to `true` for the LLM-engine severity tests.
         var transientBadResponse = false
 

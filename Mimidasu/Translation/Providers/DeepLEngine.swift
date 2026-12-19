@@ -8,6 +8,7 @@ struct DeepLEngine: TranslationEngine {
     let preferredBatchSize = 32
 
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let client: BatchTranslateClient
     private let targetLang: String
@@ -53,7 +54,8 @@ struct DeepLEngine: TranslationEngine {
                 targetLang: targetLang
             ),
             classify: Self.classify,
-            onRetry: onRetry
+            onRetry: onRetry,
+            onRateLimit: onRateLimit
         )
         return try Self.decode(data, expectedCount: texts.count)
     }

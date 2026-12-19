@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 
 /// One sentence per request through a chat model: the reply *is* the
@@ -22,6 +23,7 @@ struct LLMTranslationEngine: TranslationEngine {
     let transientBadResponse: Bool
 
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     /// Selected target language; names the language in the system prompt.
     private let target: TargetLanguage
@@ -66,7 +68,8 @@ struct LLMTranslationEngine: TranslationEngine {
                 reply = try await client.complete(
                     LLMTranslationPrompt.messages(for: text, target: target),
                     compatibleMode: modeState.isCompatible,
-                    onRetry: onRetry
+                    onRetry: onRetry,
+                    onRateLimit: onRateLimit
                 )
             } catch let error as TranslationEngineError {
                 // Terminal configuration rejection: the field-free retry was

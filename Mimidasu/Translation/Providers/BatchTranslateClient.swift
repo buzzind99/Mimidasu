@@ -28,7 +28,8 @@ struct BatchTranslateClient: Sendable {
     func send(
         _ body: some Encodable & Sendable,
         classify: @escaping @Sendable (_ status: Int, _ body: Data) -> TranslationEngineError?,
-        onRetry: (@Sendable (RetryProgress) -> Void)? = nil
+        onRetry: (@Sendable (RetryProgress) -> Void)? = nil,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)? = nil
     ) async throws -> Data {
         let request = try HTTPTranslationTransport.postJSON(
             endpoint: endpoint, headers: headers, body: body
@@ -37,7 +38,7 @@ struct BatchTranslateClient: Sendable {
         do {
             return try await ladder.run({
                 try await transport.send(request, classify: classify)
-            }, onRetry: onRetry)
+            }, onRetry: onRetry, onRateLimit: onRateLimit)
         } catch let failure as HTTPTranslationTransport.Failure {
             throw failure.engineError
         }

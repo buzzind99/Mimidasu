@@ -123,7 +123,8 @@ private final class ScriptedClient: LLMChatClient, @unchecked Sendable {
     func complete(
         _ messages: [LLMChatMessage],
         compatibleMode: Bool,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
+        onRetry: (@Sendable (RetryProgress) -> Void)?,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)?
     ) async throws -> LLMReply {
         lock.withLock { recordedModes.append(compatibleMode) }
         return try respond(compatibleMode)

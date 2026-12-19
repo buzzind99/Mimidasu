@@ -21,8 +21,27 @@ protocol LLMChatClient: Sendable {
     func complete(
         _ messages: [LLMChatMessage],
         compatibleMode: Bool,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
+        onRetry: (@Sendable (RetryProgress) -> Void)?,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)?
     ) async throws -> LLMReply
+}
+
+extension LLMChatClient {
+    /// Convenience for callers with no rate-limit hook to pass: forwards
+    /// with an explicit nil so the requirement itself needs no default
+    /// (a protocol requirement cannot declare one).
+    func complete(
+        _ messages: [LLMChatMessage],
+        compatibleMode: Bool,
+        onRetry: (@Sendable (RetryProgress) -> Void)?
+    ) async throws -> LLMReply {
+        try await complete(
+            messages,
+            compatibleMode: compatibleMode,
+            onRetry: onRetry,
+            onRateLimit: nil
+        )
+    }
 }
 
 /// A chat client whose envelope differs per provider (request shape,
@@ -54,14 +73,16 @@ extension LLMChatClientScaffolding {
     func complete(
         _ messages: [LLMChatMessage],
         compatibleMode: Bool,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
+        onRetry: (@Sendable (RetryProgress) -> Void)?,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)?
     ) async throws -> LLMReply {
         let effectiveOptions = compatibleMode
             ? llmOptions.withoutReasoningFields
             : llmOptions
         do {
             let text = try await perform(
-                messages: messages, options: effectiveOptions, onRetry: onRetry
+                messages: messages, options: effectiveOptions,
+                onRetry: onRetry, onRateLimit: onRateLimit
             )
             return LLMReply(text: text, usedCompatibleMode: false)
         } catch let error as TranslationEngineError {
@@ -73,7 +94,8 @@ extension LLMChatClientScaffolding {
                 let text = try await perform(
                     messages: messages,
                     options: llmOptions.withoutReasoningFields,
-                    onRetry: onRetry
+                    onRetry: onRetry,
+                    onRateLimit: onRateLimit
                 )
                 return LLMReply(text: text, usedCompatibleMode: true)
             } catch let retryError as TranslationEngineError {
@@ -93,14 +115,15 @@ extension LLMChatClientScaffolding {
     func perform(
         messages: [LLMChatMessage],
         options: LLMRequestOptions,
-        onRetry: (@Sendable (RetryProgress) -> Void)?
+        onRetry: (@Sendable (RetryProgress) -> Void)?,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)?
     ) async throws -> String {
         let request = try makeLLMRequest(messages, options: options)
         do {
             return try await llmLadder.run({
                 let data = try await llmTransport.send(request, classify: llmClassifier)
                 return try LLMTranslationPrompt.parse(extractLLMText(data))
-            }, onRetry: onRetry)
+            }, onRetry: onRetry, onRateLimit: onRateLimit)
         } catch let failure as HTTPTranslationTransport.Failure {
             throw failure.engineError
         }

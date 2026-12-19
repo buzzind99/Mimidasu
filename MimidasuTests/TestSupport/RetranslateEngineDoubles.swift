@@ -1,3 +1,4 @@
+import Foundation
 @testable import Mimidasu
 import Synchronization
 
@@ -8,6 +9,7 @@ import Synchronization
 class EchoTranslationEngine: TranslationEngine, @unchecked Sendable {
     let preferredBatchSize: Int
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private struct State {
         var batches: [[String]] = []
@@ -136,6 +138,7 @@ final class ScriptedEngine: EchoTranslationEngine {
 class GatedTranslationEngine: TranslationEngine, @unchecked Sendable {
     let preferredBatchSize: Int
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let prefix: String
     private let failsOnRelease: Bool

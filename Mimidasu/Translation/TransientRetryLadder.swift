@@ -1,8 +1,12 @@
 import Foundation
 
-/// Shared transient-failure retry ladder for cloud engines: 2 retries with
-/// exponential backoff (0.5 s → 2 s), `Retry-After` respected when the
-/// transport surfaced one (already capped at 10 s by the transport).
+/// Shared transient-failure retry ladder for cloud engines: by default
+/// 2 retries. Fixed-backoff delays (0.5 s → 2 s bases) are
+/// full-jittered — uniform in [0, base) — so concurrent clients do not
+/// retry in lockstep. A transport-surfaced `Retry-After` is honored as
+/// a floor the delay never undercuts (already capped at 60 s by the
+/// transport), with up to 5 s of additive jitter on top, so clients
+/// told to wait still spread out afterwards without retrying early.
 ///
 /// Non-transient errors (`invalidKey`, `quotaExceeded`, `invalidConfiguration`,
 /// `badResponse`, `cancelled`) and exhausted retries rethrow the original
@@ -21,42 +25,65 @@ struct TransientRetryLadder: Sendable {
     /// on for nondeterministic LLM output (see the doc comment above).
     let retriesBadResponse: Bool
     let sleep: @Sendable (Duration) async throws -> Void
+    /// Injectable random source in `0 ..< 1` for jitter (tests pin it);
+    /// production draws uniformly so concurrent clients spread retries
+    /// instead of stampeding the provider in lockstep.
+    let random: @Sendable () -> Double
 
     /// - Parameters:
     ///   - retries: transient retries after the first attempt (default 2).
     ///   - backoffs: delay before retry *n* (0-based failure index).
     ///   - retriesBadResponse: also retry `.badResponse` (LLM engines only).
     ///   - sleep: injectable for tests (no real waiting).
+    ///   - random: injectable for tests (deterministic jitter).
     init(
         retries: Int = 2,
         backoffs: [Duration] = [.milliseconds(500), .seconds(2)],
         retriesBadResponse: Bool = false,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { delay in
             try await Task.sleep(for: delay)
-        }
+        },
+        random: @escaping @Sendable () -> Double = { Double.random(in: 0 ..< 1) }
     ) {
         self.retries = retries
         self.backoffs = backoffs
         self.retriesBadResponse = retriesBadResponse
         self.sleep = sleep
+        self.random = random
     }
 
     /// Runs `operation`, retrying transient failures. `onRetry` fires before
     /// each retry with `attemptsLeft` = retries remaining from that point.
+    /// `onRateLimit` fires on every rate-limited attempt — including the
+    /// terminal one that is about to be rethrown — so a caller can start a
+    /// cooldown even when this run is giving up.
     func run<T: Sendable>(
         _ operation: @escaping @Sendable () async throws -> T,
         stage: RetryProgress.Stage = .batchRetry,
-        onRetry: (@Sendable (RetryProgress) -> Void)? = nil
+        onRetry: (@Sendable (RetryProgress) -> Void)? = nil,
+        onRateLimit: (@Sendable (TimeInterval?) -> Void)? = nil
     ) async throws -> T {
         var attempt = 0
         while true {
             do {
                 return try await operation()
             } catch {
+                // Before the retry guard: the terminal rate-limited attempt
+                // must still be reported even though it is about to rethrow.
+                // Cancellation normalizes to `.cancelled`, so it never fires.
+                if case .rateLimited = Self.engineError(of: error) {
+                    onRateLimit?(Self.retryAfter(of: error))
+                }
                 guard attempt < retries, isTransient(error) else { throw error }
                 onRetry?(RetryProgress(stage: stage, attemptsLeft: retries - attempt))
-                let delay = Self.retryAfter(of: error).map(Duration.seconds)
-                    ?? backoffs[min(attempt, backoffs.count - 1)]
+                // Full jitter on fixed backoffs; Retry-After is a floor the
+                // delay never undercuts, with at most 5 s added on top — so
+                // clients that were told to wait still spread out afterwards.
+                let delay = if let retryAfter = Self.retryAfter(of: error) {
+                    Duration.seconds(retryAfter) + Duration.seconds(min(retryAfter, 5) * random())
+                } else {
+                    backoffs[min(attempt, backoffs.count - 1)] * random()
+                }
                 try await sleep(delay)
                 attempt += 1
             }

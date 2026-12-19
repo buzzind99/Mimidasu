@@ -13,7 +13,7 @@ enum TranslationTimeouts {
     /// How long an Apple-kind lane waits for the activation probe.
     static let probeSettle: TimeInterval = 3
     /// Upper bound on a provider's `Retry-After` hint.
-    static let retryAfterCap: TimeInterval = 10
+    static let retryAfterCap: TimeInterval = 60
 }
 
 /// Thin `URLSession` wrapper shared by every cloud provider client.

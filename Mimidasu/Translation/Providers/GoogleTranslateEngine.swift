@@ -9,6 +9,7 @@ struct GoogleTranslateEngine: TranslationEngine {
     let preferredBatchSize = 32
 
     var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
     private let client: BatchTranslateClient
     private let target: TargetLanguage
@@ -38,7 +39,8 @@ struct GoogleTranslateEngine: TranslationEngine {
                 target: target.googleCode
             ),
             classify: Self.classify,
-            onRetry: onRetry
+            onRetry: onRetry,
+            onRateLimit: onRateLimit
         )
         let decoded = try Self.decode(data, expectedCount: texts.count)
         return decoded.map(Self.decodingHTMLEntities)
