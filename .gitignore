@@ -35,3 +35,6 @@ ffi/vibrato-ffi/target/
 
 # sourcekit-lsp build-server bridge
 buildServer.json
+
+# Local planning docs: live in planning/, stale in planning/archive/
+planning/
