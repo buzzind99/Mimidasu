@@ -12,6 +12,7 @@ final class FileImportFakeASR: FileImportASR, @unchecked Sendable {
         var spansError: ASREngineError?
         var decodeResults: [Result<[DecodedSegment], ASREngineError>] = []
         var decodeCalls = 0
+        var decodedCounts: [Int] = []
         var vadCalls = 0
         var onDecode: (@Sendable (Int) -> Void)?
         var onVAD: (@Sendable () -> Void)?
@@ -21,6 +22,10 @@ final class FileImportFakeASR: FileImportASR, @unchecked Sendable {
 
     var decodeCalls: Int {
         state.withLock { current in current.decodeCalls }
+    }
+
+    var decodedCounts: [Int] {
+        state.withLock { current in current.decodedCounts }
     }
 
     var vadCalls: Int {
@@ -47,6 +52,7 @@ final class FileImportFakeASR: FileImportASR, @unchecked Sendable {
     func decodeSpan(pcm: [Float]) throws -> [DecodedSegment] {
         let call = state.withLock { current -> Int in
             current.decodeCalls += 1
+            current.decodedCounts.append(pcm.count)
             return current.decodeCalls
         }
         let hook = state.withLock { current in current.onDecode }

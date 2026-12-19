@@ -16,21 +16,21 @@ private struct FileImportRunContext {
     var anchorSeconds: Double = 0
     var mapper = FileImportMapper()
     var eta = FileImportETA()
+    /// Audio of a span that ran to the previous window's edge, held back
+    /// whole and prepended to the next window so it decodes unsliced.
+    var carry: [Float] = []
 }
 
 extension FileImportJob {
     /// Producer tuning: 60-second decode windows, 12-second forced pieces,
-    /// one-second decode pulls, and the decoded-samples backstop at the
-    /// six-hour cap plus a five-percent margin.
+    /// one-second decode pulls, a two-minute cap on the audio a window edge
+    /// can hold back for the next window, and the decoded-samples backstop
+    /// at the six-hour cap plus a five-percent margin.
     nonisolated static let windowSamples = 60 * 16000
     nonisolated static let pieceCapSamples = 12 * 16000
+    nonisolated static let carryCapSamples = 120 * 16000
     nonisolated static let chunkPullSamples = 16000
     nonisolated static let backstopSamples = 6 * 3600 * 16000 * 105 / 100
-
-    private struct Piece {
-        var startS: Double
-        var endS: Double
-    }
 
     /// Records the failure that raced a cancellation so the app model can
     /// surface its reason after the prompt resolves.
@@ -153,8 +153,10 @@ extension FileImportJob {
 
     /// One streaming pass: pull one-second chunks into the window buffer,
     /// process full 60-second windows as they fill, then the partial tail
-    /// window at end of stream. The cancel token is checked between chunks
-    /// and between pieces; the decoded-samples backstop aborts the pass.
+    /// window at end of stream — or, when the last full window held back a
+    /// span running to its edge, a final pass over the held audio alone.
+    /// The cancel token is checked between chunks and between pieces; the
+    /// decoded-samples backstop aborts the pass.
     private nonisolated func streamWindows(
         context: inout FileImportRunContext
     ) async throws {
@@ -186,54 +188,45 @@ extension FileImportJob {
             while buffer.count >= Self.windowSamples {
                 let window = Array(buffer.prefix(Self.windowSamples))
                 try await processWindow(
-                    window, windowStartSample: windowStartSample, context: &context
+                    window, windowStartSample: windowStartSample, isFinal: false,
+                    context: &context
                 )
                 buffer.removeFirst(Self.windowSamples)
                 windowStartSample += Self.windowSamples
             }
         }
-        guard !buffer.isEmpty else { return }
+        guard !buffer.isEmpty || !context.carry.isEmpty else { return }
         try await processWindow(
-            buffer, windowStartSample: windowStartSample, context: &context
+            buffer, windowStartSample: windowStartSample, isFinal: true, context: &context
         )
     }
 
-    /// One window: VAD spans (or the forced-piece degradation when VAD is
-    /// unavailable), per-piece decode and mapping into the writer, then the
-    /// progress publication. Silent forced pieces skip their decode; the
-    /// window's progress numerator advances regardless.
+    /// One window: the piece plan from `windowPieces`, per-piece decode
+    /// and mapping into the writer, then the progress publication.
+    /// Silent forced pieces skip their decode; the window's progress
+    /// numerator advances regardless. The carried audio is prepended, so
+    /// pieces read buffer-relative while progress stays window-relative.
     private nonisolated func processWindow(
-        _ window: [Float], windowStartSample: Int,
+        _ window: [Float], windowStartSample: Int, isFinal: Bool,
         context: inout FileImportRunContext
     ) async throws {
         let started = ContinuousClock.now
-        let windowStartS = Double(windowStartSample) / 16000
-        let windowDurationS = Double(window.count) / 16000
-        var vadAbsent = false
-        let pieces: [Piece]
-        if !Self.hasLoudSlice(window) {
-            // A window whose every second sits at the silence floor cannot
-            // carry speech: skip the VAD pass entirely. Progress below
-            // still advances past it.
-            pieces = []
-        } else {
-            do {
-                let spans = try context.engine.vadSpans(pcm: window)
-                pieces = Self.pieces(fromSpans: spans, windowDurationS: windowDurationS)
-            } catch {
-                vadAbsent = true
-                pieces = Self.pieces(fromSpans: [(startS: 0, endS: windowDurationS)],
-                                     windowDurationS: windowDurationS)
-            }
-        }
-        var decodedAnyPiece = false
-        for piece in pieces {
+        let buffer = context.carry + window
+        let bufferStartSample = windowStartSample - context.carry.count
+        let plan = Self.windowPieces(
+            engine: context.engine, buffer: buffer, isFinal: isFinal,
+            heldCarry: context.carry
+        )
+        // Held-back speech still counts as a speech window for the ETA,
+        // even though its decode waits for the next window.
+        var decodedAnyPiece = !plan.carryNext.isEmpty
+        for piece in plan.pieces {
             if context.flags.isCancelled {
                 throw FileImportRunSignal.cancelled
             }
-            let pcm = Self.slice(window, piece)
+            let pcm = Self.slice(buffer, piece)
             guard !pcm.isEmpty else { continue }
-            if vadAbsent, !Self.hasLoudSlice(pcm) {
+            if plan.vadAbsent, !Self.hasLoudSlice(pcm) {
                 continue
             }
             decodedAnyPiece = true
@@ -245,17 +238,18 @@ extension FileImportJob {
             }
             let sentences = context.mapper.map(
                 segments: segments,
-                pieceStartS: windowStartS + piece.startS,
+                pieceStartS: Double(bufferStartSample) / 16000 + piece.startS,
                 anchorS: context.anchorSeconds
             )
             try enqueue(sentences, writer: context.writer, flags: context.flags)
         }
+        context.carry = plan.carryNext
         let processedMS = (windowStartSample + window.count) * 1000 / 16000
         let remainingSeconds = Double(
             max(0, context.prepared.probe.durationMS - processedMS)
         ) / 1000
         let etaSeconds = context.eta.update(
-            mediaSeconds: windowDurationS,
+            mediaSeconds: Double(window.count) / 16000,
             elapsed: ContinuousClock.now - started,
             isSpeechWindow: decodedAnyPiece,
             remainingSeconds: remainingSeconds
@@ -572,58 +566,6 @@ extension FileImportJob {
             return
         }
         await fireTerminal(.discarded)
-    }
-
-    // MARK: - Piece arithmetic
-
-    /// Whether any one-second slice of the buffer rises above the silence
-    /// floor. A whole-buffer RMS average would dilute a short quiet
-    /// utterance under the floor and skip its decode, so both the window
-    /// gate and the forced-piece pre-gate read the peak slice instead —
-    /// same total multiply-adds, early exit on the first loud slice.
-    private nonisolated static func hasLoudSlice(_ window: [Float]) -> Bool {
-        let sliceSamples = 16000
-        var start = 0
-        while start < window.count {
-            let end = min(window.count, start + sliceSamples)
-            var energy: Float = 0
-            for sample in window[start ..< end] {
-                energy += sample * sample
-            }
-            let rms = (energy / Float(end - start)).squareRoot()
-            if rms > AudioLevels.silenceFloorRMS {
-                return true
-            }
-            start = end
-        }
-        return false
-    }
-
-    /// Clamps spans to the window and splits each over the piece cap into
-    /// sequential pieces from the span's start. Invalid spans drop out.
-    private nonisolated static func pieces(
-        fromSpans spans: [(startS: Double, endS: Double)], windowDurationS: Double
-    ) -> [Piece] {
-        let capS = Double(pieceCapSamples) / 16000
-        var output: [Piece] = []
-        for span in spans {
-            var start = max(0, span.startS)
-            let end = min(windowDurationS, span.endS)
-            guard end > start else { continue }
-            while end - start > capS {
-                output.append(Piece(startS: start, endS: start + capS))
-                start += capS
-            }
-            output.append(Piece(startS: start, endS: end))
-        }
-        return output
-    }
-
-    private nonisolated static func slice(_ window: [Float], _ piece: Piece) -> [Float] {
-        let start = min(window.count, max(0, Int((piece.startS * 16000).rounded())))
-        let end = min(window.count, max(start, Int((piece.endS * 16000).rounded())))
-        guard end > start else { return [] }
-        return Array(window[start ..< end])
     }
 
     private nonisolated static func metadata(for prepared: PreparedPress, url: URL) -> SessionMetadata {
