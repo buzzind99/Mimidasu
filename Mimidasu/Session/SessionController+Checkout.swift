@@ -118,15 +118,16 @@ extension SessionController {
     /// or non-native build through `onEngineUnavailable` preserving the
     /// build's typed failure when one exists; on success wire the engine's
     /// error channel; prepare off-main; record the warmed path only after
-    /// that prepare succeeds (cleared on failure); finally wait out any
+    /// that prepare succeeds (cleared on failure); a build that yields no
+    /// native engine forgets the warmed path outright; finally wait out any
     /// in-flight engine work off the main actor and latch streaming off
     /// before returning, so nothing can dispatch a concurrent decode on
     /// the session afterwards. `onCheckoutResolved` fires only at
     /// delivery — after prepare, the idle wait, and the final abort
     /// checkpoint — so the owner's engine-failure state clears only when
     /// an engine is actually handed out.
-    /// `shouldContinue` is polled between steps; a false value throws
-    /// `CancellationError`.
+    /// `shouldContinue` is polled between steps and between idle-wait
+    /// slices; a false value throws `CancellationError`.
     ///
     /// Caller contract: exclusive. At most one checkout at a time, and no
     /// live `begin` overlapping it — `checkoutInProgress` is a plain Bool
@@ -150,6 +151,13 @@ extension SessionController {
         let build = await Task.detached(priority: .userInitiated) {
             makeEngine(modelURL, false)
         }.value
+        // A build that yields no native engine (nil, mock, or another
+        // non-native substitute) leaves nothing warmed for the recorded
+        // path: the factory may have evicted the old engine before the
+        // attempt, so forget the path outright, whichever one it names.
+        if build.engine == nil || build.engine?.isMock == true || !(build.engine is CrispASREngine) {
+            warmedModelPath = nil
+        }
         // Swap point: the factory evicts (closes) the cached engine when
         // the build path differs from the cached one — before it
         // constructs the replacement, so even a build that then fails
@@ -179,7 +187,7 @@ extension SessionController {
         }
         warmedModelPath = modelURL.path
         try throwIfCheckoutAborted(shouldContinue)
-        let idle = await awaitCheckoutIdle(engine)
+        let idle = try await awaitCheckoutIdle(engine, shouldContinue: shouldContinue)
         guard idle else {
             let failure = ASREngineError.createFailed(
                 "ASR engine did not become idle for checkout"
@@ -230,11 +238,43 @@ extension SessionController {
     /// a span decode on this engine before the caller receives it from
     /// that return, so latching there keeps the same ordering as
     /// latching at the moment idleness was detected.
-    private func awaitCheckoutIdle(_ engine: CrispASREngine) async -> Bool {
-        await Task.detached(priority: .userInitiated) {
-            engine.awaitIdleJobs(timeout: engine.drainTimeout)
+    ///
+    /// An already-idle engine answers a non-blocking probe without polling
+    /// `shouldContinue`, so the abort checkpoints stay where they were.
+    /// Otherwise the wait runs in bounded slices with `shouldContinue`
+    /// polled before each one: a cancelled checkout throws
+    /// `CancellationError` instead of parking out `drainTimeout` for
+    /// someone else's long-running job. Returns false only when the drain
+    /// budget runs out first.
+    private func awaitCheckoutIdle(
+        _ engine: CrispASREngine, shouldContinue: @Sendable () -> Bool
+    ) async throws -> Bool {
+        let immediatelyIdle = await Task.detached(priority: .userInitiated) {
+            engine.awaitIdleJobs(timeout: 0)
         }.value
+        if immediatelyIdle {
+            return true
+        }
+        let deadline = ContinuousClock.now + Duration.seconds(engine.drainTimeout)
+        while true {
+            try throwIfCheckoutAborted(shouldContinue)
+            let remaining = deadline - ContinuousClock.now
+            guard remaining > .zero else { return false }
+            let remainingSeconds = Double(remaining.components.seconds)
+                + Double(remaining.components.attoseconds) / 1e18
+            let slice = min(Self.checkoutIdleSlice, remainingSeconds)
+            let idle = await Task.detached(priority: .userInitiated) {
+                engine.awaitIdleJobs(timeout: slice)
+            }.value
+            if idle {
+                return true
+            }
+        }
     }
+
+    /// Longest stretch the checkout idle wait sleeps between
+    /// `shouldContinue` polls while in-flight engine work outlives it.
+    private static let checkoutIdleSlice: TimeInterval = 0.25
 
     /// Checkpoint between checkout steps: a caller that no longer wants the
     /// checkout (its run was cancelled) stops it with `CancellationError`

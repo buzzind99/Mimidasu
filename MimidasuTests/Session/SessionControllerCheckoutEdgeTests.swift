@@ -283,6 +283,77 @@ struct SessionControllerCheckoutEdgeTests {
         #expect(segments.first?.text == "span。", "the held span completes after the timeout")
     }
 
+    /// Cancelling a checkout parked in the idle wait must not park out the
+    /// drain budget: `shouldContinue` is polled between bounded slices, so a
+    /// held job makes the checkout throw `CancellationError` promptly instead
+    /// of waiting for the job or the timeout.
+    @Test("a checkout stuck in the idle wait aborts promptly on cancellation")
+    func checkoutIdleWaitAbortsOnCancellation() async throws {
+        let library = FakeCrispASRLibrary()
+        library.transcribeSegmentReplies = [[DecodedSegment(text: "span。", t0cs: 0, t1cs: 1)]]
+        library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
+        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
+        try crispEngine.prepare()
+        crispEngine.drainTimeout = 5
+        defer {
+            library.transcribeHoldSemaphore?.signal()
+            library.transcribeHoldSemaphore = nil
+        }
+        let spanPcm = [Float](repeating: 0.1, count: CrispASREngine.sampleRate)
+        let span = Task.detached {
+            try crispEngine.decodeSpan(pcm: spanPcm, languageCode: "ja")
+        }
+        #expect(
+            await pollUntil { library.transcribeEntered },
+            "the span decode entered the fake and is held"
+        )
+
+        let log = CallLog()
+        let checkpoints = Mutex(0)
+        let controller = makeController(log: log) { _, _ in
+            ASREngineBuild(engine: crispEngine)
+        }
+        var unavailable: [ASREngineError] = []
+        var resolvedFired = false
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        controller.onCheckoutResolved = { _, _ in resolvedFired = true }
+
+        let started = ContinuousClock.now
+        await #expect(throws: CancellationError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) {
+                checkpoints.withLock { count in
+                    count += 1
+                    return count <= 5
+                }
+            }
+        }
+        let elapsed = ContinuousClock.now - started
+
+        // Polls one through four are the pre-idle checkpoints; the fifth
+        // allows one idle-wait slice and the sixth (second slice) cancels.
+        #expect(checkpoints.withLock { count in count } == 6)
+        #expect(
+            elapsed < .seconds(2),
+            "cancellation returns promptly instead of waiting out the 5 s drain budget"
+        )
+        #expect(unavailable.isEmpty, "a cancelled checkout is not an engine failure")
+        #expect(!resolvedFired, "resolution fires only on delivery")
+        #expect(
+            controller.warmedModelPath == modelFileURL.path,
+            "prepare landed before the idle wait, so the warmed path stays recorded"
+        )
+        #expect(
+            !crispEngineState(crispEngine) { current in current.finishing },
+            "finishing is not latched when cancellation aborts the checkout"
+        )
+
+        library.transcribeHoldSemaphore?.signal()
+        library.transcribeHoldSemaphore = nil
+        let segments = try await span.value
+        #expect(segments.first?.text == "span。", "the held span completes after the abort")
+    }
+
     // MARK: - Retirement latch and defaults
 
     @Test("the controller latch passthrough retires the factory without handing out engines")

@@ -126,10 +126,15 @@ struct SessionControllerCheckoutTests {
             await pollUntil { log.names.contains("factory mimidasu-warmup.gguf") },
             "the predecessor load is in flight"
         )
-        // Spawned without awaiting it: the successor claims the task slot in
-        // its first turn, then suspends on the predecessor inside its task.
-        // The checkout started right after must join that task.
-        let successor = Task { await controller.warmUpIfNeeded(modelURL: successorURL) }
+        // Claim the successor slot synchronously on the main actor before
+        // spawning the checkout: the checkout is then guaranteed to observe
+        // the successor's retained task and join it while the successor
+        // itself is suspended on the predecessor inside its task.
+        let successor = try #require(
+            controller.scheduleWarmUpIfNeeded(modelURL: successorURL),
+            "the successor claims the warm-up slot"
+        )
+        #expect(controller.warmUpTask != nil, "the successor owns the retained slot")
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: checkoutURL) { true }
         }
@@ -141,7 +146,7 @@ struct SessionControllerCheckoutTests {
 
         release.signal()
         _ = await predecessor.value
-        _ = await successor.value
+        await successor.value
         let checkedOut = try await checkout.value
 
         #expect(checkedOut === crispEngine)
@@ -201,6 +206,57 @@ struct SessionControllerCheckoutTests {
         let error = try #require(thrown)
         #expect(error == failure, "the typed build failure is preserved")
         #expect(unavailable == [failure])
+    }
+
+    /// A build failure for the very path recorded as warmed still forgets
+    /// it: the build attempted the native load and left the factory without
+    /// a warmed engine, so a later warm-up must reload rather than trust
+    /// the stale record.
+    @Test("a checkout build failure for the warmed path clears the warmed path")
+    func checkoutBuildFailureForWarmedPathClearsWarmedPath() async throws {
+        let log = CallLog()
+        let good = ScriptedASREngine(log: log)
+        let factoryCalls = Mutex(0)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                let call = factoryCalls.withLock { count in count += 1; return count }
+                if call == 2 {
+                    return ASREngineBuild(failure: .createFailed("no session"))
+                }
+                return ASREngineBuild(engine: good)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true }
+        )
+        var unavailable: [ASREngineError] = []
+        var resolvedFired = false
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        controller.onCheckoutResolved = { _, _ in resolvedFired = true }
+
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(controller.warmedModelPath == warmUpModelURL.path)
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }
+        }
+        let error = try #require(thrown)
+        guard case .createFailed = error else {
+            Issue.record("expected .createFailed, got \(error)")
+            return
+        }
+        #expect(unavailable == [error])
+        #expect(!resolvedFired, "a failed build never resolves the checkout")
+        #expect(
+            controller.warmedModelPath == nil,
+            "the failed build forgets the recorded path even for the same model"
+        )
+
+        let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(reload != nil, "the forgotten path schedules a fresh load")
+        await reload?.value
+        #expect(factoryCalls.withLock { count in count } == 3, "the warmed path reloaded")
+        #expect(controller.warmedModelPath == warmUpModelURL.path)
     }
 
     @Test("checkout aborts with CancellationError when shouldContinue turns false")
