@@ -26,10 +26,7 @@ struct ArchiveProjectionTests {
     @Test("init loads the summaries once and reports available")
     func initLoadsOnceAndAvailable() throws {
         let store = isolatedArchive()
-        guard ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) != nil else {
-            Issue.record("seed should succeed")
-            return
-        }
+        _ = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -74,12 +71,9 @@ struct ArchiveProjectionTests {
     }
 
     @Test("reload recovers from a read failure")
-    func reloadRecoversFromReadFailure() {
+    func reloadRecoversFromReadFailure() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjection(
             store: store,
@@ -101,12 +95,9 @@ struct ArchiveProjectionTests {
     }
 
     @Test("reloadIfUnavailable retries only after a read failure")
-    func reloadIfUnavailableRetriesOnlyAfterReadFailure() {
+    func reloadIfUnavailableRetriesOnlyAfterReadFailure() throws {
         let store = isolatedArchive()
-        guard ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) != nil else {
-            Issue.record("seed should succeed")
-            return
-        }
+        _ = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjection(
             store: store,
@@ -130,16 +121,13 @@ struct ArchiveProjectionTests {
     }
 
     @Test("a landed write exposes the new summaries to observers")
-    func observationTracksSummaries() async {
+    func observationTracksSummaries() async throws {
         let store = isolatedArchive()
         let model = ArchiveProjection(store: store)
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata(startedAt: 1000)
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         let rows = ObservedValuesRecorder<[ArchivedSessionSummary]>(read: { model.summaries })
 
         #expect(model.finalize(session: id, durationMS: 4000, saved: false))
@@ -154,19 +142,16 @@ struct ArchiveProjectionTests {
 extension ArchiveProjectionTests {
 
     @Test("a passive store append and paused sync neither reload nor refresh")
-    func passiveWritesDoNotReloadOrRefresh() {
+    func passiveWritesDoNotReloadOrRefresh() throws {
         let store = isolatedArchive()
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
         let summariesCalls = recorder.summariesCalls
 
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata()
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         #expect(store.syncPaused(session: id, pausedMS: 4200))
 
         #expect(recorder.summariesCalls == summariesCalls)
@@ -177,10 +162,7 @@ extension ArchiveProjectionTests {
     @Test("an upsert on a listed row refreshes just that row")
     func upsertListedRowRefreshesRow() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -195,12 +177,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("an upsert on a recording row refreshes nothing and reads nothing")
-    func upsertRecordingRowReadsNothing() {
+    func upsertRecordingRowReadsNothing() throws {
         let store = isolatedArchive()
-        guard let id = recordingSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(recordingSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -212,14 +191,10 @@ extension ArchiveProjectionTests {
     }
 
     @Test("an upsert on one listed row leaves the other rows alone")
-    func foreignListedRowRefreshes() {
+    func foreignListedRowRefreshes() throws {
         let store = isolatedArchive()
-        guard let first = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000),
-              let second = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 2000)
-        else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let first = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
+        let second = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 2000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -232,12 +207,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("addLanguage, rename, and promote each refresh their listed row")
-    func addLanguageRenamePromoteRefreshListedRows() {
+    func addLanguageRenamePromoteRefreshListedRows() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -256,12 +228,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("delete drops the cached row without any read")
-    func deleteRemovesRowWithoutRead() {
+    func deleteRemovesRowWithoutRead() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -278,13 +247,10 @@ extension ArchiveProjectionTests {
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata(startedAt: 1000)
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         #expect(model.summaries.isEmpty)
 
         #expect(model.finalize(session: id, durationMS: 4000, saved: false))
@@ -296,12 +262,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("the sweep reloads and flips the cached row to interrupted")
-    func sweepReloadsAndFlipsStatus() {
+    func sweepReloadsAndFlipsStatus() throws {
         let store = isolatedArchive()
-        guard let id = recordingSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(recordingSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
         #expect(model.summaries.isEmpty)
@@ -313,20 +276,17 @@ extension ArchiveProjectionTests {
     }
 
     @Test("finalizeInterrupted reloads and lists the kept row as interrupted")
-    func finalizeInterruptedReloadsAndLists() {
+    func finalizeInterruptedReloadsAndLists() throws {
         let store = isolatedArchive()
         var fileMetadata = ArchiveProjectionFixtures.metadata(startedAt: 1000)
         fileMetadata.name = "Lecture.mp3"
         fileMetadata.sourceKind = .file
         fileMetadata.sourceExt = "mp3"
         fileMetadata.fileSizeBytes = 12345
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: fileMetadata
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
         #expect(model.summaries.isEmpty)
@@ -341,12 +301,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("a touch drops a row the store no longer holds")
-    func touchDropsRowMissingFromTheStore() {
+    func touchDropsRowMissingFromTheStore() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
 
@@ -360,12 +317,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("a failed write changes neither the cached row nor the open summary")
-    func lostWritesChangeNothing() {
+    func lostWritesChangeNothing() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
         let before = model.summaries
@@ -407,12 +361,9 @@ extension ArchiveProjectionTests {
     }
 
     @Test("a failed row refresh keeps the old row and reports readFailed")
-    func failedRowRefreshKeepsOldRowAndSetsReadFailed() {
+    func failedRowRefreshKeepsOldRowAndSetsReadFailed() throws {
         let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000))
         let recorder = LoadRecorder()
         let model = ArchiveProjection(
             store: store,
@@ -474,13 +425,10 @@ extension ArchiveStoreTests {
     @Test("sessionResult loads the session's reconstructed rows")
     func sessionResultLoadsEntries() throws {
         let store = isolatedArchive()
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
             metadata: ArchiveProjectionFixtures.metadata()
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         store.upsert(translation: SentenceTranslation(lang: "en", text: "Hello"), index: 0, session: id)
 
         let loaded = try #require(try store.sessionResult(id: id).get())
@@ -525,69 +473,5 @@ extension ArchiveProjectionTests {
         #expect(!model.isAvailable)
         #expect(recorder.summaryCalls == 0)
         #expect(model.summaries.isEmpty)
-    }
-
-    @Test("a touch that succeeds clears a read failure")
-    func refreshTouchedClearsReadFailureAndSwapsTheRow() {
-        let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
-        let refreshed = ArchivedSessionSummary(
-            id: id,
-            status: .complete,
-            saved: false,
-            startedAt: Date(timeIntervalSince1970: 1000),
-            durationS: 5,
-            pausedMS: 0,
-            sentenceCount: 1,
-            targetLang: "en",
-            model: "test-model",
-            chunkMS: 160,
-            name: "Refreshed",
-            firstSentence: "こんにちは"
-        )
-        let recorder = LoadRecorder()
-        let model = ArchiveProjection(
-            store: store,
-            loadSummaries: { store.loadSummaries() },
-            loadSummary: { _ in
-                recorder.summaryCalls += 1
-                if recorder.summaryCalls == 1 {
-                    return .failure(.readFailed)
-                }
-                return .success(refreshed)
-            }
-        )
-
-        model.refreshTouched(id: id)
-        #expect(model.availability == .readFailed)
-        model.refreshTouched(id: id)
-
-        #expect(model.availability == .available)
-        #expect(model.isAvailable)
-        #expect(model.summaries.first { row in row.id == id }?.name == "Refreshed")
-    }
-
-    @Test("a touch that cannot open the archive reports openFailed and keeps the rows")
-    func refreshTouchedOpenFailedKeepsTheCachedRows() {
-        let store = isolatedArchive()
-        guard let id = ArchiveProjectionFixtures.finalizeSession(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
-        let model = ArchiveProjection(
-            store: store,
-            loadSummaries: { store.loadSummaries() },
-            loadSummary: { _ in .failure(.openFailed) }
-        )
-        let before = model.summaries
-
-        model.refreshTouched(id: id)
-
-        #expect(model.availability == .openFailed)
-        #expect(!model.isAvailable)
-        #expect(model.summaries == before)
     }
 }

@@ -83,6 +83,7 @@ struct ArchiveTranslationJobActivityTests {
         #expect(job.activity(for: sessionID) == .idle, "a fresh job is idle")
 
         let request = ArchiveTranslationJobFixtures.makeRequest()
+        #expect(job.activity(for: request.sessionID + 1) == .idle)
         #expect(job.claim(request))
 
         #expect(
@@ -222,6 +223,7 @@ struct ArchiveTranslationJobActivityTests {
         await job.run()
 
         #expect(job.activity == .idle)
+        #expect(job.runProgress == nil)
         #expect(job.lastRun == seeded, "the non-begun run leaves the previous record")
         #expect(recorder.events == [.unavailable(reason: reason)])
         #expect(recorder.landedIndexes.isEmpty, "no result lands on an unavailable run")
@@ -253,6 +255,7 @@ struct ArchiveTranslationJobActivityTests {
         await run.value
 
         #expect(job.activity == .idle)
+        #expect(job.runProgress == nil)
         #expect(job.lastRun == seeded, "the cancelled resolution leaves the record untouched")
         #expect(recorder.events.isEmpty, "a cancelled resolution reports nothing")
         #expect(recorder.landedIndexes.isEmpty)
@@ -278,6 +281,7 @@ struct ArchiveTranslationJobActivityTests {
         await job.run()
 
         #expect(job.activity == .idle)
+        #expect(job.runProgress == nil)
         #expect(job.lastRun == seeded, "the empty scope leaves the record untouched")
         #expect(
             recorder.events
@@ -300,6 +304,7 @@ struct ArchiveTranslationJobActivityTests {
         #expect(
             job.lastRun == ArchiveTranslationJob.LastRun(request: first, kind: .google, total: 3, processed: 3)
         )
+        #expect(job.runProgress == nil, "the first run clears its progress")
 
         let engineGate = AsyncGate()
         let secondEngine = ScriptedEngine(gate: engineGate)
@@ -311,6 +316,7 @@ struct ArchiveTranslationJobActivityTests {
             job.lastRun == ArchiveTranslationJob.LastRun(request: first, kind: .google, total: 3, processed: 3),
             "the claim leaves the previous record"
         )
+        #expect(job.runProgress == nil, "the claim publishes no progress")
 
         let run = Task { await job.run() }
         #expect(
@@ -321,6 +327,15 @@ struct ArchiveTranslationJobActivityTests {
             job.lastRun == ArchiveTranslationJob.LastRun(request: second, kind: .deepl, total: 1, processed: 0),
             "the fresh snapshot resets the progress"
         )
+        #expect(
+            job.activity
+                == .running(ArchiveTranslationJobFixtures.makeStatus(lang: "de", engine: .deepl))
+        )
+        #expect(
+            job.runProgress
+                == ArchiveTranslationJobFixtures.makeRunProgress(kind: .deepl, processed: 0, total: 1),
+            "the second run starts its progress at zero"
+        )
 
         engineGate.open()
         await run.value
@@ -328,6 +343,7 @@ struct ArchiveTranslationJobActivityTests {
         #expect(
             job.lastRun == ArchiveTranslationJob.LastRun(request: second, kind: .deepl, total: 1, processed: 1)
         )
+        #expect(job.runProgress == nil)
     }
 }
 

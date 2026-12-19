@@ -153,55 +153,6 @@ struct ArchiveRunProgressTests {
 
     // MARK: - Non-begun outcomes
 
-    @Test("an empty scope ends idle with no run progress")
-    func emptyScopeEndsIdleWithoutProgress() async {
-        let job = makeJob()
-        job.resolveEngine = { _, _ in .unavailable(reason: "unused") }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(translated: [0, 1, 2])))
-        await job.run()
-
-        #expect(job.activity == .idle)
-        #expect(job.runProgress == nil)
-    }
-
-    @Test("an unavailable resolution ends idle with no run progress")
-    func unavailableResolutionEndsIdleWithoutProgress() async {
-        let job = makeJob()
-        job.resolveEngine = { _, _ in .unavailable(reason: "No engine attached.") }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-
-        #expect(job.activity == .idle)
-        #expect(job.runProgress == nil)
-    }
-
-    @Test("a cancel during resolution ends idle with no run progress")
-    func cancelDuringResolutionEndsIdleWithoutProgress() async {
-        let job = makeJob()
-        let gate = AsyncGate()
-        let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in
-            await gate.wait()
-            return .ready(engine: engine, kind: .google, capturedCredential: nil)
-        }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        let run = Task { await job.run() }
-        #expect(
-            await pollUntil(timeout: resultTimeout) { gate.enteredCount == 1 },
-            "the run parks in engine resolution"
-        )
-
-        job.cancel()
-        gate.open()
-        await run.value
-
-        #expect(job.activity == .idle)
-        #expect(job.runProgress == nil)
-    }
-
     @Test("a cancel during the walk ends idle with no run progress")
     func cancelDuringWalkEndsIdleWithoutProgress() async {
         let job = makeJob()
@@ -218,46 +169,5 @@ struct ArchiveRunProgressTests {
         #expect(job.activity == .idle)
         #expect(job.runProgress == nil)
         #expect(job.lastRun?.processed == 1, "the cancel keeps the last published count")
-    }
-
-    @Test("a second run starts its progress at zero")
-    func secondRunStartsProgressAtZero() async {
-        let job = makeJob()
-        let firstEngine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: firstEngine, kind: .google, capturedCredential: nil) }
-        job.land = { _, _, _ in .stored(displayed: true) }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-        #expect(job.runProgress == nil, "the first run clears its progress")
-
-        let gate = AsyncGate()
-        let secondEngine = ScriptedEngine(gate: gate)
-        job.resolveEngine = { _, _ in .ready(engine: secondEngine, kind: .deepl, capturedCredential: nil) }
-        let second = ArchiveTranslationJobFixtures.makeRequest(
-            sentenceCount: 1, scope: .all, engine: .deepl, lang: "de"
-        )
-
-        #expect(job.claim(second))
-        #expect(job.runProgress == nil, "the claim publishes no progress")
-
-        let run = Task { await job.run() }
-        #expect(
-            await pollUntil(timeout: resultTimeout) { gate.enteredCount == 1 },
-            "the second run parks in its first engine call"
-        )
-        #expect(
-            job.activity
-                == .running(ArchiveTranslationJobFixtures.makeStatus(lang: "de", engine: .deepl))
-        )
-        #expect(
-            job.runProgress
-                == ArchiveTranslationJobFixtures.makeRunProgress(kind: .deepl, processed: 0, total: 1)
-        )
-
-        gate.open()
-        await run.value
-
-        #expect(job.runProgress == nil)
     }
 }

@@ -62,218 +62,193 @@ struct ArchiveModelsFormattingTests {
         return date.formatted(style)
     }
 
-    // MARK: - Badge and chip identity
+    // MARK: - Micro pins
 
-    @Test("an empty language code yields an empty badge")
-    func badgeCodeForEmptyCode() {
+    @Test("micro formatting pins")
+    func microFormattingPins() throws {
         #expect(LanguageBadge.code(for: "") == "")
-    }
-
-    @Test("a language chip is identified by its language code")
-    func languageCountIdentity() {
         let count = ArchiveLanguageCount(lang: "zh-Hans", translated: 3)
-
         #expect(count.id == "zh-Hans")
-    }
+        #expect(makeSummary(durationS: nil).durationText == nil)
 
-    // MARK: - Display title
+        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        components.year = 2024
+        components.month = 1
+        components.day = 15
+        components.hour = 9
+        components.minute = 5
+        let date = try #require(Calendar.current.date(from: components))
+        #expect(ArchivedSessionSummary.timeText(date) == "09:05")
 
-    @Test("the display title is the user's name when the session is renamed")
-    func displayTitleUsesTheUserName() {
-        let sut = makeSummary(name: "  Evening study  ")
-
-        let title = sut.displayTitle
-
-        #expect(title == "Evening study", "the user's name is trimmed")
-    }
-
-    @Test("the display title falls back to the auto-title when the session has no name")
-    func displayTitleFallsBackToAutoTitle() {
-        let sut = makeSummary(name: nil, firstSentence: "こんにちは")
-
-        let title = sut.displayTitle
-
-        #expect(title == sut.autoTitle)
-        #expect(title.contains("「こんにちは」"), "the fallback carries the first-sentence snippet")
-    }
-
-    // MARK: - Row title and excerpt
-
-    @Test("the row title is the trimmed user name when the session is renamed")
-    func rowTitleUsesTheUserName() {
-        let sut = makeSummary(name: "  Evening study  ", firstSentence: "こんにちは")
-
-        #expect(sut.rowTitle == "Evening study")
-        #expect(sut.hasUserName)
-    }
-
-    @Test("an unnamed row title is the bracketed first sentence")
-    func rowTitleUsesTheQuotedFirstSentence() {
-        let sut = makeSummary(firstSentence: "こんにちは")
-
-        #expect(sut.rowTitle == "「こんにちは」")
-        #expect(!sut.hasUserName)
-    }
-
-    @Test("a nameless session without a first sentence falls back to a placeholder")
-    func rowTitleFallsBackToPlaceholder() {
-        #expect(makeSummary(firstSentence: nil).rowTitle == "Untitled session")
-        #expect(makeSummary(firstSentence: "  \n ").rowTitle == "Untitled session")
-    }
-
-    @Test("the excerpt is shown only under a renamed session")
-    func rowExcerptOnlyForNamedSessions() {
-        #expect(
-            makeSummary(name: "Evening study", firstSentence: "こんにちは").rowExcerpt
-                == "「こんにちは」"
+        let session = ArchivedSession(
+            summary: makeSummary(sentenceCount: 2),
+            entries: [
+                makeEntry(index: 0, text: "あい"),
+                makeEntry(index: 1, text: "う")
+            ]
         )
-        #expect(makeSummary(firstSentence: "こんにちは").rowExcerpt == nil)
-        #expect(makeSummary(name: "Evening study", firstSentence: nil).rowExcerpt == nil)
+        #expect(session.characterCount == 3)
     }
 
-    @Test("the row title collapses every newline form")
-    func rowTitleCollapsesNewlines() {
-        #expect(makeSummary(firstSentence: "こんにちは\r\n世界").rowTitle == "「こんにちは 世界」")
+    // MARK: - Display title, row title, excerpt, and auto-title
+
+    struct TitleRow: Sendable {
+        let name: String?
+        let sentence: String?
+        let displayTitle: String?
+        let rowTitle: String
+        let excerpt: String?
+        let snippet: String?
+    }
+
+    @Test("title surfaces follow the name and first sentence", arguments: [
+        TitleRow(
+            name: "  Evening study  ", sentence: nil, displayTitle: "Evening study",
+            rowTitle: "Evening study", excerpt: nil, snippet: nil
+        ),
+        TitleRow(
+            name: "  Evening study  ", sentence: "こんにちは", displayTitle: "Evening study",
+            rowTitle: "Evening study", excerpt: "「こんにちは」", snippet: "「こんにちは」"
+        ),
+        TitleRow(
+            name: nil, sentence: "こんにちは", displayTitle: nil,
+            rowTitle: "「こんにちは」", excerpt: nil, snippet: "「こんにちは」"
+        ),
+        TitleRow(
+            name: nil, sentence: nil, displayTitle: nil,
+            rowTitle: "Untitled session", excerpt: nil, snippet: nil
+        ),
+        TitleRow(
+            name: nil, sentence: "", displayTitle: nil,
+            rowTitle: "Untitled session", excerpt: nil, snippet: nil
+        ),
+        TitleRow(
+            name: nil, sentence: "  \n ", displayTitle: nil,
+            rowTitle: "Untitled session", excerpt: nil, snippet: nil
+        ),
+        TitleRow(
+            name: nil, sentence: "こんにちは\r\n世界", displayTitle: nil,
+            rowTitle: "「こんにちは 世界」", excerpt: nil, snippet: "「こんにちは 世界」"
+        )
+    ])
+    func titleSurfaces(row: TitleRow) {
+        let sut = makeSummary(name: row.name, firstSentence: row.sentence)
+
+        if let displayTitle = row.displayTitle {
+            #expect(sut.displayTitle == displayTitle, "the user's name is trimmed")
+        } else {
+            #expect(sut.displayTitle == sut.autoTitle)
+        }
+        #expect(sut.hasUserName == (row.displayTitle != nil))
+        #expect(sut.rowTitle == row.rowTitle)
+        #expect(sut.rowExcerpt == row.excerpt)
+        if let snippet = row.snippet {
+            #expect(sut.autoTitle.contains(snippet))
+            if row.displayTitle == nil {
+                #expect(
+                    sut.displayTitle.contains(snippet),
+                    "the fallback carries the first-sentence snippet"
+                )
+            }
+        } else {
+            #expect(sut.autoTitle == expectedDateText(of: fixedDate))
+            #expect(!sut.autoTitle.contains("「"), "the fallback carries no first-sentence snippet")
+        }
     }
 
     // MARK: - Row meta line (time first)
 
-    @Test("the row meta line starts with the time and omits the date")
-    func rowMetaLineUsesTimeNotDate() {
-        let startedAt = fixedDate
-        let sut = makeSummary(durationS: 90, startedAt: startedAt, sentenceCount: 3)
-
-        let line = sut.rowMetaLine
-
-        #expect(line == "\(expectedTime(of: startedAt)) · 1:30 · 3 sentences")
-        #expect(!line.contains(ArchivedSessionSummary.dateTimeText(startedAt)))
+    struct MetaRow: Sendable {
+        let durationS: Int?
+        let durationText: String?
     }
 
-    @Test("the row meta line omits an unknown duration")
-    func rowMetaLineWithoutDuration() {
-        let startedAt = fixedDate
-        let sut = makeSummary(durationS: nil, startedAt: startedAt, sentenceCount: 3)
+    @Test("the row meta line starts with the time and omits the date", arguments: [
+        MetaRow(durationS: 90, durationText: "1:30"),
+        MetaRow(durationS: nil, durationText: nil)
+    ])
+    func rowMetaLine(row: MetaRow) {
+        let sut = makeSummary(durationS: row.durationS, startedAt: fixedDate, sentenceCount: 3)
 
-        #expect(sut.rowMetaLine == "\(expectedTime(of: startedAt)) · 3 sentences")
-    }
+        var expected = "\(expectedTime(of: fixedDate)) · "
+        if let durationText = row.durationText {
+            expected += "\(durationText) · "
+        }
+        expected += "3 sentences"
 
-    // MARK: - Auto title
-
-    @Test(
-        "the auto-title falls back to the date without a snippet",
-        arguments: [nil, "", "  \n "]
-    )
-    func autoTitleFallsBackToDate(firstSentence: String?) {
-        let startedAt = fixedDate
-        let sut = makeSummary(startedAt: startedAt, firstSentence: firstSentence)
-
-        let title = sut.autoTitle
-
-        #expect(title == expectedDateText(of: startedAt))
-        #expect(!title.contains("「"), "the fallback carries no first-sentence snippet")
-    }
-
-    @Test("a same-year auto-title fallback omits the year")
-    func autoTitleSameYearFallbackOmitsYear() throws {
-        let date = try #require(sameYearDate())
-        let sut = makeSummary(startedAt: date, firstSentence: nil)
-
-        #expect(sut.autoTitle == date.formatted(.dateTime.month(.abbreviated).day()))
-    }
-
-    // MARK: - Sentence count and duration text
-
-    @Test("the sentence-count text is singular for a single sentence")
-    func sentenceCountTextIsSingular() {
-        #expect(makeSummary(sentenceCount: 1).sentenceCountText == "1 sentence")
-    }
-
-    @Test("the duration text is absent when the duration is unknown")
-    func durationTextIsAbsent() {
-        #expect(makeSummary(durationS: nil).durationText == nil)
+        #expect(sut.rowMetaLine == expected)
+        #expect(!sut.rowMetaLine.contains(ArchivedSessionSummary.dateTimeText(fixedDate)))
     }
 
     // MARK: - Date and time stamps
 
-    @Test("a session started today is stamped as today")
-    func dateTimeTextForToday() throws {
-        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        components.hour = 12
-        components.minute = 0
-        let noon = try #require(Calendar.current.date(from: components))
-
-        let stamp = ArchivedSessionSummary.dateTimeText(noon)
-
-        #expect(stamp == "Today · 12:00")
-        #expect(stamp.hasPrefix("Today · "))
+    enum DateCase: CaseIterable, Sendable {
+        case today
+        case earlierDay
+        case sameYear
+        case priorYear
     }
 
-    @Test("a session started on an earlier day is stamped with its month and day")
-    func dateTimeTextForEarlierDay() throws {
-        let earlier = try #require(Calendar.current.date(byAdding: .day, value: -3, to: Date()))
-
-        let stamp = ArchivedSessionSummary.dateTimeText(earlier)
-
-        #expect(stamp.hasPrefix(earlier.formatted(.dateTime.month(.abbreviated).day())))
-        #expect(stamp.hasSuffix(" · \(expectedTime(of: earlier))"))
-        #expect(!stamp.contains("Today"))
+    private func date(for dateCase: DateCase) throws -> Date {
+        switch dateCase {
+        case .today:
+            var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+            components.hour = 12
+            components.minute = 0
+            return try #require(Calendar.current.date(from: components))
+        case .earlierDay:
+            return try #require(Calendar.current.date(byAdding: .day, value: -3, to: Date()))
+        case .sameYear:
+            return try #require(sameYearDate())
+        case .priorYear:
+            return try #require(priorYearDate())
+        }
     }
 
-    @Test("a same-year session omits the year in its stamp")
-    func dateTimeTextOmitsYearWhenCurrentYear() throws {
-        let date = try #require(sameYearDate())
-        let year = Calendar.current.component(.year, from: date)
-        let monthDay = date.formatted(.dateTime.month(.abbreviated).day())
+    @Test("date stamps follow the session day", arguments: DateCase.allCases)
+    func dateStampsFollowTheSessionDay(dateCase: DateCase) throws {
+        let date = try date(for: dateCase)
+        let summary = makeSummary(startedAt: date)
 
+        let expectedDay = Calendar.current.isDateInToday(date) ? "Today" : expectedDateText(of: date)
         let stamp = ArchivedSessionSummary.dateTimeText(date)
+        #expect(stamp == "\(expectedDay) · \(expectedTime(of: date))")
+        if dateCase == .today {
+            #expect(stamp == "Today · 12:00")
+            #expect(stamp.hasPrefix("Today · "))
+        } else {
+            #expect(!stamp.contains("Today"))
+            #expect(stamp.hasPrefix(expectedDateText(of: date)))
+            #expect(stamp.hasSuffix(" · \(expectedTime(of: date))"))
+        }
+        if dateCase == .sameYear {
+            let year = Calendar.current.component(.year, from: date)
+            #expect(!stamp.contains(", \(year)"))
+        }
 
-        #expect(stamp.hasPrefix(monthDay))
-        #expect(!stamp.contains(", \(year)"))
-        #expect(!stamp.contains("Today"))
-        #expect(stamp.hasSuffix(" · \(expectedTime(of: date))"))
-    }
-
-    @Test("a prior-year session carries its year in its stamp")
-    func dateTimeTextIncludesYearWhenPriorYear() throws {
-        let date = try #require(priorYearDate())
-        let localDate = date.formatted(.dateTime.month(.abbreviated).day().year())
-
-        let stamp = ArchivedSessionSummary.dateTimeText(date)
-
-        #expect(stamp == "\(localDate) · \(expectedTime(of: date))")
-    }
-
-    @Test("the date rail kicker is TODAY for today's session")
-    func rowDateLabelForToday() {
-        #expect(makeSummary(startedAt: Date()).rowDateLabel == "TODAY")
-    }
-
-    @Test("the date rail kicker omits the year in the current year")
-    func rowDateLabelOmitsYearWhenCurrentYear() throws {
-        let date = try #require(sameYearDate())
         let month = date.formatted(.dateTime.month(.abbreviated)).uppercased()
+        let expectedLabel: String
+        if dateCase == .today {
+            expectedLabel = "TODAY"
+        } else if Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) {
+            expectedLabel = month
+        } else {
+            let shortYear = String(format: "’%02d", Calendar.current.component(.year, from: date) % 100)
+            expectedLabel = "\(month) \(shortYear)"
+        }
+        #expect(summary.rowDateLabel == expectedLabel)
 
-        #expect(makeSummary(startedAt: date).rowDateLabel == month)
-    }
-
-    @Test("the date rail kicker carries a short year outside the current year")
-    func rowDateLabelIncludesShortYearWhenPriorYear() throws {
-        let date = try #require(priorYearDate())
-        let month = date.formatted(.dateTime.month(.abbreviated)).uppercased()
-        let shortYear = String(format: "’%02d", Calendar.current.component(.year, from: date) % 100)
-
-        #expect(makeSummary(startedAt: date).rowDateLabel == "\(month) \(shortYear)".uppercased())
-    }
-
-    @Test("the auto-title carries the year for a prior-year session")
-    func autoTitleIncludesYearWhenPriorYear() throws {
-        let date = try #require(priorYearDate())
-        let localDate = date.formatted(.dateTime.month(.abbreviated).day().year())
-
-        let title = makeSummary(startedAt: date, firstSentence: "こんにちは").autoTitle
-
-        #expect(title.hasPrefix(localDate))
-        #expect(title.contains("「こんにちは」"))
+        let firstSentence: String? = if dateCase == .priorYear { "こんにちは" } else { nil }
+        let titled = makeSummary(startedAt: date, firstSentence: firstSentence)
+        if dateCase == .priorYear {
+            #expect(titled.autoTitle.hasPrefix(expectedDateText(of: date)))
+            #expect(titled.autoTitle.contains("「こんにちは」"))
+        } else {
+            #expect(titled.autoTitle == expectedDateText(of: date))
+        }
+        if dateCase == .sameYear {
+            #expect(titled.autoTitle == date.formatted(.dateTime.month(.abbreviated).day()))
+        }
     }
 
     /// A mid-year date in the current year that is never today, so the
@@ -300,33 +275,5 @@ struct ArchiveModelsFormattingTests {
     private func priorYearDate() -> Date? {
         guard let base = sameYearDate() else { return nil }
         return Calendar.current.date(byAdding: .year, value: -1, to: base)
-    }
-
-    @Test("the time text reads a fixed 24-hour clock")
-    func timeTextIsFixedClock() throws {
-        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        components.year = 2024
-        components.month = 1
-        components.day = 15
-        components.hour = 9
-        components.minute = 5
-        let date = try #require(Calendar.current.date(from: components))
-
-        #expect(ArchivedSessionSummary.timeText(date) == "09:05")
-    }
-
-    // MARK: - Banner character tally
-
-    @Test("the character count sums the sentence text")
-    func characterCountSumsTheSentenceText() {
-        let session = ArchivedSession(
-            summary: makeSummary(sentenceCount: 2),
-            entries: [
-                makeEntry(index: 0, text: "あい"),
-                makeEntry(index: 1, text: "う")
-            ]
-        )
-
-        #expect(session.characterCount == 3)
     }
 }

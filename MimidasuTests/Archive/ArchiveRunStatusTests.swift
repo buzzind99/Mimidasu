@@ -115,19 +115,4 @@ struct ArchiveRunStatusTests {
         #expect(!job.isBusy(sessionID: 7))
         #expect(!job.isBusy(sessionID: 42, lang: "fr"))
     }
-
-    @Test("the job reports idle for a foreign session and its claim for the run's session")
-    @MainActor
-    func activityForScopesTheClaimToItsSession() {
-        let job = ArchiveTranslationJob()
-        let request = ArchiveTranslationJobFixtures.makeRequest()
-
-        #expect(job.activity(for: request.sessionID) == .idle, "a fresh job is idle for every session")
-        #expect(job.activity(for: request.sessionID + 1) == .idle)
-
-        #expect(job.claim(request))
-
-        #expect(job.activity(for: request.sessionID) == .claimed(englishStatus))
-        #expect(job.activity(for: request.sessionID + 1) == .idle, "a foreign session never sees the claim")
-    }
 }

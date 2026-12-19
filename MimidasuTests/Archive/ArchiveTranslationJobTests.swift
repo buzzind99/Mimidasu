@@ -438,99 +438,181 @@ extension ArchiveTranslationJobTests {
     }
 }
 
+/// The credential-walk scenarios parameterized below: a rotation or
+/// deletion mid-walk, an unchanged credential, an on-device run that never
+/// captures, a resolution-carried credential with no capture closure, and
+/// an unreadable captured credential.
+enum CredentialWalkScenario: String, CaseIterable, Sendable {
+    case midWalkRotation
+    case unchangedCompletes
+    case appleNeverCaptures
+    case midWalkDeletion
+    case resolutionOnlyNoCapture
+    case unreadableNil
+}
+
+/// The mutable credential-walk state the scenario closures consult and
+/// flip: the mid-walk rotation latch and deletion key, the
+/// resolution-only key, the deletion comparison log, and the on-device
+/// capture count.
+final class CredentialWalkState: Sendable {
+    let rotated = Mutex(false)
+    let currentKey = Mutex<String?>("key-one")
+    let resolutionKey = Mutex("key-two")
+    let comparedCaptures = Mutex<[String?]>([])
+    let captures = Mutex(0)
+}
+
 /// The credential-revocation cases: the walk re-reads the external
 /// credential per sentence by equality against the captured one, so a
 /// rotation or deletion stops the run with landed work kept — and posts
 /// exactly the revoked terminal, never a finish alongside it.
 extension ArchiveTranslationJobTests {
 
-    @Test("a key rotated mid-walk stops the run with only the revoked terminal")
-    func keyRotationRevokesMidWalk() async {
+    @Test("credential walks revoke, complete, or skip capture per scenario", arguments: CredentialWalkScenario.allCases)
+    func credentialWalk(scenario: CredentialWalkScenario) async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        let rotated = Mutex(false)
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
-        job.captureCredential = { _ in "key-one" }
-        job.credentialStillValid = { _, _ in !rotated.withLock { current in current } }
         let recorder = Recorder()
+        let state = CredentialWalkState()
+        installCredentialResolution(scenario: scenario, job: job, engine: engine, state: state)
+        installCredentialValidation(scenario: scenario, job: job, recorder: recorder, state: state)
         job.onEvent = recorder.recordEvent
-        job.land = { sessionID, index, translation in
-            let landing = recorder.recordLanding(sessionID, index, translation)
-            rotated.withLock { current in current = true }
-            return landing
-        }
 
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        if scenario == .appleNeverCaptures {
+            #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(engine: .appleFast)))
+        } else {
+            #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        }
         await job.run()
 
-        #expect(recorder.landedIndexes == [0], "the first sentence landed before the rotation")
-        #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
-        #expect(!recorder.events.contains { event in
-            if case .finished = event {
-                return true
-            }
-            return false
-        }, "a revocation never also posts finished")
-        #expect(!recorder.events.contains { event in
-            if case .cancelled = event {
-                return true
-            }
-            return false
-        }, "a revocation is not a user cancel")
-        #expect(engine.recordedBatches == [["s0"]])
+        assertCredentialWalk(scenario: scenario, job: job, engine: engine, recorder: recorder, state: state)
     }
 
-    @Test("an unchanged credential lets a manual run complete normally")
-    func unchangedCredentialCompletes() async {
-        let job = makeJob()
-        let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
-        job.captureCredential = { _ in "key-one" }
-        job.credentialStillValid = { _, captured in captured == "key-one" }
-        let recorder = Recorder()
-        job.onEvent = recorder.recordEvent
-        job.land = recorder.recordLanding
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-
-        #expect(recorder.landedIndexes == [0, 1, 2])
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
-        )
-        #expect(!recorder.events.contains { event in
-            if case .revoked = event {
-                return true
+    private func installCredentialResolution(
+        scenario: CredentialWalkScenario, job: ArchiveTranslationJob, engine: ScriptedEngine,
+        state: CredentialWalkState
+    ) {
+        job.resolveEngine = { _, _ in
+            switch scenario {
+            case .appleNeverCaptures:
+                .ready(engine: engine, kind: .appleFast, capturedCredential: nil)
+            case .resolutionOnlyNoCapture:
+                .ready(engine: engine, kind: .google, capturedCredential: "key-one")
+            case .midWalkRotation, .unchangedCompletes, .midWalkDeletion, .unreadableNil:
+                .ready(engine: engine, kind: .google, capturedCredential: nil)
             }
-            return false
-        })
+        }
+        switch scenario {
+        case .midWalkRotation, .unchangedCompletes:
+            job.captureCredential = { _ in "key-one" }
+        case .appleNeverCaptures:
+            job.captureCredential = { _ in
+                state.captures.withLock { current in current += 1 }
+                return "key-one"
+            }
+        case .midWalkDeletion:
+            job.captureCredential = { _ in state.currentKey.withLock { current in current } }
+        case .resolutionOnlyNoCapture:
+            break
+        case .unreadableNil:
+            job.captureCredential = { _ in nil }
+        }
     }
 
-    @Test("an on-device run never captures a credential")
-    func appleRunNeverCapturesCredential() async {
-        let job = makeJob()
-        let engine = ScriptedEngine()
-        let captures = Mutex(0)
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .appleFast, capturedCredential: nil) }
-        job.captureCredential = { _ in
-            captures.withLock { current in current += 1 }
-            return "key-one"
+    private func installCredentialValidation(
+        scenario: CredentialWalkScenario, job: ArchiveTranslationJob, recorder: Recorder,
+        state: CredentialWalkState
+    ) {
+        switch scenario {
+        case .midWalkRotation:
+            job.credentialStillValid = { _, _ in !state.rotated.withLock { current in current } }
+        case .unchangedCompletes, .unreadableNil:
+            job.credentialStillValid = { _, captured in captured == "key-one" }
+        case .appleNeverCaptures:
+            job.credentialStillValid = { _, _ in false }
+        case .midWalkDeletion:
+            job.credentialStillValid = { _, captured in
+                state.comparedCaptures.withLock { current in current.append(captured) }
+                return captured == state.currentKey.withLock { current in current }
+            }
+        case .resolutionOnlyNoCapture:
+            job.credentialStillValid = { _, captured in
+                captured == state.resolutionKey.withLock { current in current }
+            }
         }
-        job.credentialStillValid = { _, _ in false }
-        let recorder = Recorder()
-        job.onEvent = recorder.recordEvent
-        job.land = recorder.recordLanding
+        switch scenario {
+        case .midWalkRotation:
+            job.land = { sessionID, index, translation in
+                let landing = recorder.recordLanding(sessionID, index, translation)
+                state.rotated.withLock { current in current = true }
+                return landing
+            }
+        case .midWalkDeletion:
+            job.land = { sessionID, index, translation in
+                let landing = recorder.recordLanding(sessionID, index, translation)
+                state.currentKey.withLock { current in current = nil }
+                return landing
+            }
+        case .unchangedCompletes, .appleNeverCaptures, .resolutionOnlyNoCapture, .unreadableNil:
+            job.land = recorder.recordLanding
+        }
+    }
 
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(engine: .appleFast)))
-        await job.run()
+    private func assertCredentialWalk(
+        scenario: CredentialWalkScenario, job: ArchiveTranslationJob, engine: ScriptedEngine,
+        recorder: Recorder, state: CredentialWalkState
+    ) {
+        switch scenario {
+        case .midWalkRotation:
+            #expect(recorder.landedIndexes == [0], "the first sentence landed before the rotation")
+            #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
+            #expect(!hasFinishedEvent(recorder.events), "a revocation never also posts finished")
+            #expect(!hasCancelledEvent(recorder.events), "a revocation is not a user cancel")
+            #expect(engine.recordedBatches == [["s0"]])
+        case .midWalkDeletion:
+            #expect(recorder.landedIndexes == [0], "the first sentence landed before the deletion")
+            #expect(engine.recordedBatches == [["s0"]])
+            #expect(
+                state.comparedCaptures.withLock { current in current } == ["key-one", "key-one"],
+                "each check compares the captured credential against the stored one"
+            )
+            #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
+            #expect(recorder.events.last == .revoked(provider: .google, translated: 1))
+            #expect(
+                !hasFinishedEvent(recorder.events),
+                "a deletion revocation never also posts finished"
+            )
+        case .resolutionOnlyNoCapture:
+            #expect(job.captureCredential == nil, "only the comparison closure is wired")
+            #expect(engine.recordedBatches.isEmpty, "nothing sends on the changed credential")
+            #expect(recorder.landedIndexes.isEmpty)
+            #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
+        case .unchangedCompletes, .appleNeverCaptures, .unreadableNil:
+            #expect(recorder.landedIndexes == [0, 1, 2])
+            #expect(
+                recorder.events.last
+                    == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+            )
+        }
+        if scenario == .unchangedCompletes {
+            #expect(!hasRevokedEvent(recorder.events))
+        }
+        if scenario == .appleNeverCaptures {
+            #expect(state.captures.withLock { current in current } == 0)
+        }
+    }
 
-        #expect(recorder.landedIndexes == [0, 1, 2])
-        #expect(captures.withLock { current in current } == 0)
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
-        )
+    private func hasFinishedEvent(_ events: [ArchiveTranslationJob.Event]) -> Bool {
+        events.contains { event in if case .finished = event { return true }; return false }
+    }
+
+    private func hasCancelledEvent(_ events: [ArchiveTranslationJob.Event]) -> Bool {
+        events.contains { event in if case .cancelled = event { return true }; return false }
+    }
+
+    private func hasRevokedEvent(_ events: [ArchiveTranslationJob.Event]) -> Bool {
+        events.contains { event in if case .revoked = event { return true }; return false }
     }
 
     @Test("a key rotated between resolution and the first sentence revokes before any send")
@@ -565,48 +647,6 @@ extension ArchiveTranslationJobTests {
         #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
     }
 
-    @Test("a key deleted mid-walk stops the run with only the revoked terminal")
-    func keyDeletionRevokesMidWalk() async {
-        let job = makeJob()
-        let engine = ScriptedEngine()
-        let currentKey = Mutex<String?>("key-one")
-        let comparedCaptures = Mutex<[String?]>([])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
-        job.captureCredential = { _ in
-            currentKey.withLock { current in current }
-        }
-        job.credentialStillValid = { _, captured in
-            comparedCaptures.withLock { current in current.append(captured) }
-            return captured == currentKey.withLock { current in current }
-        }
-        let recorder = Recorder()
-        job.onEvent = recorder.recordEvent
-        job.land = { sessionID, index, translation in
-            let landing = recorder.recordLanding(sessionID, index, translation)
-            // The user deletes the key after the first landing.
-            currentKey.withLock { current in current = nil }
-            return landing
-        }
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-
-        #expect(recorder.landedIndexes == [0], "the first sentence landed before the deletion")
-        #expect(engine.recordedBatches == [["s0"]])
-        #expect(
-            comparedCaptures.withLock { current in current } == ["key-one", "key-one"],
-            "each check compares the captured credential against the stored one"
-        )
-        #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
-        #expect(recorder.events.last == .revoked(provider: .google, translated: 1))
-        #expect(!recorder.events.contains { event in
-            if case .finished = event {
-                return true
-            }
-            return false
-        }, "a deletion revocation never also posts finished")
-    }
-
     @Test("a resolution with no captured credential revokes a rotation during resolution")
     func fallbackCaptureRevokesResolutionRotation() async {
         let job = makeJob()
@@ -638,53 +678,6 @@ extension ArchiveTranslationJobTests {
         #expect(engine.recordedBatches.isEmpty, "nothing sends on the replaced credential")
         #expect(recorder.landedIndexes.isEmpty)
         #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
-    }
-
-    @Test("a resolution credential revokes with only the comparison closure wired")
-    func resolutionCredentialRevokesWithoutCaptureClosure() async {
-        let job = makeJob()
-        let engine = ScriptedEngine()
-        let currentKey = Mutex("key-two")
-        job.resolveEngine = { _, _ in
-            .ready(engine: engine, kind: .google, capturedCredential: "key-one")
-        }
-        job.credentialStillValid = { _, captured in
-            captured == currentKey.withLock { current in current }
-        }
-        let recorder = Recorder()
-        job.onEvent = recorder.recordEvent
-        job.land = recorder.recordLanding
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-
-        #expect(job.captureCredential == nil, "only the comparison closure is wired")
-        #expect(engine.recordedBatches.isEmpty, "nothing sends on the changed credential")
-        #expect(recorder.landedIndexes.isEmpty)
-        #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
-    }
-
-    @Test("a captured unreadable credential never revokes")
-    func unreadableCapturedCredentialNeverRevokes() async {
-        let job = makeJob()
-        let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in
-            .ready(engine: engine, kind: .google, capturedCredential: nil)
-        }
-        job.captureCredential = { _ in nil }
-        job.credentialStillValid = { _, captured in captured == "key-one" }
-        let recorder = Recorder()
-        job.onEvent = recorder.recordEvent
-        job.land = recorder.recordLanding
-
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
-        await job.run()
-
-        #expect(recorder.landedIndexes == [0, 1, 2])
-        #expect(
-            recorder.events.last
-                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
-        )
     }
 }
 

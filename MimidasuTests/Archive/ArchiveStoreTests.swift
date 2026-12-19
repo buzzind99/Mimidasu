@@ -59,7 +59,7 @@ struct ArchiveStoreTests {
     }
 
     @Test("the first sentence creates the session and later ones reuse it")
-    func firstSentenceCreatesSession() {
+    func firstSentenceCreatesSession() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
@@ -68,10 +68,7 @@ struct ArchiveStoreTests {
         let second = store.append(sentence: testSentence(1, startS: 2, span: 1), sessionID: first, metadata: testMetadata())
         #expect(second == first)
 
-        guard let loaded = ((try? store.sessionResult(id: first ?? -1).get()) ?? nil) else {
-            Issue.record("session should load")
-            return
-        }
+        let loaded = try #require((try? store.sessionResult(id: first ?? -1).get()) ?? nil)
         #expect(loaded.entries.count == 2)
         #expect(loaded.entries.map { entry in entry.sentence.index } == [0, 1])
     }
@@ -87,17 +84,14 @@ struct ArchiveStoreTests {
     }
 
     @Test("sentence spans and text round-trip through load")
-    func sentenceRoundTrips() {
+    func sentenceRoundTrips() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = store.append(
+        let id = try #require(store.append(
             sentence: testSentence(0, text: "今日はいい天気ですね。", startS: 1.25, span: 2.5),
             sessionID: nil, metadata: testMetadata()
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
 
         let loaded = ((try? store.sessionResult(id: id).get()) ?? nil)
         #expect(loaded?.entries.first?.sentence.startS == 1.25)
@@ -106,14 +100,11 @@ struct ArchiveStoreTests {
     }
 
     @Test("a translation is stored and joins the loaded row")
-    func translationRoundTrips() {
+    func translationRoundTrips() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         let ok = store.upsert(
             translation: SentenceTranslation(lang: "en", text: "Hello", engine: .google),
             index: 0, session: id
@@ -128,14 +119,11 @@ struct ArchiveStoreTests {
     }
 
     @Test("a re-upsert for the same language replaces in place")
-    func translationUpsertReplaces() {
+    func translationUpsertReplaces() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         store.upsert(translation: SentenceTranslation(lang: "en", text: "one"), index: 0, session: id)
         store.upsert(
             translation: SentenceTranslation(lang: "en", text: "two", engine: .deepl),
@@ -157,20 +145,14 @@ struct ArchiveStoreTests {
     // MARK: - Finalize & the recents cap
 
     @Test("finalize sets complete status, duration, and the saved flag", Tier0Trait())
-    func finalizeSetsComplete() {
+    func finalizeSetsComplete() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         #expect(store.finalize(session: id, durationMS: 12500, saved: false))
 
-        guard let summary = ((try? store.loadSummaries().get()) ?? []).first else {
-            Issue.record("finalized session should be listed")
-            return
-        }
+        let summary = try #require(((try? store.loadSummaries().get()) ?? []).first)
         #expect(summary.id == id)
         #expect(summary.status == .complete)
         #expect(summary.saved == false)
@@ -189,18 +171,12 @@ struct ArchiveStoreTests {
 
         // One Saved session and one recording row, then 11 recents.
         let recording = startSession(store, startedAt: 0)
-        guard let saved = finalizeRecent(store, startedAt: 0) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let saved = try #require(finalizeRecent(store, startedAt: 0))
         #expect(store.promote(id: saved))
 
         var recentIDs: [Int64] = []
         for offset in 1 ... 11 {
-            guard let id = finalizeRecent(store, startedAt: TimeInterval(1000 + offset)) else {
-                Issue.record("recent \(offset) should persist")
-                return
-            }
+            let id = try #require(finalizeRecent(store, startedAt: TimeInterval(1000 + offset)))
             recentIDs.append(id)
             store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: id)
             if offset == ArchiveStore.recentCap {
@@ -223,14 +199,11 @@ struct ArchiveStoreTests {
     }
 
     @Test("promote moves a recent to the Saved tier", Tier0Trait())
-    func promoteMovesToSaved() {
+    func promoteMovesToSaved() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = finalizeRecent(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(finalizeRecent(store, startedAt: 1000))
         #expect(store.promote(id: id))
 
         #expect(((try? store.loadSummaries().get()) ?? []).first?.saved == true)
@@ -239,14 +212,11 @@ struct ArchiveStoreTests {
     // MARK: - Open / delete / rename
 
     @Test("load returns summary and entries; unknown ids return nil")
-    func loadReturnsSummaryAndEntries() {
+    func loadReturnsSummaryAndEntries() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store, text: "一つ目") else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store, text: "一つ目"))
         store.finalize(session: id, durationMS: 1000, saved: false)
 
         let loaded = ((try? store.sessionResult(id: id).get()) ?? nil)
@@ -261,10 +231,7 @@ struct ArchiveStoreTests {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
         let store = ArchiveStore(location: location)
-        guard let id = finalizeRecent(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(finalizeRecent(store, startedAt: 1000))
         store.upsert(translation: SentenceTranslation(lang: "en", text: "x"), index: 0, session: id)
         #expect(store.delete(id: id))
 
@@ -275,14 +242,11 @@ struct ArchiveStoreTests {
     }
 
     @Test("rename stores the trimmed name and clears to nil on empty")
-    func renameSetsAndClears() {
+    func renameSetsAndClears() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = finalizeRecent(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let id = try #require(finalizeRecent(store, startedAt: 1000))
         #expect(store.rename(id: id, name: "  Interview with Tanaka-san  "))
         #expect(((try? store.loadSummaries().get()) ?? []).first?.name == "Interview with Tanaka-san")
 
@@ -306,25 +270,19 @@ struct ArchiveStoreTests {
     // MARK: - Sweep
 
     @Test("sweep flips a leftover recording row to interrupted with the last sentence's end")
-    func sweepFlipsRecording() {
+    func sweepFlipsRecording() throws {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
 
         let first = ArchiveStore(location: location)
-        guard let id = first.append(
+        let id = try #require(first.append(
             sentence: testSentence(0, span: 42.5), sessionID: nil, metadata: testMetadata()
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
+        ))
         // No finalize: the process "died" here. A fresh store sweeps on init.
         let second = ArchiveStore(location: location)
         #expect(second.sweepInterrupted())
 
-        guard let summary = ((try? second.loadSummaries().get()) ?? []).first else {
-            Issue.record("swept session should be listed")
-            return
-        }
+        let summary = try #require(((try? second.loadSummaries().get()) ?? []).first)
         #expect(summary.id == id)
         #expect(summary.status == .interrupted)
         #expect(summary.durationS == 42)
@@ -335,15 +293,12 @@ struct ArchiveStoreTests {
     }
 
     @Test("sweep never touches finalized sessions")
-    func sweepLeavesFinalizedAlone() {
+    func sweepLeavesFinalizedAlone() throws {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
 
         let first = ArchiveStore(location: location)
-        guard let id = first.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(first.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()))
         first.finalize(session: id, durationMS: 9000, saved: false)
 
         let second = ArchiveStore(location: location)
@@ -356,21 +311,15 @@ struct ArchiveStoreTests {
     // MARK: - Paused total
 
     @Test("the paused total round-trips into the summary")
-    func pausedTotalRoundTrips() {
+    func pausedTotalRoundTrips() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         #expect(store.syncPaused(session: id, pausedMS: 95000))
         store.finalize(session: id, durationMS: 300_000, saved: false)
 
-        guard let summary = ((try? store.loadSummaries().get()) ?? []).first else {
-            Issue.record("finalized session should be listed")
-            return
-        }
+        let summary = try #require(((try? store.loadSummaries().get()) ?? []).first)
         #expect(summary.pausedMS == 95000)
         #expect(summary.durationS == 300)
         #expect(summary.sentenceCount == 1)
@@ -424,10 +373,7 @@ extension ArchiveStoreTests {
         defer { cleanup() }
 
         let store = ArchiveStore(location: location)
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         #expect(store.addLanguage(id: id, lang: "fr"))
         #expect(store.addLanguage(id: id, lang: "fr"))
 
@@ -436,14 +382,11 @@ extension ArchiveStoreTests {
     }
 
     @Test("membership lists at zero translated before any translation lands")
-    func membershipListsAtZero() {
+    func membershipListsAtZero() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         store.finalize(session: id, durationMS: 1000, saved: false)
         #expect(store.addLanguage(id: id, lang: "fr"))
 
@@ -455,14 +398,11 @@ extension ArchiveStoreTests {
     }
 
     @Test("the language count reflects exactly the upserted rows")
-    func languageCountReflectsUpserts() {
+    func languageCountReflectsUpserts() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(store.append(sentence: testSentence(0), sessionID: nil, metadata: testMetadata()))
         store.append(sentence: testSentence(1, startS: 2, span: 1), sessionID: id, metadata: testMetadata())
         store.append(sentence: testSentence(2, startS: 4, span: 1), sessionID: id, metadata: testMetadata())
         #expect(store.addLanguage(id: id, lang: "fr"))
@@ -476,21 +416,15 @@ extension ArchiveStoreTests {
     }
 
     @Test("a single-session read scopes its counts, while the list keeps them per session")
-    func singleSessionCountsIgnoreOtherSessions() {
+    func singleSessionCountsIgnoreOtherSessions() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let first = finalizeRecent(store, startedAt: 1000) else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let first = try #require(finalizeRecent(store, startedAt: 1000))
         #expect(store.addLanguage(id: first, lang: "fr"))
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "un"), index: 0, session: first)
 
-        guard let second = finalizeRecent(store, startedAt: 2000, text: "二つ目") else {
-            Issue.record("seed should succeed")
-            return
-        }
+        let second = try #require(finalizeRecent(store, startedAt: 2000, text: "二つ目"))
         #expect(store.addLanguage(id: second, lang: "de"))
         store.upsert(translation: SentenceTranslation(lang: "de", text: "eins"), index: 0, session: second)
         #expect(store.addLanguage(id: second, lang: "it"))
@@ -526,14 +460,11 @@ extension ArchiveStoreTests {
     }
 
     @Test("languages order target first, then membership, then translation-only")
-    func languageSetOrdering() {
+    func languageSetOrdering() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         #expect(store.addLanguage(id: id, lang: "fr"))
         #expect(store.addLanguage(id: id, lang: "de"))
         store.upsert(translation: SentenceTranslation(lang: "es", text: "Hola"), index: 0, session: id)
@@ -542,14 +473,11 @@ extension ArchiveStoreTests {
     }
 
     @Test("a session without membership lists its target and translation languages")
-    func translationOnlyLanguageSet() {
+    func translationOnlyLanguageSet() throws {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
 
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         store.upsert(translation: SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0, session: id)
         store.upsert(translation: SentenceTranslation(lang: "es", text: "Hola"), index: 0, session: id)
 
@@ -563,10 +491,7 @@ extension ArchiveStoreTests {
         defer { cleanup() }
 
         let store = ArchiveStore(location: location)
-        guard let id = startSession(store) else {
-            Issue.record("append should succeed")
-            return
-        }
+        let id = try #require(startSession(store))
         #expect(store.addLanguage(id: id, lang: "fr"))
         #expect(store.delete(id: id))
 
