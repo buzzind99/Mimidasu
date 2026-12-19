@@ -102,10 +102,17 @@ struct FileImportRunView: View {
             FileImportUICopy.stepTwoSubtitle,
             FileImportUICopy.stepThreeSubtitle(
                 translateAfter: staging.picks.translateAfter,
-                provider: staging.picks.provider,
+                provider: shownProvider,
                 targetName: FileImportUICopy.targetName(code: staging.picks.targetLang)
             )
         ]
+    }
+
+    /// The engine the run's steps name: the staging archive plan's
+    /// displayed provider so a filtered Apple tier reads as the engine
+    /// the run actually uses.
+    private var shownProvider: RetranslateEngine {
+        staging.displayedProvider(model: model)
     }
 
     private var readouts: (left: String, right: String) {
@@ -194,7 +201,7 @@ struct FileImportRunView: View {
         case .cancelling:
             spinner(label: "Cancelling transcription")
         case .finalizing:
-            spinner(label: "Saving the transcript")
+            spinner(label: "Finishing up")
         case .prompting, .staged, .preflight:
             EmptyView()
         }

@@ -56,8 +56,8 @@ struct FileImportSurfaceView: View {
     }
 }
 
-/// The probe-refusal variant: the file header, the reason, and the drop
-/// tile as the only control — no settings inspector, no steps, no actions.
+/// The probe-refusal variant: the file header, the reason, the drop tile
+/// to choose another file, and Cancel — no settings inspector, no steps.
 struct FileImportProbeErrorView: View {
     var model: AppModel
     let staging: FileImportStaging
@@ -90,9 +90,28 @@ struct FileImportProbeErrorView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 28)
                 .padding(.top, 24)
+
+                cancelButton
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 16)
             }
+            .padding(.bottom, 24)
         }
         .background(Theme.window)
+    }
+
+    /// The visible exit from the refusal: discards the rejected file and
+    /// returns to the empty pane. Escape reaches it through the cancel
+    /// shortcut regardless of which control holds focus.
+    private var cancelButton: some View {
+        Button("Cancel") {
+            model.cancelStaging()
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(Theme.secondaryText)
+        .accessibilityLabel("Cancel import")
+        .keyboardShortcut(.cancelAction)
     }
 
     /// The refusal to show: a swap rejection when the latest swap was
@@ -232,7 +251,7 @@ struct FileImportStagingView: View {
             FileImportUICopy.stepTwoSubtitle,
             FileImportUICopy.stepThreeSubtitle(
                 translateAfter: picks.translateAfter,
-                provider: picks.provider,
+                provider: shownProvider,
                 targetName: FileImportUICopy.targetName(code: picks.targetLang)
             )
         ]

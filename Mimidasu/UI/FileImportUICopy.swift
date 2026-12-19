@@ -240,7 +240,8 @@ enum FileImportUICopy {
         effectiveProvider(engine).provider != nil
     }
 
-    /// The provider row's display name for a pick.
+    /// The provider row's display name for an engine, resolving the
+    /// session selection to its on-device row.
     static func providerName(_ engine: RetranslateEngine) -> String {
         effectiveProvider(engine).displayName
     }
@@ -264,9 +265,14 @@ enum FileImportUICopy {
         TargetLanguage(code: code).displayName
     }
 
-    /// "English" takes "an"; consonant-initial names take "a".
+    /// "English" takes "an" and consonant-initial names take "a";
+    /// "Ukrainian" and its localized "-ukrain-" spellings take "a"
+    /// because the initial "u" sounds like "you".
     static func article(for name: String) -> String {
         guard let first = name.first else { return "a" }
+        if name.lowercased().hasPrefix("ukrain") {
+            return "a"
+        }
         return "aeiouAEIOU".contains(first) ? "an" : "a"
     }
 
@@ -327,7 +333,8 @@ enum FileImportUICopy {
         "Mimidasu saves the transcript to your archive, leaving your original audio "
             + "or video file untouched."
 
-    /// Step three's subtitle for the current picks.
+    /// Step three's subtitle for the current toggle, displayed engine,
+    /// and target.
     static func stepThreeSubtitle(
         translateAfter: Bool, provider: RetranslateEngine, targetName: String
     ) -> String {

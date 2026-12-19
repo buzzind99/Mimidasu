@@ -13,15 +13,18 @@ extension FileImportUICopy {
         case .preparing: "PREPARING AUDIO"
         case .transcribing: "TRANSCRIBING"
         case .cancelling: "CANCELLING"
-        case .finalizing: "SAVING"
+        case .finalizing: "FINISHING"
         case .prompting: "TRANSCRIPTION STOPPED"
         case .staged, .preflight: "TRANSCRIBING"
         }
     }
 
     /// The run brief's title and supporting line for one run state. The
-    /// saved count decides only the cancelling variant: with nothing
-    /// saved yet, the stop discards directly with no prompt to promise.
+    /// saved count decides only the cancelling variant: a known saved
+    /// count reads as saving, while a zero or unknown count stays
+    /// outcome-neutral because the published snapshot can lag what has
+    /// already persisted. Finalizing covers every outcome's drain, so
+    /// its copy promises no particular result.
     static func runBrief(
         jobState: FileImportJobState,
         fileName: String,
@@ -58,14 +61,15 @@ extension FileImportUICopy {
             }
             return (
                 "Stopping transcription",
-                "Mimidasu will stop as soon as the current window finishes. Nothing "
-                    + "has been saved yet, so the transcription will be discarded "
-                    + "without a prompt."
+                "Mimidasu will stop as soon as the current window finishes. If any "
+                    + "sentences have been saved by then, you will choose whether to "
+                    + "keep them."
             )
         case .finalizing:
             return (
-                "Saving the transcript",
-                "The transcript will open here as soon as saving finishes."
+                "Finishing up",
+                "Mimidasu is finishing this import. The result will appear here in a "
+                    + "moment."
             )
         case .prompting:
             return (
@@ -157,16 +161,32 @@ extension FileImportUICopy {
         return progress?.isIndeterminate ?? false
     }
 
-    /// The HUD's one-line import summary while a run is in flight: the
-    /// state tag, the clamped percent when the bar is determinate, and
-    /// the saved count once harvesting starts. While staged the file is
-    /// ready to review, and in preflight it is being checked, so the HUD
-    /// keeps its import line instead of falling back to the live surfaces.
+    /// The HUD's one-line import summary while an import holds the pane:
+    /// the state tag, the clamped percent when the bar is determinate,
+    /// and the saved count once harvesting starts. While staged, the
+    /// summary names the confirmation, refused-probe, and in-flight
+    /// probe sub-states instead of claiming the file is ready to
+    /// review; in preflight it says the file is being checked. The HUD
+    /// keeps this import line rather than falling back to the live
+    /// surfaces.
     static func hudSummary(
-        jobState: FileImportJobState, progress: FileImportProgress?
+        jobState: FileImportJobState,
+        progress: FileImportProgress?,
+        isProbing: Bool = false,
+        probeFailed: Bool = false,
+        phase2Pending: Bool = false
     ) -> String? {
         switch jobState {
         case .staged:
+            if phase2Pending {
+                return "Audio file · confirm before transcribing"
+            }
+            if probeFailed {
+                return "Audio file · couldn’t read this file"
+            }
+            if isProbing {
+                return "Audio file · checking file…"
+            }
             return "Audio file · ready to review"
         case .preflight:
             return "Checking the file"

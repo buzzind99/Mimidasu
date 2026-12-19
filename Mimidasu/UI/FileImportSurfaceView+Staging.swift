@@ -179,18 +179,25 @@ extension FileImportStagingView {
             : model.translationSettings.targetLanguage.displayName
     }
 
-    /// The provider the row shows: the pick while translating, the live
-    /// Settings re-translate selection while the toggle is off. Display
-    /// only — the picks never change here.
-    var shownProvider: RetranslateEngine {
-        picks.translateAfter ? picks.provider : model.translationSettings.retranslateEngine
+    /// The archive plan for the staging target and picked provider, so
+    /// a filtered Apple tier resolves to the engine the import runs.
+    var providerPlan: RetranslatePlan {
+        staging.providerPlan(model: model)
     }
 
-    var providerPlan: RetranslatePlan {
-        model.retranslate.plan(
-            surface: .archive,
-            target: TargetLanguage(code: picks.targetLang)
-        )
+    /// The archive plan for the live Settings target and selection,
+    /// shown while the translate toggle is off.
+    var settingsProviderPlan: RetranslatePlan {
+        staging.settingsProviderPlan(model: model)
+    }
+
+    /// The provider the row shows: the staging plan's displayed engine
+    /// while translating, the Settings plan's while the toggle is off.
+    /// Display only — the picks never change here.
+    var shownProvider: RetranslateEngine {
+        picks.translateAfter
+            ? providerPlan.displayedEngine
+            : settingsProviderPlan.displayedEngine
     }
 
     var providerRow: some View {
@@ -223,7 +230,7 @@ extension FileImportStagingView {
 
     func providerMenuItem(_ option: RetranslateOption) -> some View {
         let engine = option.engine
-        let isSelected = FileImportUICopy.effectiveProvider(picks.provider) == engine
+        let isSelected = providerPlan.displayedEngine == engine
         return Button {
             applyPicks { updated in updated.provider = engine }
         } label: {
@@ -264,5 +271,39 @@ extension FileImportStagingView {
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface(radius: 10)
         }
+    }
+}
+
+@MainActor
+extension FileImportStaging {
+    /// The archive plan for the staging picks' target and selected
+    /// provider: an explicit selection so the plan resolves the tier the
+    /// import actually offers for that pair.
+    func providerPlan(model: AppModel) -> RetranslatePlan {
+        model.retranslate.plan(
+            surface: .archive,
+            target: TargetLanguage(code: picks.targetLang),
+            selection: picks.provider
+        )
+    }
+
+    /// The archive plan for the live Settings target and persisted
+    /// selection, used while the translate toggle is off.
+    func settingsProviderPlan(model: AppModel) -> RetranslatePlan {
+        model.retranslate.plan(
+            surface: .archive,
+            target: model.translationSettings.targetLanguage,
+            selection: model.translationSettings.retranslateEngine
+        )
+    }
+
+    /// The provider the import surface names for its toggle and picks:
+    /// the staging plan's displayed engine while translating, the
+    /// Settings plan's while the toggle is off.
+    func displayedProvider(model: AppModel) -> RetranslateEngine {
+        if picks.translateAfter {
+            return providerPlan(model: model).displayedEngine
+        }
+        return settingsProviderPlan(model: model).displayedEngine
     }
 }
