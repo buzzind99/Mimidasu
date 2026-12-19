@@ -28,7 +28,7 @@ public struct ScopedFileAccess: Sendable {
         }
 
         var isActive: Bool {
-            started && !stopped.withLock { flag in !flag }
+            started && stopped.withLock { flag in !flag }
         }
 
         func stop() {

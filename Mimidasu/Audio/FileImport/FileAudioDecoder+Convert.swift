@@ -22,6 +22,8 @@ extension FileAudioDecoder {
         let tracks: [AVAssetTrack]
         do {
             tracks = try await asset.load(.tracks)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw FileDecodeError.readerSetupFailed(error.localizedDescription)
         }
@@ -30,9 +32,13 @@ extension FileAudioDecoder {
             throw FileDecodeError.trackUnavailable
         }
         let opened = try openReader(asset: asset, track: audioTracks[trackIndex])
-        let first = try pullFirstBuffer(
-            reader: opened.reader, output: opened.output, asset: asset
-        )
+        let first: FirstBufferPull
+        do {
+            first = try pullFirstBuffer(reader: opened.reader, output: opened.output)
+        } catch {
+            opened.reader.cancelReading()
+            throw error
+        }
         return AssetSetup(
             asset: asset,
             reader: opened.reader,
@@ -80,8 +86,7 @@ extension FileAudioDecoder {
 
     private static func pullFirstBuffer(
         reader: AVAssetReader,
-        output: AVAssetReaderTrackOutput,
-        asset: AVURLAsset
+        output: AVAssetReaderTrackOutput
     ) throws -> FirstBufferPull {
         if let first = output.copyNextSampleBuffer() {
             return FirstBufferPull(
@@ -89,6 +94,7 @@ extension FileAudioDecoder {
             )
         }
         if reader.status == .failed {
+            reader.cancelReading()
             throw FileDecodeError.readerFailed(
                 reader.error?.localizedDescription ?? "unknown reader failure"
             )
@@ -201,9 +207,9 @@ extension FileAudioDecoder {
             return converter
         }
         guard let inputFormat = AVAudioFormat(
-            standardFormatWithSampleRate: rate, channels: 1
-        ),
-            let newConverter = AVAudioConverter(from: inputFormat, to: targetFormat)
+                  standardFormatWithSampleRate: rate, channels: 1
+              ),
+              let newConverter = AVAudioConverter(from: inputFormat, to: targetFormat)
         else {
             throw FileDecodeError.converterUnavailable
         }

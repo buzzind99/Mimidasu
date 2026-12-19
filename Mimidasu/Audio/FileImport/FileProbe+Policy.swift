@@ -39,6 +39,19 @@ extension FileProbe {
         }
         let seconds = CMTimeGetSeconds(time)
         guard seconds.isFinite, seconds >= 0 else { return nil }
+        return clampedDurationMS(fromSeconds: seconds)
+    }
+
+    /// Milliseconds for a duration in seconds, clamped to just past the
+    /// cap-plus-band sentinel so an absurd finite value cannot overflow
+    /// the Int conversion and still reads as over-cap downstream.
+    static func clampedDurationMS(fromSeconds seconds: Double) -> Int? {
+        guard seconds >= 0, !seconds.isNaN else { return nil }
+        let sentinelMS = durationCapMS + durationBandMS
+        guard seconds.isFinite else { return sentinelMS + 1 }
+        if seconds * 1000 > Double(sentinelMS) {
+            return sentinelMS + 1
+        }
         return Int((seconds * 1000).rounded())
     }
 

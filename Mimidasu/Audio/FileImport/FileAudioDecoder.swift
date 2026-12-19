@@ -46,8 +46,6 @@ public actor FileAudioDecoder {
         handedOutSamples
     }
 
-    private let url: URL
-    private let probe: FileProbeResult
     let route: FileRoute
     let targetFormat: AVAudioFormat
 
@@ -72,8 +70,6 @@ public actor FileAudioDecoder {
     /// reader buffer to anchor the timeline. The audio-file route opens
     /// its sequential reader directly.
     public init(url: URL, probe: FileProbeResult, route: FileRoute) async throws {
-        self.url = url
-        self.probe = probe
         self.route = route
         guard let targetFormat = AVAudioFormat(
             standardFormatWithSampleRate: AudioSpec.sampleRate, channels: 1

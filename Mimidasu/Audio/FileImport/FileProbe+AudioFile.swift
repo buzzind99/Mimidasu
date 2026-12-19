@@ -65,7 +65,7 @@ extension FileProbe {
         let frames = audioFile.length
         let sampleRate = audioFile.fileFormat.sampleRate
         guard frames > 0, sampleRate > 0, sampleRate.isFinite else { return nil }
-        return Int((Double(frames) / sampleRate * 1000).rounded())
+        return clampedDurationMS(fromSeconds: Double(frames) / sampleRate)
     }
 
     /// Reads one buffer from the head of the file. True only when

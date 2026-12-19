@@ -18,6 +18,7 @@ public enum FileProbeFailure: Equatable, Sendable {
     case unreadable
     case directory
     case japaneseTrackUndecodable
+    case cancelled
 }
 
 /// Probe output for an accepted file: everything the staging surface and
@@ -195,15 +196,30 @@ public enum FileProbe {
         if values.isDirectory == true {
             return .failed(.directory)
         }
-        let fileSize = Int64(values.fileSize ?? 0)
-        if fileSize == 0 {
-            return .failed(.emptyFile)
-        }
         if values.isReadable == false {
             return .failed(.unreadable)
         }
+        guard let rawFileSize = values.fileSize, rawFileSize >= 0 else {
+            return .failed(.unreadable)
+        }
+        let fileSize = Int64(rawFileSize)
+        if fileSize == 0 {
+            return .failed(.emptyFile)
+        }
 
-        switch await probeAsset(url: url, fileSize: fileSize, contentType: values.contentType) {
+        let assetProbe: AssetProbe
+        do {
+            assetProbe = try await probeAsset(
+                url: url, fileSize: fileSize, contentType: values.contentType
+            )
+        } catch is CancellationError {
+            // The probe seam is non-throwing upstream, so cancellation is
+            // reported as its own refusal rather than driving fallback work.
+            return .failed(.cancelled)
+        } catch {
+            return .failed(.unreadable)
+        }
+        switch assetProbe {
         case let .decided(outcome):
             return outcome
         case let .fallBack(assetOpened):
@@ -227,7 +243,8 @@ public enum FileProbe {
 
     /// Loads playability and the track list. Nil when the asset layer
     /// cannot open the file at all, which is the fallback trigger.
-    private static func loadAssetBasics(url: URL) async -> AssetBasics? {
+    /// Cancellation propagates instead of reading as an unopened asset.
+    private static func loadAssetBasics(url: URL) async throws -> AssetBasics? {
         let asset = AVURLAsset(url: url)
         do {
             let isPlayable = try await asset.load(.isPlayable)
@@ -238,6 +255,8 @@ public enum FileProbe {
                 tracks: tracks,
                 opened: isPlayable || !tracks.isEmpty
             )
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             return nil
         }
@@ -245,9 +264,20 @@ public enum FileProbe {
 
     /// Duration verdict for an opened asset. Estimates near the cap go
     /// through a precise-timing reload before deciding; anything else
-    /// is decided by the pure policy on the estimate alone.
-    private static func assetDurationVerdict(url: URL, asset: AVURLAsset) async -> DurationVerdict {
-        let estimateMS = await milliseconds(from: try? asset.load(.duration))
+    /// is decided by the pure policy on the estimate alone. Cancellation
+    /// propagates instead of reading as an unknown duration.
+    private static func assetDurationVerdict(
+        url: URL, asset: AVURLAsset
+    ) async throws(CancellationError) -> DurationVerdict {
+        let estimateTime: CMTime?
+        do {
+            estimateTime = try await asset.load(.duration)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            estimateTime = nil
+        }
+        let estimateMS = milliseconds(from: estimateTime)
         guard let estimateMS, isNearCap(estimateMS) else {
             return durationVerdict(
                 estimateMS: estimateMS, preciseMS: nil, providesPrecise: false
@@ -257,7 +287,14 @@ public enum FileProbe {
             url: url,
             options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
         )
-        let preciseTime = try? await preciseAsset.load(.duration)
+        let preciseTime: CMTime?
+        do {
+            preciseTime = try await preciseAsset.load(.duration)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            preciseTime = nil
+        }
         let providesPrecise = preciseAsset.providesPreciseDurationAndTiming
         return durationVerdict(
             estimateMS: estimateMS,
@@ -268,8 +305,8 @@ public enum FileProbe {
 
     private static func probeAsset(
         url: URL, fileSize: Int64, contentType: UTType?
-    ) async -> AssetProbe {
-        guard let basics = await loadAssetBasics(url: url) else {
+    ) async throws -> AssetProbe {
+        guard let basics = try await loadAssetBasics(url: url) else {
             return .fallBack(assetOpened: false)
         }
         let asset = basics.asset
@@ -287,7 +324,7 @@ public enum FileProbe {
         }
 
         let durationMS: Int
-        switch await assetDurationVerdict(url: url, asset: asset) {
+        switch try await assetDurationVerdict(url: url, asset: asset) {
         case let .accept(ms):
             durationMS = ms
         case .overCap:
@@ -297,11 +334,13 @@ public enum FileProbe {
         }
 
         switch await chooseAudioTrack(asset: asset, audioTracks: audioTracks) {
-        case let .chosen(audioIndex):
-            let track = audioTracks[audioIndex]
-            guard legibilityPull(asset: asset, track: track) else {
+        case let .candidates(candidates):
+            guard let audioIndex = legibleTrackIndex(
+                asset: asset, audioTracks: audioTracks, candidateIndices: candidates
+            ) else {
                 return .decided(.failed(.corruptAfterHeader))
             }
+            let track = audioTracks[audioIndex]
             let rawType = contentType?.identifier
                 ?? UTType(filenameExtension: url.pathExtension)?.identifier
                 ?? ""
@@ -318,5 +357,17 @@ public enum FileProbe {
         case let .refused(failure):
             return .decided(.failed(failure))
         }
+    }
+
+    /// First candidate whose legibility pull returns samples, in order.
+    private static func legibleTrackIndex(
+        asset: AVURLAsset, audioTracks: [AVAssetTrack], candidateIndices: [Int]
+    ) -> Int? {
+        for index in candidateIndices
+            where legibilityPull(asset: asset, track: audioTracks[index])
+        {
+            return index
+        }
+        return nil
     }
 }

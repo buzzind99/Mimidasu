@@ -20,6 +20,10 @@ struct FileAudioDecoderTests {
             #expect(Bool(false), "expected ready, got \(outcome)")
             return
         }
+        guard case .asset = route else {
+            #expect(Bool(false), "expected the asset route, got \(route)")
+            return
+        }
 
         let decoder = try await FileAudioDecoder(url: url, probe: probeResult, route: route)
         let collected = try await drainDecoder(decoder, maxSamples: 1600)
@@ -109,6 +113,44 @@ struct FileAudioDecoderTests {
         #expect(await decoder.totalSamplesDecoded == collected.count)
     }
 
+    @Test("the forced audio-file route downmixes and resamples stereo 48 kHz audio")
+    func stereo48kAudioFileRouteDownmixesAndResamples() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("stereo48.wav")
+        try writeStereo48kConstantWAV(url: url)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+        guard case let .ready(probeResult, _) = outcome else {
+            #expect(Bool(false), "expected ready, got \(outcome)")
+            return
+        }
+
+        let decoder = try await FileAudioDecoder(
+            url: url, probe: probeResult, route: .audioFile
+        )
+        let collected = try await drainDecoder(decoder, maxSamples: 1600)
+
+        // Half a second at 48 kHz downmixed and resampled to 16 kHz:
+        // roughly 8000 mono samples once the converter flush lands.
+        #expect(abs(collected.count - 8000) <= 160)
+        #expect(collected.allSatisfy { sample in sample.isFinite })
+        let mean = collected.reduce(Float(0)) { partial, sample in partial + sample }
+            / Float(max(collected.count, 1))
+        // Left 0.6 and right 0.2 average to a 0.4 mono level.
+        #expect(abs(mean - 0.4) < 0.05, "mono mean \(mean) should sit near 0.4")
+        // The flush tail carries the same level: lost or duplicated
+        // tail samples would pull this segment away from 0.4.
+        let tail = collected.suffix(800)
+        let tailMean = tail.reduce(Float(0)) { partial, sample in partial + sample }
+            / Float(max(tail.count, 1))
+        #expect(
+            abs(tailMean - 0.4) < 0.05,
+            "tail mean \(tailMean) should sit near 0.4"
+        )
+        #expect(await decoder.totalSamplesDecoded == collected.count)
+    }
+
     /// Writes a half-second 16 kHz mono float32 tone WAV through the
     /// audio-file writer.
     private func writeFloat32ToneWAV(url: URL) throws {
@@ -138,6 +180,41 @@ struct FileAudioDecoderTests {
             channel[frame] = Float(
                 0.4 * sin(2 * Double.pi * 440 * Double(frame) / 16000)
             )
+        }
+        try file.write(from: buffer)
+        file.close()
+    }
+
+    /// Writes a half-second 48 kHz stereo float32 WAV with constant
+    /// left and right levels through the audio-file writer.
+    private func writeStereo48kConstantWAV(url: URL) throws {
+        guard let format = AVAudioFormat(
+            standardFormatWithSampleRate: 48000, channels: 2
+        ) else {
+            #expect(Bool(false), "stereo format unavailable")
+            return
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48000.0,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        guard let buffer = AVAudioPCMBuffer(
+                  pcmFormat: format, frameCapacity: 24000
+              ), let left = buffer.floatChannelData?[0],
+              let right = buffer.floatChannelData?[1] else
+        {
+            #expect(Bool(false), "stereo buffer unavailable")
+            return
+        }
+        buffer.frameLength = 24000
+        for frame in 0 ..< 24000 {
+            left[frame] = 0.6
+            right[frame] = 0.2
         }
         try file.write(from: buffer)
         file.close()

@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 @testable import Mimidasu
 import Testing
@@ -70,6 +71,22 @@ struct FileProbeTests {
             providesPrecise: row.providesPrecise
         )
         #expect(actual == row.expected, "\(row.summary)")
+    }
+
+    @Test("an absurd finite duration clamps past the cap instead of trapping")
+    func hugeDurationClampsOverCap() {
+        let time = CMTime(value: Int64.max, timescale: 1)
+        let milliseconds = FileProbe.milliseconds(from: time)
+        #expect(milliseconds == FileProbe.durationCapMS + FileProbe.durationBandMS + 1)
+        #expect(
+            FileProbe.clampedDurationMS(fromSeconds: 1e30)
+                == FileProbe.durationCapMS + FileProbe.durationBandMS + 1
+        )
+        #expect(
+            FileProbe.durationVerdict(
+                estimateMS: milliseconds, preciseMS: nil, providesPrecise: false
+            ) == .overCap
+        )
     }
 
     struct ExtRow: Sendable {
@@ -188,7 +205,7 @@ struct FileProbeTests {
         #expect(outcome == .failed(.unsupportedContainer(ext: "mkv")))
     }
 
-    @Test("a header-only WAV is refused by whichever gate trips first")
+    @Test("a header-only WAV is refused as corrupt after its header")
     func truncatedWAVIsRefused() async throws {
         let directory = try fileImportTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -201,15 +218,7 @@ struct FileProbeTests {
 
         let outcome = await FileProbe.probe(url: url, securityScoped: false)
 
-        guard case let .failed(reason) = outcome else {
-            #expect(Bool(false), "expected refusal, got \(outcome)")
-            return
-        }
-        #expect(
-            reason == .corruptAfterHeader || reason == .undecodableCodec
-                || reason == .durationUnknown,
-            "unexpected refusal reason \(reason)"
-        )
+        #expect(outcome == .failed(.corruptAfterHeader))
     }
 }
 

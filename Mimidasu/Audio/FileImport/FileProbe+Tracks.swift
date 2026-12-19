@@ -5,15 +5,18 @@ import Foundation
 extension FileProbe {
 
     enum TrackChoice {
-        case chosen(audioIndex: Int)
+        case candidates([Int])
         case refused(FileProbeFailure)
     }
 
-    /// Picks the track to transcribe, in a fixed order: the first
-    /// decodable Japanese-tagged track; a refusal when Japanese-tagged
-    /// tracks exist but none decodes (transcribing a different dub for
-    /// hours is worse than refusing); otherwise the first decodable
-    /// track; a refusal when nothing decodes.
+    /// Lists the tracks to transcribe, in preference order: every
+    /// decodable Japanese-tagged track when Japanese tracks exist; a
+    /// refusal when Japanese-tagged tracks exist but none decodes
+    /// (transcribing a different dub for hours is worse than refusing),
+    /// so a Japanese-tagged file never falls through to another dub;
+    /// otherwise every decodable track; a refusal when nothing decodes.
+    /// The caller legibility-pulls each candidate in order and only
+    /// refuses once every candidate has failed that pull.
     ///
     /// Tagging is read from the tracks themselves (`languageCode` /
     /// `extendedLanguageTag`). At this deployment floor the audible
@@ -29,15 +32,17 @@ extension FileProbe {
         }
 
         if !japaneseIndices.isEmpty {
-            guard let chosen = japaneseIndices.first(where: { index in decodable[index] }) else {
+            let japaneseCandidates = japaneseIndices.filter { index in decodable[index] }
+            guard !japaneseCandidates.isEmpty else {
                 return .refused(.japaneseTrackUndecodable)
             }
-            return .chosen(audioIndex: chosen)
+            return .candidates(japaneseCandidates)
         }
-        guard let chosen = audioTracks.indices.first(where: { index in decodable[index] }) else {
+        let decodableIndices = audioTracks.indices.filter { index in decodable[index] }
+        guard !decodableIndices.isEmpty else {
             return .refused(.undecodableCodec)
         }
-        return .chosen(audioIndex: chosen)
+        return .candidates(decodableIndices)
     }
 
     /// One-buffer legibility pull: starts a reader on the chosen track,
