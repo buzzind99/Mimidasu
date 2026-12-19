@@ -110,7 +110,9 @@ final class SessionController {
     /// successful prepare (warm-up or checkout) and cleared unconditionally
     /// on any failure, whichever path was recorded — a failed swap closes
     /// the previously warmed engine, so its path must not be trusted
-    /// afterwards either. Repeat calls with the same warmed path are
+    /// afterwards either. A `begin` that falls back to the mock for a
+    /// requested model also forgets it: the native attempt evicted the
+    /// cached engine first. Repeat calls with the same warmed path are
     /// no-ops.
     var warmedModelPath: String?
     /// The retained warm-up task, while it is still in flight. Later
@@ -240,6 +242,13 @@ final class SessionController {
             onEngineUnavailable?(failure)
             throw failure
         }
+        // A mock built for a requested model is the DEBUG fallback for a
+        // failed native load: the factory dropped any previously cached
+        // engine before that attempt, so the recorded warm path is stale.
+        // A mock with no model builds nothing and leaves the cache intact.
+        if engine.isMock, modelURL != nil {
+            warmedModelPath = nil
+        }
         self.engine = engine
         onEngineChosen?(engine.isMock, modelURL, build.failure)
         engine.onEngineError = { [weak self] message in
@@ -255,7 +264,17 @@ final class SessionController {
         }
         sentenceBuffer = buffer
 
-        try await acquireEngineSession(for: engine)
+        do {
+            try await acquireEngineSession(for: engine)
+        } catch {
+            // A native build may have evicted the previously warmed engine
+            // before capture, prepare, or openStream failed: forget the
+            // recorded path so the next warm-up actually reloads.
+            if !engine.isMock {
+                warmedModelPath = nil
+            }
+            throw error
+        }
         engineChannel.started()
 
         sessionMetadata = SessionMetadata(
