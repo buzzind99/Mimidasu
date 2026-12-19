@@ -85,6 +85,14 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     /// (200 ms).
     static let windowKeepTailSamples = sampleRate / 5
     static let minDecodeSamples = 2 * sampleRate // encoder conv-kernel floor
+    /// Centisecond upper bound for harvested segment timings over
+    /// `sampleCount` unpadded input samples. Short spans are zero-padded to
+    /// `minDecodeSamples` for the encoder floor and backends report times
+    /// over the padded buffer, so callers clamp times to this bound.
+    static func maxSegmentTimingCS(sampleCount: Int) -> Int32 {
+        Int32(clamping: Int64(sampleCount) * 100 / Int64(sampleRate))
+    }
+
     /// Backstop only (never used for endpointing): marks a buffer as not
     /// truly silent so the cap path never decodes known-silent audio.
     static let speechRMS: Float = AudioLevels.silenceFloorRMS
@@ -405,9 +413,16 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     let prepareMutex = Mutex<Void>(())
     let decodeQueue = DispatchQueue(label: "mimidasu.asr.decode", qos: .userInitiated)
     let vadQueue = DispatchQueue(label: "mimidasu.asr.vad", qos: .userInitiated)
-    /// Signaled after every decode or VAD completion so `finish` can wait
-    /// out in-flight work. Never waited on by the job paths themselves.
+    /// Signaled after every decode, VAD, or span completion so `finish` and
+    /// `close` can wait out in-flight work. Never waited on by the job paths
+    /// themselves.
     let jobFinished = DispatchSemaphore(value: 0)
+    /// Signaled alongside `jobFinished` when streaming work (a decode, VAD
+    /// pass, or flush decode) or a span decode completes. Only the span-entry
+    /// path (`enterSpanDecode` / `awaitStreamingIdleSlice`) waits on this
+    /// semaphore; `finish`/`close` drains (`awaitIdleJobs`) wait on
+    /// `jobFinished`, so a waiting span never consumes a drain's wake-up.
+    let streamingFinished = DispatchSemaphore(value: 0)
 
     /// Set in init when the VAD can't be used; reported once in `prepare`.
     private let vadUnavailableReason: String?
@@ -477,15 +492,20 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     }
 
     func openStream() throws(ASREngineError) {
+        // A closed engine never reopens: `close()` released (or leaked) the
+        // session for good, and `resetForStream` preserves the closed latch.
         // Any in-flight decode, VAD pass, or span decode still owns the
         // session: resetting the stream underneath it would strand its
         // completion accounting (and, in a span waiter's wait window,
         // zero flags under live jobs), so refuse the open instead. This
         // covers the waiter window too: a registered waiter is only
-        // waiting while a counter above is non-zero. `resetForStream`
+        // waiting while a counter below is non-zero. `resetForStream`
         // keeps its precondition as the internal invariant behind this
         // guard.
         let failure: ASREngineError? = state.withLock { current -> ASREngineError? in
+            if current.closed {
+                return .engineClosed
+            }
             guard current.spanInFlight == 0, current.decodeInFlight == 0,
                   current.vadInFlight == 0
             else {

@@ -5,11 +5,13 @@ import Testing
 /// Tests the full `CrispASREngine` state machine over a scripted fake
 /// library (`CrispASRLibraryAPI` injection): push → VAD span → endpoint
 /// final, `.partial` draft events, the zero-span speechless discard and its
-/// cursor reset, the nil-VAD-reply skip, VAD failure degradation and
-/// throttling, decode-failure throttling (×1 then every 32nd), partial
-/// cadence + zero-padding below the 2 s conv floor, stale-generation drops,
-/// and the post-final window trim. Session lifecycle (`prepare`/`close`/
-/// `finish`) lives in `CrispASREngineLifecycleTests`.
+/// cursor reset, the nil-VAD-reply skip, malformed positive-count VAD
+/// results treated as failures (never as speechless), VAD failure
+/// degradation and throttling, decode-failure throttling (×1 then every
+/// 32nd), partial cadence + zero-padding below the 2 s conv floor,
+/// stale-generation drops, and the post-final window trim. Session
+/// lifecycle (`prepare`/`close`/`finish`) lives in
+/// `CrispASREngineLifecycleTests`.
 ///
 /// Runs on every machine — no dlopen, no model, no Metal: the fake bypasses
 /// the library seam and the vad/decode queues are per-engine instance state,
@@ -213,6 +215,44 @@ struct CrispASREngineLibraryTests {
         #expect(crispEngineState(engine) { current in current.vadEnabled } == false)
         #expect(errors.all == ["VAD failed (-1) — falling back to cap-only finalization"])
         #expect(library.transcribeCalls.isEmpty)
+    }
+
+    @Test("malformed VAD spans (positive count, nil buffer) count as failures, not speechless")
+    func malformedVADSpansAreFailuresNotSpeechless() async throws {
+        let library = FakeCrispASRLibrary()
+        library.vadReplies = [.spansWithoutData(2)]
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+        let errors = ErrorRecorder()
+        engine.onEngineError = { message in errors.record(message) }
+
+        for failure in 1 ... 3 {
+            engine.push(loudSecond)
+            #expect(
+                await pollUntilOffMain {
+                    crispEngineState(engine) { current in current.consecutiveVADFailures } == failure
+                        && crispEngineState(engine) { current in current.vadInFlight } == 0
+                },
+                "malformed VAD pass #\(failure) counted as a failure"
+            )
+            #expect(
+                crispEngineState(engine) { current in current.utterance.count }
+                    == failure * CrispASREngine.sampleRate,
+                "the utterance is kept, not discarded as speechless"
+            )
+            #expect(
+                crispEngineState(engine) { current in current.utteranceGeneration } == 1,
+                "no speechless discard reset the utterance"
+            )
+            #expect(
+                crispEngineState(engine) { current in current.vadAnalyzedThroughSample } == 0,
+                "a malformed result must not advance the analysis cursor"
+            )
+        }
+
+        #expect(library.vadCalls.count == 3)
+        #expect(crispEngineState(engine) { current in current.vadEnabled } == false)
+        #expect(errors.all == ["VAD failed (-1) — falling back to cap-only finalization"])
+        #expect(library.transcribeCalls.isEmpty, "malformed passes must not trigger any decode")
     }
 
     @Test("a nil VAD dispatcher reply is skipped without counting a failure")

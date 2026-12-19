@@ -30,7 +30,8 @@ protocol CrispASRLibraryAPI: AnyObject {
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> String?
     /// Decodes `pcm` like `transcribeText`, but returns each result segment
-    /// with its timing in centiseconds. Nil when the C call failed or the
+    /// with its timing in centiseconds; `decodeSpan` clamps the times to the
+    /// unpadded input duration. Nil when the C call failed or the
     /// segment-timing symbols are unbound — a failed decode is never
     /// conflated with a successful decode that produced zero segments.
     /// Segment text is copied verbatim (unsanitized); sanitizing is the
@@ -52,7 +53,8 @@ protocol CrispASRLibraryAPI: AnyObject {
     /// header. Nil when the file can't be parsed — callers fall back to a
     /// known-good backend name.
     func detectBackend(modelPath: String) -> String?
-    /// Frees the runtime's process-cached models (FireRedVAD) at quit.
+    /// Frees the runtime's process-cached Silero, MarbleNet, and EncDec
+    /// models at quit; FireRedVAD stays resident until the process exits.
     /// Default no-op: runtimes without the symbol degrade to OS reclaim.
     func shutdown()
 }
@@ -263,19 +265,26 @@ final class CrispASRLibrary {
     /// Decodes `pcm` on the session and returns per-segment text with
     /// centisecond timings (untrimmed text), or nil when the C call failed
     /// or the timing symbols are unbound. Inputs shorter than the encoder
-    /// floor are zero-padded first, mirroring the engine's `decode()`.
+    /// floor are zero-padded first, mirroring the engine's `decode()`;
+    /// returned timings are clamped to the unpadded input duration so the
+    /// padding cannot stretch them.
     func transcribeSegments(
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> [DecodedSegment]? {
         let floor = CrispASREngine.minDecodeSamples
+        let originalCount = pcm.count
         guard pcm.count < floor else {
-            return harvestSegments(session: session, pcm: pcm, languageCode: languageCode)
+            return harvestSegments(
+                session: session, pcm: pcm, languageCode: languageCode,
+                originalCount: originalCount
+            )
         }
         var padded = pcm.withUnsafeBufferPointer { buffer in Array(buffer) }
         padded.append(contentsOf: [Float](repeating: 0, count: floor - padded.count))
         return padded.withUnsafeBufferPointer { buffer in
             harvestSegments(
-                session: session, pcm: Span(_unsafeElements: buffer), languageCode: languageCode
+                session: session, pcm: Span(_unsafeElements: buffer),
+                languageCode: languageCode, originalCount: originalCount
             )
         }
     }
@@ -283,9 +292,13 @@ final class CrispASRLibrary {
     /// One `transcribe_lang` pass harvested into segments. The timing
     /// bindings are checked before the C call runs, so a runtime without
     /// them fails without spending a decode; the result is freed on every
-    /// exit and each segment's text is copied out before that free.
+    /// exit and each segment's text is copied out before that free. Each
+    /// segment's times are clamped to the centisecond duration of the
+    /// `originalCount` unpadded input samples; negative times stay as
+    /// reported so callers still reject invalid timing.
     private func harvestSegments(
-        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String,
+        originalCount: Int
     ) -> [DecodedSegment]? {
         guard let fnResultSegmentT0, let fnResultSegmentT1 else { return nil }
         let result = pcm.withUnsafeBufferPointer { buf -> OpaquePointer? in
@@ -298,12 +311,13 @@ final class CrispASRLibrary {
         let n = fnResultNSegments(result)
         var segments: [DecodedSegment] = []
         segments.reserveCapacity(max(0, Int(n)))
+        let maxCS = CrispASREngine.maxSegmentTimingCS(sampleCount: originalCount)
         for i in 0 ..< max(0, n) {
             let text = fnResultSegmentText(result, i).map { segment in String(cString: segment) } ?? ""
             segments.append(DecodedSegment(
                 text: text,
-                t0cs: Int32(clamping: fnResultSegmentT0(result, i)),
-                t1cs: Int32(clamping: fnResultSegmentT1(result, i))
+                t0cs: min(Int32(clamping: fnResultSegmentT0(result, i)), maxCS),
+                t1cs: min(Int32(clamping: fnResultSegmentT1(result, i)), maxCS)
             ))
         }
         return segments
@@ -334,7 +348,8 @@ final class CrispASRLibrary {
         fnVadFree?(spans)
     }
 
-    /// Frees process-cached models (FireRedVAD). Quit-time only — a session
+    /// Frees process-cached Silero, MarbleNet, and EncDec models; FireRedVAD
+    /// stays resident until the process exits. Quit-time only — a session
     /// teardown must not evict the cache the next session reuses. No-op on
     /// runtimes without the symbol.
     func shutdown() {
