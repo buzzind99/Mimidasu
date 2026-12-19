@@ -44,6 +44,12 @@ extension AppModel {
             guard let self else { return true }
             return translationSettings.key(for: provider) == captured
         }
+        // Live read, not a run-start snapshot: the job re-reads the bound
+        // at each refill gate, so lowering the setting stops new launches
+        // mid-run while airborne work still lands.
+        archiveTranslationJob.concurrencyBound = { [weak self] in
+            self?.translationSettings.archiveConcurrencyLevel.rawValue ?? 1
+        }
     }
 
     // MARK: - Commands
@@ -366,11 +372,24 @@ extension AppModel {
               let progress = archiveTranslationJob.runProgress
         else { return }
         let language = TargetLanguage(code: status.lang)
+        // The job mutates `runProgress` before publishing the event, so
+        // this synchronous read sees the paused state that triggered the
+        // post; only the copy swaps — key, Cancel action, and progress
+        // bar stay identical in both branches.
+        let title: String
+        let body: String
+        if progress.isPausedForRateLimit {
+            title = "Paused — rate limited"
+            body = "Archive translation resumes automatically"
+        } else {
+            title = "Translating to \(language.nativeName)…"
+            body = "\(progress.kind.markerName) · "
+                + "\(processed)/\(ArchivedSessionSummary.sentenceCountText(total))"
+        }
         toasts.post(
             key: ToastKey.archiveTranslation, style: .info,
-            title: "Translating to \(language.nativeName)…",
-            body: "\(progress.kind.markerName) · "
-                + "\(processed)/\(ArchivedSessionSummary.sentenceCountText(total))",
+            title: title,
+            body: body,
             action: ToastCenter.Action(label: "Cancel") { [weak self] in
                 self?.cancelArchiveTranslation()
             },
@@ -394,23 +413,55 @@ extension AppModel {
         } else {
             translated + failedIndexes.count
         }
+        // A run stopped mid-session finishes with sentences it never
+        // attempted; naming them keeps a partial run from reading as a
+        // full success. An empty-scope finish attempted nothing, so it
+        // has no remainder to name.
+        let attempted = translated + failedIndexes.count
+        let remaining = total - attempted
         if failedIndexes.isEmpty {
-            toasts.post(
-                key: ToastKey.archiveTranslation, style: .info,
-                title: "Archive translation finished",
-                body: "Translated \(ArchivedSessionSummary.sentenceCountText(translated)) "
-                    + "to \(language.nativeName)"
-            )
+            if remaining > 0, attempted > 0 {
+                toasts.post(
+                    key: ToastKey.archiveTranslation, style: .info,
+                    title: "Archive translation finished",
+                    body: "\(translated)/\(total) translated to \(language.nativeName)"
+                        + " · \(remaining) not attempted — re-run to continue",
+                    action: continueAction(sessionID: sessionID, lang: lang, lastRun: lastRun)
+                )
+            } else {
+                toasts.post(
+                    key: ToastKey.archiveTranslation, style: .info,
+                    title: "Archive translation finished",
+                    body: "Translated \(ArchivedSessionSummary.sentenceCountText(translated)) "
+                        + "to \(language.nativeName)"
+                )
+            }
         } else {
+            let remainderText = remaining > 0
+                ? " · \(remaining) not attempted — re-run to continue" : ""
             toasts.post(
                 key: ToastKey.archiveTranslation, style: .info,
                 title: "Archive translation finished",
                 body: "\(translated)/\(total) translated to "
-                    + "\(language.nativeName) · \(failedIndexes.count) failed",
+                    + "\(language.nativeName) · \(failedIndexes.count) failed\(remainderText)",
                 action: ToastCenter.Action(label: "Retry failed sentences") { [weak self] in
                     self?.retryFailedArchiveTranslation()
                 }
             )
+        }
+    }
+
+    /// The partial-success summary's resume action: re-enters through the
+    /// missing-scope begin so only the unattempted sentences send. No
+    /// matching run means no captured engine to resume through, so the
+    /// card stays copy-only.
+    private func continueAction(
+        sessionID: Int64, lang: String, lastRun: ArchiveTranslationJob.LastRun?
+    ) -> ToastCenter.Action? {
+        guard let lastRun, lastRun.request.sessionID == sessionID else { return nil }
+        let engine = lastRun.request.engine
+        return ToastCenter.Action(label: "Continue") { [weak self] in
+            self?.beginArchiveTranslation(engine: engine, lang: lang, sessionID: sessionID)
         }
     }
 }

@@ -34,6 +34,10 @@ extension ArchiveTranslationJob {
         let kind: TranslationEngineKind
         let processed: Int
         let total: Int
+        /// True while launches are paused for a provider rate limit: the
+        /// walk still lands airborne results, it just starts nothing new.
+        /// Defaulted so existing constructions keep compiling.
+        var isPausedForRateLimit: Bool = false
     }
 
     /// The last begun run's record: inputs, resolved kind, final counts.

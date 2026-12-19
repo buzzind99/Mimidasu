@@ -8,6 +8,14 @@ enum ConnectionTestResult: Equatable {
     case failure(String)
 }
 
+/// How many sentences a whole-session archive run may have airborne at
+/// once through an LLM provider. The raw values are the persisted
+/// contract: they are what Settings stores and reloads, so they must
+/// never be renumbered.
+enum ArchiveConcurrencyLevel: Int, CaseIterable, Hashable, Sendable {
+    case one = 1, two = 2, four = 4, eight = 8
+}
+
 /// Non-secret translation settings: selected provider, per-provider `hasKey`
 /// flags (with a last-4 hint for the UI), per-provider model overrides, the
 /// compatible-mode cache, and the latest connection-test results. Keys
@@ -68,6 +76,13 @@ final class TranslationSettings {
         didSet { persist(showsRetranslateMarker, forKey: Self.retranslateMarkerKey) }
     }
 
+    /// Airborne-sentence bound for whole-session archive runs only; the
+    /// live Queue and the per-row re-translate lane stay serial. Shipped
+    /// default four; an absent or invalid stored value loads four.
+    var archiveConcurrencyLevel: ArchiveConcurrencyLevel {
+        didSet { persist(archiveConcurrencyLevel.rawValue, forKey: Self.archiveConcurrencyKey) }
+    }
+
     /// Observed so views update on `removeKey`/`setTestResult`; dictionary
     /// assignment routes through the property setter, firing observation.
     private(set) var hasKey: [TranslationProvider: Bool]
@@ -83,6 +98,7 @@ final class TranslationSettings {
     private static let targetLanguageKey = "translation.targetLanguage"
     private static let retranslateEngineKey = "translation.retranslateEngine"
     private static let retranslateMarkerKey = "translation.retranslateMarker"
+    private static let archiveConcurrencyKey = "translation.archiveConcurrency"
     /// The one per-provider defaults-key template: every per-provider
     /// field persists under `translation.<kind>.<providerRawValue>`. The
     /// kind strings are the persisted-key contract and must not change.
@@ -99,6 +115,10 @@ final class TranslationSettings {
     }
 
     private func persist(_ value: Bool, forKey key: String) {
+        defaults.set(value, forKey: key)
+    }
+
+    private func persist(_ value: Int, forKey key: String) {
         defaults.set(value, forKey: key)
     }
 
@@ -137,6 +157,8 @@ final class TranslationSettings {
         retranslateEngine = defaults.string(forKey: Self.retranslateEngineKey)
             .flatMap(RetranslateEngine.init(rawValue:)) ?? .session
         showsRetranslateMarker = (defaults.object(forKey: Self.retranslateMarkerKey) as? Bool) ?? true
+        archiveConcurrencyLevel = (defaults.object(forKey: Self.archiveConcurrencyKey) as? Int)
+            .flatMap(ArchiveConcurrencyLevel.init(rawValue:)) ?? .four
 
         var hasKey: [TranslationProvider: Bool] = [:]
         var keyHints: [TranslationProvider: String] = [:]

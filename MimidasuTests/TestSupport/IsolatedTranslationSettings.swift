@@ -14,5 +14,8 @@ func isolatedTranslationSettings(suite: String) -> TranslationSettings {
     let defaults = UserDefaults(suiteName: "\(suite).\(UUID().uuidString)")!
     let settings = TranslationSettings(defaults: defaults, keys: InMemoryKeyStore())
     settings.select(.apple)
+    // Pin archive runs serial: AppModel suites assert recorded engine
+    // batch order, which pooled launches would make scheduling-dependent.
+    settings.archiveConcurrencyLevel = .one
     return settings
 }

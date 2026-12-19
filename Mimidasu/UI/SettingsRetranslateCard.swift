@@ -43,6 +43,8 @@ struct SettingsRetranslateCard: View {
                 .foregroundStyle(Palette.mutedText)
             settingsDivider()
             markerToggle
+            settingsDivider()
+            archiveConcurrencySection
         }
         .padding(16)
         .cardSurface(shadow: Palette.cardShadow)
@@ -57,6 +59,35 @@ struct SettingsRetranslateCard: View {
         }
         .toggleStyle(AccentCheckboxStyle())
         .settingsLinkCursor()
+    }
+
+    /// Whole-session archive-run concurrency: segmented bound over the
+    /// persisted levels, with the scope caption spelling out which runs
+    /// it never touches.
+    private var archiveConcurrencySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Archive bulk translation")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Palette.secondaryText)
+            Picker(
+                "Archive translation concurrency",
+                selection: $settings.archiveConcurrencyLevel
+            ) {
+                ForEach(ArchiveConcurrencyLevel.allCases, id: \.self) { level in
+                    Text("\(level.rawValue)")
+                        .tag(level)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Archive translation concurrency")
+            Text("Applies to whole-session archive runs only — not the per-row re-translate button or live sessions. "
+                + "Apple, Google and DeepL runs always stay one at a time, as does \"1\". "
+                + "Lowering takes effect immediately (new launches stop, airborne work still lands); raising applies next run.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.mutedText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: - Selection card
