@@ -1,0 +1,15 @@
+# Coverage waivers for the changed-line gate in scripts/test.sh.
+# One entry per line:
+#   path:lines R-id reason YYYY-MM-DD
+#   path    repo-relative path under Mimidasu/
+#   lines   one line or comma-separated ranges, e.g. 120-135,140
+#   R-id    risk-register id justifying the uncovered line (R1-R24)
+#   reason  why no unit test can cover the line
+#   expiry  YYYY-MM-DD. An expired or malformed entry FAILS the run:
+#           renew with a fresh R-id + reason, or delete the entry.
+#           The date is valid through the expiry day itself. The ≤90-day
+#           window is author convention (only expiry < today is enforced).
+#           A missing or unreadable waivers file also FAILS the run.
+# Blank lines and lines starting with # are ignored. Risk-file lines
+# (see RISK_PATTERNS in scripts/test.sh) need a waiver to stay uncovered;
+# a waived line still counts as uncovered in the 85% overall figure.
