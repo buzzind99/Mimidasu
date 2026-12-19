@@ -4,7 +4,7 @@ import Testing
 
 /// Tests `GoogleTranslateEngine` against a scripted transport: request shape,
 /// response parsing, error mapping, and HTML-entity unescaping. No network.
-@Suite("GoogleTranslateEngine")
+@Suite("GoogleTranslateEngine", Tier2Trait())
 struct GoogleTranslateEngineTests {
 
     // MARK: - Helpers

@@ -11,7 +11,7 @@ import Testing
 /// base label follows the *attached* engine, not the picker, so the row never
 /// names an engine that is not running.
 @MainActor
-@Suite("Translation settings — engine description")
+@Suite("Translation settings — engine description", Tier2Trait())
 struct TranslationSettingsDescriptionTests {
 
     private func makeSUT() throws -> TranslationSettings {

@@ -11,7 +11,7 @@ import Testing
 /// Every wait is bounded by `pollUntil(timeout:)`, so a lost delivery fails
 /// on the named expectation instead of stalling the suite.
 @MainActor
-@Suite("TranslationQueue fallback ladder")
+@Suite("TranslationQueue fallback ladder", Tier2Trait())
 struct TranslationQueueFallbackTests {
 
     // MARK: - Fixtures

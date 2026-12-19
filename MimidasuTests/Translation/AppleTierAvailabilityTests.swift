@@ -9,7 +9,7 @@ import Translation
 /// the strategy application, and the sequence that drops superseded probe
 /// landings.
 @MainActor
-@Suite("Apple tier availability")
+@Suite("Apple tier availability", Tier2Trait())
 struct AppleTierAvailabilityTests {
 
     private let pair = "fr"
@@ -326,7 +326,7 @@ struct AppleTierAvailabilityTests {
 /// landing/timeout/cancellation outcomes, pair scoping, and the
 /// lane-generation cancel.
 @MainActor
-@Suite("Apple tier availability waits")
+@Suite("Apple tier availability waits", Tier2Trait())
 struct AppleTierAvailabilityWaitTests {
 
     private let pair = "fr"

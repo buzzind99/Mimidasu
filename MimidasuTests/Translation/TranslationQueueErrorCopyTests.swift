@@ -8,7 +8,7 @@ import Testing
 /// Translation-framework path, and the unknown-error fallback. Split from
 /// `TranslationQueueTests` to keep both type bodies small.
 @MainActor
-@Suite("TranslationQueue error copy")
+@Suite("TranslationQueue error copy", Tier2Trait())
 struct TranslationQueueErrorCopyTests {
 
     // MARK: - Helpers

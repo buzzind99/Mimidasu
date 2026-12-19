@@ -5,7 +5,7 @@ import Testing
 /// Tests `TranslationConnectionTester` against scripted transports. Every
 /// probe captures the request it issues, so both the request shape and the
 /// zero-retry ladder wiring are asserted, not just the outcome.
-@Suite("TranslationConnectionTester")
+@Suite("TranslationConnectionTester", Tier2Trait())
 struct TranslationConnectionTesterTests {
 
     // MARK: - Helpers

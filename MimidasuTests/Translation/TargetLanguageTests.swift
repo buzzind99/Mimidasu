@@ -6,7 +6,7 @@ import Testing
 /// absent), the per-engine code mappings (Google's Chinese variants, DeepL's
 /// uppercase catalog), the unknown-code fallback, and the code-only Codable
 /// payload.
-@Suite("TargetLanguage")
+@Suite("TargetLanguage", Tier2Trait())
 struct TargetLanguageTests {
 
     // MARK: - Catalog integrity

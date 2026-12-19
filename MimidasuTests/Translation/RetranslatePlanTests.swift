@@ -379,7 +379,7 @@ private let markerCases: [RetranslateProvenanceCase] = [
 // MARK: - Suite
 
 @MainActor
-@Suite("RetranslatePlanTests")
+@Suite("RetranslatePlanTests", Tier2Trait())
 struct RetranslatePlanTests {
 
     @Test("routes a retry from the tier-degraded selection", arguments: retranslateRetranslateRouteCases)

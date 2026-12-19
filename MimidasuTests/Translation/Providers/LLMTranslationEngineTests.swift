@@ -6,7 +6,7 @@ import Testing
 /// one request per sentence, request shape, target prompt wiring, lenient
 /// reply parsing, error mapping, the transient retry ladder, and the fast-mode
 /// downgrade memory. No network.
-@Suite("LLMTranslationEngine")
+@Suite("LLMTranslationEngine", Tier2Trait())
 struct LLMTranslationEngineTests {
 
     // MARK: - Helpers

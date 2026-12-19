@@ -11,7 +11,7 @@ import Testing
 /// dropped — its sentences belong to a discarded transcript. The shared
 /// doubles keep the suite hermetic.
 @MainActor
-@Suite("TranslationQueue stale runs")
+@Suite("TranslationQueue stale runs", Tier2Trait())
 struct TranslationQueueStaleRunTests {
 
     // MARK: - Fixtures

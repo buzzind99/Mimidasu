@@ -7,7 +7,7 @@ import Testing
 /// regional variants normalized and deduped, unknown codes dropped, the
 /// catalog sorted alphabetically by display name.
 @MainActor
-@Suite("AppleTranslationAvailability")
+@Suite("AppleTranslationAvailability", Tier2Trait())
 struct AppleTranslationAvailabilityTests {
 
     // MARK: - Helpers

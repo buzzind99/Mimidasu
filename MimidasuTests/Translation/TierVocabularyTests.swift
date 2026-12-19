@@ -47,7 +47,7 @@ private let engineSurfaceNames: [EngineSurface] = [
 /// guarantee that the engine kinds and the re-translate selections read the
 /// same table instead of keeping parallel copies of it.
 @MainActor
-@Suite("Translation tier vocabulary")
+@Suite("Translation tier vocabulary", Tier2Trait())
 struct TierVocabularyTests {
 
     // MARK: - The canonical table

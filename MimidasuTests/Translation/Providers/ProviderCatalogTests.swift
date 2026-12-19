@@ -5,7 +5,7 @@ import Testing
 /// Tests the one provider catalog: the single row per provider, the facts
 /// derived from it, and — for chat-model providers — the endpoint, default
 /// model, wire protocol, and fast-mode dialect each one pins.
-@Suite("ProviderCatalog")
+@Suite("ProviderCatalog", Tier2Trait())
 struct ProviderCatalogTests {
 
     private struct ExpectedEndpoint {

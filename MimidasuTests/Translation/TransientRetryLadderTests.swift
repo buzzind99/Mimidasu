@@ -5,7 +5,7 @@ import Testing
 /// Tests the shared transient-retry ladder: attempt counts, backoff
 /// selection (including `Retry-After`), progress reporting, and the
 /// non-transient fast path. Sleeps are injected no-ops.
-@Suite("TransientRetryLadder")
+@Suite("TransientRetryLadder", Tier1Trait())
 struct TransientRetryLadderTests {
 
     /// Locked counters for `@Sendable` closures.
@@ -77,7 +77,7 @@ struct TransientRetryLadderTests {
         #expect(thrown == .network)
     }
 
-    @Test("non-transient errors throw immediately without retries")
+    @Test("non-transient errors throw immediately without retries", Tier0Trait())
     func nonTransientFailsFast() async {
         let log = Log()
         let ladder = makeLadder(log: log)
@@ -286,7 +286,7 @@ extension TransientRetryLadderTests {
         #expect(log.delays == [.zero])
     }
 
-    @Test("zero jitter records Retry-After exactly")
+    @Test("zero jitter records Retry-After exactly", Tier0Trait())
     func zeroJitterRetryAfterRecordsExactValue() async throws {
         let log = Log()
         let ladder = TransientRetryLadder(

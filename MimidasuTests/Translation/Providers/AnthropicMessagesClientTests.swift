@@ -5,7 +5,7 @@ import Testing
 /// Tests `AnthropicMessagesClient` against a scripted transport: native
 /// Messages request shape, response text extraction, error mapping, the
 /// compatible fallback, and the transient retry ladder. No network.
-@Suite("AnthropicMessagesClient")
+@Suite("AnthropicMessagesClient", Tier2Trait())
 struct AnthropicMessagesClientTests {
 
     // MARK: - Helpers

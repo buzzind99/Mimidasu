@@ -5,7 +5,7 @@ import Testing
 /// carries, the one latch derivation the sidebar and Settings share
 /// (`isAppleFallbackLatched`), and the value semantics that make a whole
 /// snapshot comparable.
-@Suite("TranslationRuntime")
+@Suite("TranslationRuntime", Tier2Trait())
 struct TranslationRuntimeTests {
 
     @Test("a fresh runtime starts on Apple, idle, and unlatched")

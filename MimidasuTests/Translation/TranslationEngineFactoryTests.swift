@@ -4,7 +4,7 @@ import Testing
 
 /// Verifies the single engine-construction path routes every LLM provider to
 /// its catalog endpoint, auth style, default model, and envelope type.
-@Suite("TranslationEngineFactory")
+@Suite("TranslationEngineFactory", Tier2Trait())
 struct TranslationEngineFactoryTests {
     @Test("every LLM provider compiles to its catalog client and default model")
     func llmProvidersUseCatalogDefaults() async throws {

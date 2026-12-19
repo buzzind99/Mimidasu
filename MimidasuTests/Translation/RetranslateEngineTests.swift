@@ -6,7 +6,7 @@ import Testing
 /// selection↔provider mapping, the canonical kind mapping, the marker
 /// names, and the raw values that are load-bearing (persisted selection and
 /// JSON export).
-@Suite("Retranslate engine identity")
+@Suite("Retranslate engine identity", Tier2Trait())
 struct RetranslateEngineTests {
 
     @Test("raw values are stable — they are the persisted selection and the JSON export")

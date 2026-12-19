@@ -5,7 +5,7 @@ import Testing
 
 /// Covers the engine's compatible-mode memory: the one-time persistence hook
 /// and the terminal-configuration shortcut.
-@Suite("LLMTranslationEngine state")
+@Suite("LLMTranslationEngine state", Tier2Trait())
 struct LLMTranslationEngineStateTests {
     @Test("a successful downgrade is reported to the owner once")
     func downgradeReportedOnce() async throws {

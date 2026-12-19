@@ -4,7 +4,7 @@ import Testing
 
 /// Tests `DeepLEngine` against a scripted transport: tier auto-detection,
 /// request shape, response parsing, and error mapping. No network.
-@Suite("DeepLEngine")
+@Suite("DeepLEngine", Tier2Trait())
 struct DeepLEngineTests {
 
     // MARK: - Helpers

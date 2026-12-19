@@ -4,7 +4,7 @@ import Testing
 /// Tests the reasoning-field policy for chat-model providers: each
 /// provider's default posture, the per-family model overrides, and the
 /// compatible fallback that strips reasoning fields from a request.
-@Suite("LLMReasoningOptions")
+@Suite("LLMReasoningOptions", Tier2Trait())
 struct LLMReasoningOptionsTests {
 
     private struct AnthropicExpectation {

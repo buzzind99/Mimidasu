@@ -10,7 +10,7 @@ import Testing
 /// `resetForNewSession()` drops a backlog the retry guard would otherwise
 /// inherit across a session. The shared doubles keep the suite hermetic.
 @MainActor
-@Suite("TranslationQueue retranslate")
+@Suite("TranslationQueue retranslate", Tier2Trait())
 struct TranslationQueueRetranslateTests {
 
     // MARK: - Fixtures

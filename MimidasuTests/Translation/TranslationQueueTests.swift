@@ -13,7 +13,7 @@ import Testing
 /// scope exits un-confirmed and the confirmation records the issue instead
 /// of hanging.
 @MainActor
-@Suite("TranslationQueue")
+@Suite("TranslationQueue", Tier2Trait())
 struct TranslationQueueTests {
 
     // MARK: - Fixtures

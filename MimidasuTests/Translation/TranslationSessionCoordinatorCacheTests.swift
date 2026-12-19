@@ -6,7 +6,7 @@ import Testing
 /// Covers the coordinator's compatible-mode persistence: a live downgrade is
 /// cached for future engines, and a fast-mode probe clears a stale entry.
 @MainActor
-@Suite("TranslationSessionCoordinator cache")
+@Suite("TranslationSessionCoordinator cache", Tier2Trait())
 struct TranslationSessionCoordinatorCacheTests {
     @Test("a live downgrade is persisted for the effective model")
     func liveDowngradePersists() async throws {

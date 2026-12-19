@@ -7,7 +7,7 @@ import Testing
 /// hand-over's ready/timeout/cancellation outcomes, and the teardown that
 /// rebuilds armed configs and drops their engines.
 @MainActor
-@Suite("RetranslateAppleSessions")
+@Suite("RetranslateAppleSessions", Tier2Trait())
 struct RetranslateAppleSessionsTests {
 
     private func makeSUT() -> RetranslateAppleSessions {

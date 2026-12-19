@@ -8,7 +8,7 @@ import Testing
 /// snapshot, while a hand-over whose config the authority no longer owns
 /// (an external engine is attached) is refused without side effects.
 @MainActor
-@Suite("TranslationSessionCoordinator hand-over")
+@Suite("TranslationSessionCoordinator hand-over", Tier2Trait())
 struct TranslationSessionHandOverTests {
 
     /// The cancel-await pattern the worker tests rely on: cancelling the

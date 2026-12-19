@@ -4,7 +4,7 @@ import Testing
 
 /// Tests `HTTPTranslationTransport` through the injectable `perform`
 /// closure — no network, fully parallel-safe.
-@Suite("HTTPTranslationTransport")
+@Suite("HTTPTranslationTransport", Tier1Trait())
 struct HTTPTranslationTransportTests {
 
     // MARK: - Helpers
@@ -27,7 +27,7 @@ struct HTTPTranslationTransportTests {
 
     // MARK: - HTTPS enforcement
 
-    @Test("plain-HTTP requests are rejected as network errors")
+    @Test("plain-HTTP requests are rejected as network errors", Tier0Trait())
     func plainHTTPRejected() async throws {
         let transport = makeTransport { _ in (Data(), Self.okResponse()) }
         var request = try URLRequest(url: #require(URL(string: "http://provider.test/translate")))
@@ -125,7 +125,7 @@ struct HTTPTranslationTransportTests {
 
 /// Drives the production `perform` closure (a real `URLSession`) with a
 /// stubbed `URLProtocol` injected through the configuration — no network.
-@Suite("HTTPTranslationTransport default session")
+@Suite("HTTPTranslationTransport default session", Tier2Trait())
 struct HTTPTranslationTransportSessionTests {
 
     /// Returns a 200 with a fixed body for every request, without a network.

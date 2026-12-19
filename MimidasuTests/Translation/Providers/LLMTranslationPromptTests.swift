@@ -3,7 +3,7 @@ import Testing
 
 /// Covers the shared LLM reply parser's wrapper handling: fences, quotes,
 /// language tags, and empty replies.
-@Suite("LLMTranslationPrompt")
+@Suite("LLMTranslationPrompt", Tier2Trait())
 struct LLMTranslationPromptTests {
     @Test("strips a fenced block")
     func stripsFence() throws {

@@ -6,7 +6,7 @@ import Testing
 /// Tests `TranslationSettings` with an isolated `UserDefaults` suite and an
 /// in-memory key store, so parallel tests never share state.
 @MainActor
-@Suite("TranslationSettings")
+@Suite("TranslationSettings", Tier1Trait())
 struct TranslationSettingsTests {
 
     // MARK: - Helpers
@@ -133,7 +133,7 @@ struct TranslationSettingsTests {
         #expect(!settings.isConfigured(for: .google))
     }
 
-    @Test("removing the selected provider's key falls back to Apple")
+    @Test("removing the selected provider's key falls back to Apple", Tier0Trait())
     func removingSelectedProviderKeyFallsBackToApple() throws {
         let (settings, _) = try makeSUT()
         try settings.saveKey("sk-google-9999", for: .google)
@@ -158,7 +158,7 @@ struct TranslationSettingsTests {
         #expect(settings.selectedProvider == .google)
     }
 
-    @Test("a stored hasKey flag without a backing key degrades to no key")
+    @Test("a stored hasKey flag without a backing key degrades to no key", Tier0Trait())
     func staleFlagWithoutKeyDegrades() throws {
         let (first, defaults) = try makeSUT()
         try first.saveKey("sk-google", for: .google)
