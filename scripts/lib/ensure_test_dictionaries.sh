@@ -13,6 +13,9 @@
 #      builds resolve, decompressing through the same dylib FFI the app
 #      uses. Without the seed the first test run would race the test host
 #      app's background first-launch prepare.
+#
+# A stamp (build/.dictionaries.stamp) lets repeat runs exit early when the
+# inputs are unchanged and the gloss probe still passes (see below).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -34,6 +37,45 @@ FTS_TABLE_NAME=$(python3 -c 'import re, sys; print(re.search(r"^[ \t]*static let
 # ARTIFACT_TAG); tests resolve the prepared DB by JMDictPin.preparedFileName.
 ARTIFACT_TAG="${PIN_TAG}.${PIN_BUILD}"
 JMDICT_ZST="local/dictionaries/jmdict-${ARTIFACT_TAG}.sqlite.zst"
+PREPARED_JM="${PREPARED}/jmdict-${ARTIFACT_TAG}.sqlite"
+
+# Stamp fast path: when every input is byte-identical to the last full pass
+# and the seeded outputs exist, skip the builds/probes/seeding. The stamp is
+# written only at the end of a successful full pass below, so any mismatch
+# or missing output falls through to the full ensure. The fast path still
+# re-runs the gloss probe below, so a corrupted prepared database falls
+# through too (ipadic.dic corruption is not probed here; it fails loudly in
+# the tokenizer tests rather than silently). Deleting
+# build/.dictionaries.stamp forces a full re-ensure.
+DICT_STAMP="build/.dictionaries.stamp"
+dict_fingerprint() {
+  shasum -a 256 "$PIN_SWIFT" "$FTS_SWIFT" "$DYLIB" "$MODEL_ZST" "$JMDICT_ZST" \
+    | shasum -a 256 | awk '{print $1}'
+}
+# Gloss-index probe, factored out so the fast path can re-verify the
+# prepared database instead of trusting that a nonempty file is intact.
+# Design notes live with the call site in the full pass below; the WHERE
+# clause here is kept byte-identical to scripts/build_dictionary.sh, as it
+# was when this logic sat inline there.
+gloss_probe_ok() {
+  local probe answers
+  probe="$(sqlite3 "${PREPARED_JM}" "SELECT substr(gloss, 1, 3) FROM senses
+  WHERE gloss <> '' AND substr(gloss, 1, 3) NOT GLOB '*[\"'']*'
+    AND length(substr(gloss, 1, 3)) = 3
+    AND instr(substr(gloss, 1, 3), ' ') = 0
+    AND instr(substr(gloss, 1, 3), char(10)) = 0
+    AND instr(substr(gloss, 1, 3), char(13)) = 0
+  LIMIT 1;" 2>/dev/null || true)"
+  answers="$(sqlite3 "${PREPARED_JM}" "SELECT count(*) FROM ${FTS_TABLE_NAME} WHERE ${FTS_TABLE_NAME} MATCH '\"${probe}\"';" 2>/dev/null || true)"
+  [[ -n "${probe}" && -n "${answers}" && "${answers}" != "0" ]]
+}
+if [[ -f "$DYLIB" && -f "$MODEL_ZST" && -f "$JMDICT_ZST" \
+      && -s "$PREPARED/ipadic.dic" && -s "$PREPARED/jmdict-${ARTIFACT_TAG}.sqlite" \
+      && -f "$DICT_STAMP" ]]; then
+  if [[ "$(cat "$DICT_STAMP")" == "$(dict_fingerprint)" ]] && gloss_probe_ok; then
+    exit 0
+  fi
+fi
 
 if [[ ! -f "$DYLIB" || ! -f "$MODEL_ZST" ]]; then
   echo "  building dictionary runtime + model (scripts/build_tokenizer.sh)"
@@ -48,7 +90,9 @@ fi
 # exact call path the app's first-launch prepare uses (dictionary_prepare).
 seed() {
   local zst="$1" out="$2"
-  if [[ -f "$out" ]]; then return 0; fi
+  # Re-seed when the .zst was rebuilt (newer than the output), so a refreshed
+  # artifact cannot leave stale prepared data behind the stamp.
+  if [[ -f "$out" && ! "$zst" -nt "$out" ]]; then return 0; fi
   mkdir -p "$PREPARED"
   echo "  seeding $out"
   swift - "$DYLIB" "$zst" "$out" <<'SEED'
@@ -82,7 +126,6 @@ seed "$JMDICT_ZST" "$PREPARED/jmdict-${ARTIFACT_TAG}.sqlite"
 # with zero rows. So it is copied from the dev artifact instead, which
 # build_dictionary.sh has already indexed.
 DEV_DB="${BUILD_DIR}/jmdict-${ARTIFACT_TAG}.dev.sqlite"
-PREPARED_JM="${PREPARED}/jmdict-${ARTIFACT_TAG}.sqlite"
 # `-s`, not `-f`: a 0-byte artifact (an interrupted copy in build_dictionary.sh)
 # must not pass the gate, or the probe below fails on it and the copy at the
 # end replaces a good prepared database with an empty file.
@@ -113,17 +156,12 @@ if [[ -s "${DEV_DB}" ]]; then
   # and under `set -e` an unchecked substitution would kill this script before
   # the copy below ever runs.
   #
+  # gloss_probe_ok above is this probe as a function, shared with the stamp
+  # fast path; the notes above describe the queries it runs.
+  #
   # This WHERE clause is kept byte-identical to the one in
   # scripts/build_dictionary.sh.
-  PROBE="$(sqlite3 "${PREPARED_JM}" "SELECT substr(gloss, 1, 3) FROM senses
-  WHERE gloss <> '' AND substr(gloss, 1, 3) NOT GLOB '*[\"'']*'
-    AND length(substr(gloss, 1, 3)) = 3
-    AND instr(substr(gloss, 1, 3), ' ') = 0
-    AND instr(substr(gloss, 1, 3), char(10)) = 0
-    AND instr(substr(gloss, 1, 3), char(13)) = 0
-  LIMIT 1;" 2>/dev/null || true)"
-  ANSWERS="$(sqlite3 "${PREPARED_JM}" "SELECT count(*) FROM ${FTS_TABLE_NAME} WHERE ${FTS_TABLE_NAME} MATCH '\"${PROBE}\"';" 2>/dev/null || true)"
-  if [[ -z "${PROBE}" || "${ANSWERS}" == "0" || -z "${ANSWERS}" ]]; then
+  if ! gloss_probe_ok; then
     echo "  indexing $PREPARED_JM"
     cp "${DEV_DB}" "${PREPARED_JM}"
   fi
@@ -131,3 +169,7 @@ else
   echo "ERROR: ${DEV_DB} is missing or empty; run scripts/build_dictionary.sh" >&2
   exit 1
 fi
+
+# Full pass succeeded: record the fingerprint for the fast path above.
+mkdir -p build
+print -r -- "$(dict_fingerprint)" > "$DICT_STAMP"
