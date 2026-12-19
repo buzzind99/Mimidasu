@@ -95,94 +95,78 @@ struct TranslationConnectionTesterTests {
         #expect(decoded.targetLang == wireTarget)
     }
 
-    @Test("OpenRouter probes a chat-completions translation with its catalog default model")
-    func openRouterTranslationProbe() async throws {
+    /// Whether a chat-probe row asserts the gateway session header.
+    enum SessionHeaderExpectation {
+        case unchecked
+        case prefixed
+        case absent
+    }
+
+    /// One chat-probe row; a nil endpoint derives from the catalog in the body.
+    struct ChatProbeRow: Sendable {
+        let provider: TranslationProvider
+        let key: String
+        let model: String
+        let endpoint: URL?
+        let expectedModel: String
+        let sessionHeader: SessionHeaderExpectation
+    }
+
+    @Test("chat providers probe with a bearer key and their wire model", arguments: [
+        ChatProbeRow(
+            provider: .openrouter, key: "or-key", model: "", endpoint: Self.openRouterEndpoint,
+            expectedModel: "tencent/hy-mt2-30b-a3b", sessionHeader: .unchecked
+        ),
+        ChatProbeRow(
+            provider: .openai, key: "oa-key", model: "gpt-6-luna-2026",
+            endpoint: Self.openAIEndpoint, expectedModel: "gpt-6-luna-2026",
+            sessionHeader: .unchecked
+        ),
+        ChatProbeRow(
+            provider: .opencodeGo, key: "go-key", model: "", endpoint: nil,
+            expectedModel: "deepseek-v4.1-flash", sessionHeader: .prefixed
+        ),
+        ChatProbeRow(
+            provider: .opencodeConsole, key: "console-key", model: "",
+            endpoint: Self.opencodeConsoleEndpoint, expectedModel: "deepseek-v4.1-flash",
+            sessionHeader: .absent
+        )
+    ])
+    func chatProbe(row: ChatProbeRow) async throws {
+        let expectedEndpoint: URL = if let endpoint = row.endpoint {
+            endpoint
+        } else {
+            try #require(
+                ProviderCatalog.spec(for: row.provider).llm?.endpoint
+            )
+        }
         let script = ScriptedRequestRecorder(handler: { _ in
-            (Self.chatReply, Self.httpResponse(Self.openRouterEndpoint, 200))
+            (Self.chatReply, Self.httpResponse(expectedEndpoint, 200))
         })
         let transport = makeTransport(script)
 
         let compatibleMode = try await TranslationConnectionTester.test(
-            provider: .openrouter, key: "or-key", transport: transport
+            provider: row.provider, key: row.key, model: row.model, transport: transport
         )
 
         #expect(compatibleMode == false)
         let request = try #require(script.requests.first)
         #expect(request.httpMethod == "POST")
-        #expect(request.url == Self.openRouterEndpoint)
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer or-key")
+        #expect(request.url == expectedEndpoint)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(row.key)")
+        switch row.sessionHeader {
+        case .unchecked:
+            break
+        case .prefixed:
+            #expect(
+                request.value(forHTTPHeaderField: "x-opencode-session")?
+                    .hasPrefix("ses_") == true
+            )
+        case .absent:
+            #expect(request.value(forHTTPHeaderField: "x-opencode-session") == nil)
+        }
         let body = try JSONDecoder().decode(ChatProbeBody.self, from: #require(script.bodies.first))
-        #expect(body.model == "tencent/hy-mt2-30b-a3b")
-        #expect(script.requestCount == 1)
-    }
-
-    @Test("OpenAI probes with a bearer key and the explicit model")
-    func openAIProbe() async throws {
-        let script = ScriptedRequestRecorder(handler: { _ in
-            (Self.chatReply, Self.httpResponse(Self.openAIEndpoint, 200))
-        })
-        let transport = makeTransport(script)
-
-        let compatibleMode = try await TranslationConnectionTester.test(
-            provider: .openai, key: "oa-key", model: "gpt-6-luna-2026", transport: transport
-        )
-
-        #expect(compatibleMode == false)
-        let request = try #require(script.requests.first)
-        #expect(request.httpMethod == "POST")
-        #expect(request.url == Self.openAIEndpoint)
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer oa-key")
-        let body = try JSONDecoder().decode(ChatProbeBody.self, from: #require(script.bodies.first))
-        #expect(body.model == "gpt-6-luna-2026")
-        #expect(script.requestCount == 1)
-    }
-
-    @Test("OpenCode Go probes with the session header and its catalog default model")
-    func opencodeGoProbe() async throws {
-        let endpoint = try #require(
-            ProviderCatalog.spec(for: .opencodeGo).llm?.endpoint
-        )
-        let script = ScriptedRequestRecorder(handler: { _ in
-            (Self.chatReply, Self.httpResponse(endpoint, 200))
-        })
-        let transport = makeTransport(script)
-
-        let compatibleMode = try await TranslationConnectionTester.test(
-            provider: .opencodeGo, key: "go-key", transport: transport
-        )
-
-        #expect(compatibleMode == false)
-        let request = try #require(script.requests.first)
-        #expect(request.url == endpoint)
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer go-key")
-        #expect(
-            request.value(forHTTPHeaderField: "x-opencode-session")?
-                .hasPrefix("ses_") == true
-        )
-        let body = try JSONDecoder().decode(ChatProbeBody.self, from: #require(script.bodies.first))
-        #expect(body.model == "deepseek-v4.1-flash")
-        #expect(script.requestCount == 1)
-    }
-
-    @Test("OpenCode Console probes without a session header and its catalog default model")
-    func opencodeConsoleProbe() async throws {
-        let script = ScriptedRequestRecorder(handler: { _ in
-            (Self.chatReply, Self.httpResponse(Self.opencodeConsoleEndpoint, 200))
-        })
-        let transport = makeTransport(script)
-
-        let compatibleMode = try await TranslationConnectionTester.test(
-            provider: .opencodeConsole, key: "console-key", transport: transport
-        )
-
-        #expect(compatibleMode == false)
-        let request = try #require(script.requests.first)
-        #expect(request.httpMethod == "POST")
-        #expect(request.url == Self.opencodeConsoleEndpoint)
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer console-key")
-        #expect(request.value(forHTTPHeaderField: "x-opencode-session") == nil)
-        let body = try JSONDecoder().decode(ChatProbeBody.self, from: #require(script.bodies.first))
-        #expect(body.model == "deepseek-v4.1-flash")
+        #expect(body.model == row.expectedModel)
         #expect(script.requestCount == 1)
     }
 

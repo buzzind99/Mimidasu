@@ -145,4 +145,9 @@ struct TierVocabularyTests {
         #expect(surface.kind.markerName == surface.name)
         #expect(surface.selection.displayName == surface.name)
     }
+
+    @Test("the session selection names itself for the picker")
+    func sessionSelectionNamesItself() {
+        #expect(RetranslateEngine.session.displayName == "Session engine")
+    }
 }

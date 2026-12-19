@@ -15,46 +15,6 @@ struct LLMTranslationEngineTests {
     private static let apiKey = "openrouter-key-1234"
     private static let endpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
 
-    private struct FakeResponse: Encodable {
-        let choices: [FakeChoice]
-    }
-
-    private struct FakeChoice: Encodable {
-        let message: FakeMessage
-    }
-
-    private struct FakeMessage: Encodable {
-        let content: String
-    }
-
-    private static func httpResponse(_ status: Int) -> HTTPURLResponse {
-        HTTPURLResponse(
-            url: endpoint, statusCode: status, httpVersion: nil, headerFields: nil
-        )!
-    }
-
-    private static func okContent(
-        _ content: String
-    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
-        { _ in
-            let body = FakeResponse(
-                choices: [FakeChoice(message: FakeMessage(content: content))]
-            )
-            return try (JSONEncoder().encode(body), httpResponse(200))
-        }
-    }
-
-    private static func status(
-        _ code: Int
-    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
-        { _ in (Data(), httpResponse(code)) }
-    }
-
-    private static func decodedBody(_ data: Data?) throws -> RequestBody {
-        let data = try #require(data)
-        return try JSONDecoder().decode(RequestBody.self, from: data)
-    }
-
     private func makeTransport(script: ScriptedRequestRecorder) -> HTTPTranslationTransport {
         script.transport()
     }
@@ -116,7 +76,7 @@ struct LLMTranslationEngineTests {
 
     @Test("sends one chat-completions POST per sentence with the bearer key and model verbatim")
     func requestShape() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint))
         let engine = try makeEngine(script: script, model: "test/custom-model")
 
         _ = try await engine.translate(["こんにちは"])
@@ -133,7 +93,7 @@ struct LLMTranslationEngineTests {
             request.value(forHTTPHeaderField: "x-opencode-session") == nil,
             "only the Go gateway declares a session header"
         )
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.model == "test/custom-model")
         #expect(
             body.messages == LLMTranslationPrompt.messages(for: "こんにちは")
@@ -141,23 +101,9 @@ struct LLMTranslationEngineTests {
         #expect(script.requestCount == 1)
     }
 
-    @Test("an empty model string falls back to the default model")
-    func emptyModelFallsBackToDefault() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
-        let engine = try makeFactoryEngine(script: script, model: "")
-
-        _ = try await engine.translate(["こんにちは"])
-
-        let defaultModel = try #require(
-            ProviderCatalog.spec(for: .openrouter).llm?.defaultModel
-        )
-        let body = try Self.decodedBody(script.bodies.first)
-        #expect(body.model == defaultModel)
-    }
-
     @Test("the Go gateway request carries the required session header")
     func gatewaySessionHeader() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint))
         let engine = try makeFactoryEngine(
             script: script, model: "", provider: .opencodeGo
         )
@@ -187,7 +133,7 @@ struct LLMTranslationEngineTests {
 
     @Test("the system prompt names the selected target and keeps the ASR caveat")
     func promptNamesTargetLanguage() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hola"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hola", url: Self.endpoint))
         let target = TargetLanguage(code: "es")
         let engine = try makeEngine(
             script: script, model: "test/model", target: target
@@ -195,7 +141,7 @@ struct LLMTranslationEngineTests {
 
         _ = try await engine.translate(["こんにちは"])
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(
             body.messages == LLMTranslationPrompt.messages(
                 for: "こんにちは", target: target
@@ -220,7 +166,7 @@ struct LLMTranslationEngineTests {
     @Test("multiple texts issue one request per sentence, order preserved")
     func multiTextIssuesOneRequestPerSentence() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
-            try Self.okContent("translation \(index)")(index)
+            try ChatEngineTestHarness.chatOkContent("translation \(index)", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(script: script)
 
@@ -231,7 +177,7 @@ struct LLMTranslationEngineTests {
         )
         #expect(script.requestCount == 3)
         let userMessages = try script.bodies.map { body in
-            try Self.decodedBody(body).messages.last?.content
+            try ChatEngineTestHarness.decodeBody(RequestBody.self, body).messages.last?.content
         }
         #expect(userMessages == ["一", "二", "三"])
     }
@@ -244,8 +190,8 @@ extension LLMTranslationEngineTests {
     @Test("a 200 response with no choices is retried then surfaces as badResponse")
     func noChoicesThrows() async throws {
         let script = ScriptedRequestRecorder(handler: { _ in
-            let body = FakeResponse(choices: [])
-            return try (JSONEncoder().encode(body), Self.httpResponse(200))
+            let body = ChatEngineTestHarness.ChatOkResponse(choices: [])
+            return try (JSONEncoder().encode(body), ChatEngineTestHarness.httpResponse(Self.endpoint, 200))
         })
         let engine = try makeEngine(script: script)
 
@@ -260,7 +206,7 @@ extension LLMTranslationEngineTests {
     @Test("an unparseable 200 body is retried then surfaces as badResponse")
     func unparseableBodyThrows() async throws {
         let script = ScriptedRequestRecorder(handler: { _ in
-            (Data("garbage".utf8), Self.httpResponse(200))
+            (Data("garbage".utf8), ChatEngineTestHarness.httpResponse(Self.endpoint, 200))
         })
         let engine = try makeEngine(script: script)
 
@@ -274,7 +220,7 @@ extension LLMTranslationEngineTests {
 
     @Test("malformed model output is retried as badResponse")
     func malformedOutputIsRetried() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("   "))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("   ", url: Self.endpoint))
         let log = ProgressLog()
         var engine = try makeEngine(script: script)
         engine.onRetry = { progress in log.append(progress) }
@@ -294,9 +240,9 @@ extension LLMTranslationEngineTests {
     func transientFailureIsRetried() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(429)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 429)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let log = ProgressLog()
         var engine = try makeEngine(script: script)
@@ -315,9 +261,9 @@ extension LLMTranslationEngineTests {
     func serverErrorIsRetried() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(503)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 503)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(script: script)
 
@@ -329,7 +275,7 @@ extension LLMTranslationEngineTests {
 
     @Test("an invalid key fails immediately without retrying")
     func invalidKeyFailsImmediately() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.status(401))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 401))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -350,7 +296,7 @@ extension LLMTranslationEngineTests {
         (500, TranslationEngineError.serverError(500))
     ])
     func errorMapping(status: Int, expected: TranslationEngineError) async throws {
-        let script = ScriptedRequestRecorder(handler: Self.status(status))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, status))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -362,7 +308,7 @@ extension LLMTranslationEngineTests {
 
     @Test("OpenRouter treats a 400 as a server error, not invalidConfiguration")
     func openRouter400IsServerError() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let engine = try makeEngine(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -381,12 +327,12 @@ extension LLMTranslationEngineTests {
 
     @Test("an OpenRouter request body carries no reasoning fields")
     func openRouterBodyHasNoReasoningFields() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint))
         let engine = try makeEngine(script: script)
 
         _ = try await engine.translate(["こんにちは"])
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.reasoningEffort == nil)
         #expect(body.thinking == nil)
         #expect(body.outputConfig == nil)
@@ -395,14 +341,14 @@ extension LLMTranslationEngineTests {
     @Test("an unknown model sends no reasoning fields")
     func unknownModelSendsNoReasoningFields() async throws {
         let model = "unknown-model"
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint))
         let engine = try makeEngine(
             script: script, provider: .deepseek, model: model
         )
 
         _ = try await engine.translate(["こんにちは"])
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.reasoningEffort == nil)
         #expect(body.thinking == nil)
         #expect(body.outputConfig == nil)
@@ -415,9 +361,9 @@ extension LLMTranslationEngineTests {
     func fastModeDowngradeIsRemembered() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(
             script: script, provider: .openai, model: "gpt-6-luna"
@@ -428,16 +374,16 @@ extension LLMTranslationEngineTests {
         #expect(first == ["hello"])
         #expect(engine.usedCompatibleMode)
         #expect(script.requestCount == 2)
-        let firstBody = try Self.decodedBody(script.bodies.first)
+        let firstBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(firstBody.reasoningEffort == "none")
-        let retryBody = try Self.decodedBody(script.bodies.last)
+        let retryBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
         #expect(retryBody.reasoningEffort == nil)
 
         let second = try await engine.translate(["さようなら"])
 
         #expect(second == ["hello"])
         #expect(script.requestCount == 3)
-        let laterBody = try Self.decodedBody(script.bodies.last)
+        let laterBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
         #expect(laterBody.reasoningEffort == nil)
     }
 
@@ -445,9 +391,9 @@ extension LLMTranslationEngineTests {
     func gatewaySessionHeaderSurvivesDowngrade() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(
             script: script, provider: .opencodeGo
@@ -458,9 +404,9 @@ extension LLMTranslationEngineTests {
         #expect(translations == ["hello"])
         #expect(engine.usedCompatibleMode)
         #expect(script.requestCount == 2)
-        let firstBody = try Self.decodedBody(script.bodies.first)
+        let firstBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(firstBody.thinking?.type == "disabled")
-        let retryBody = try Self.decodedBody(script.bodies.last)
+        let retryBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
         #expect(retryBody.thinking == nil)
         let sessions = script.requests.map { request in
             request.value(forHTTPHeaderField: "x-opencode-session")
@@ -476,9 +422,9 @@ extension LLMTranslationEngineTests {
     func consoleGatewayDropsThinkingWithoutSessionHeader() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(
             script: script, provider: .opencodeConsole
@@ -492,9 +438,9 @@ extension LLMTranslationEngineTests {
         #expect(translations == ["hello"])
         #expect(engine.usedCompatibleMode)
         #expect(script.requestCount == 2)
-        let firstBody = try Self.decodedBody(script.bodies.first)
+        let firstBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(firstBody.thinking?.type == "disabled")
-        let retryBody = try Self.decodedBody(script.bodies.last)
+        let retryBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
         #expect(retryBody.thinking == nil)
         #expect(
             script.requests.allSatisfy { request in
@@ -507,7 +453,7 @@ extension LLMTranslationEngineTests {
 
     @Test("a second configuration rejection surfaces the fixed copy after exactly two requests")
     func fastModeDowngradeFinalRejection() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let engine = try makeEngine(
             script: script, provider: .openai, model: "gpt-6-luna"
         )
@@ -532,9 +478,9 @@ extension LLMTranslationEngineTests {
     func configurationRejectionDowngrades(status: Int) async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(status)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, status)(index)
             }
-            return try Self.okContent("hello")(index)
+            return try ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint)(index)
         })
         let engine = try makeEngine(
             script: script, provider: .openai, model: "gpt-6-luna"
@@ -545,13 +491,13 @@ extension LLMTranslationEngineTests {
         #expect(translations == ["hello"])
         #expect(engine.usedCompatibleMode)
         #expect(script.requestCount == 2)
-        let retryBody = try Self.decodedBody(script.bodies.last)
+        let retryBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
         #expect(retryBody.reasoningEffort == nil)
     }
 
     @Test("a rejection without reasoning fields fails immediately with no second attempt")
     func configurationRejectionWithoutReasoningFields() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let engine = try makeEngine(
             script: script, provider: .deepseek, model: "unknown-model"
         )
@@ -575,7 +521,7 @@ extension LLMTranslationEngineTests {
 extension LLMTranslationEngineTests {
     @Test("thinking and output_config options are encoded when present")
     func encodesThinkingAndOutputConfig() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.chatOkContent("hello", url: Self.endpoint))
         let options = LLMRequestOptions(
             reasoningEffort: "low",
             thinking: LLMRequestOptions.Thinking(type: "enabled"),
@@ -599,7 +545,7 @@ extension LLMTranslationEngineTests {
             onRetry: nil
         )
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.reasoningEffort == "low")
         #expect(body.thinking?.type == "enabled")
         #expect(body.outputConfig?.effort == "low")
@@ -609,9 +555,9 @@ extension LLMTranslationEngineTests {
     func compatibleRetryRethrowsOtherError() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.status(401)(index)
+            return try ChatEngineTestHarness.statusHandler(Self.endpoint, 401)(index)
         })
         let engine = try makeEngine(script: script, provider: .openai, model: "gpt-6-luna")
 

@@ -565,26 +565,6 @@ struct RetranslatePlanTests {
         #expect(row.isEnabled == testCase.expected)
     }
 
-    @Test("a live unavailable route disables the row")
-    func gateLiveUnavailable() {
-        var fixture = RetranslatePlanFixture()
-        fixture.selection = .deepl
-        fixture.effectiveSelection = .deepl
-        let plan = fixture.plan()
-
-        #expect(plan.route == .unavailable("No API key stored for DeepL."))
-        #expect(!plan.row(for: makeEntry()).isEnabled)
-    }
-
-    @Test("an archive row is disabled while its sentence is pending")
-    func gateArchivePending() {
-        var fixture = RetranslatePlanFixture()
-        fixture.surface = .archive
-        fixture.pendingIndexes = [0]
-
-        #expect(!fixture.plan().row(for: makeEntry(index: 0)).isEnabled)
-    }
-
     @Test("an archive row is disabled while the bulk job runs")
     func gateArchiveJobRunning() {
         var fixture = RetranslatePlanFixture()
@@ -602,18 +582,6 @@ struct RetranslatePlanTests {
 
         #expect(plan.route == .lane(.appleFast))
         #expect(plan.row(for: makeEntry()).isEnabled)
-    }
-
-    @Test("an archive unavailable route disables the row")
-    func gateArchiveUnavailable() {
-        var fixture = RetranslatePlanFixture()
-        fixture.surface = .archive
-        fixture.selection = .deepl
-        fixture.effectiveSelection = .deepl
-        let plan = fixture.plan()
-
-        #expect(plan.route == .unavailable("No API key stored for DeepL."))
-        #expect(!plan.row(for: makeEntry()).isEnabled)
     }
 
     @Test("markers follow the suppression rules", arguments: markerCases)

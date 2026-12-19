@@ -3,9 +3,8 @@ import Foundation
 import Testing
 
 /// Tests the engine-identity types behind the re-translate lane: the
-/// selection↔provider mapping, the canonical kind mapping, the marker
-/// names, and the raw values that are load-bearing (persisted selection and
-/// JSON export).
+/// selection↔provider mapping, the canonical kind mapping, and the raw
+/// values that are load-bearing (persisted selection and JSON export).
 @Suite("Retranslate engine identity", Tier2Trait())
 struct RetranslateEngineTests {
 
@@ -41,42 +40,28 @@ struct RetranslateEngineTests {
         #expect(TranslationEngineKind.opencodeConsole.rawValue == "opencodeConsole")
     }
 
-    @Test("the Go raw values round-trip through Codable")
-    func opencodeGoCodableRoundTrip() throws {
+    @Test("the gateway raw values round-trip through Codable", arguments: [
+        (RetranslateEngine.opencodeGo, TranslationEngineKind.opencodeGo, #""opencodeGo""#),
+        (RetranslateEngine.opencodeConsole, TranslationEngineKind.opencodeConsole, #""opencodeConsole""#)
+    ])
+    func gatewayCodableRoundTrip(
+        selection: RetranslateEngine, kind: TranslationEngineKind, raw: String
+    ) throws {
         let decodedSelection = try JSONDecoder().decode(
-            RetranslateEngine.self, from: Data(#""opencodeGo""#.utf8)
+            RetranslateEngine.self, from: Data(raw.utf8)
         )
-        #expect(decodedSelection == .opencodeGo)
+        #expect(decodedSelection == selection)
         let decodedKind = try JSONDecoder().decode(
-            TranslationEngineKind.self, from: Data(#""opencodeGo""#.utf8)
+            TranslationEngineKind.self, from: Data(raw.utf8)
         )
-        #expect(decodedKind == .opencodeGo)
+        #expect(decodedKind == kind)
         let encoded = try #require(
             try String(
                 bytes: JSONEncoder().encode(decodedSelection),
                 encoding: .utf8
             )
         )
-        #expect(encoded == #""opencodeGo""#)
-    }
-
-    @Test("the Console raw values round-trip through Codable")
-    func opencodeConsoleCodableRoundTrip() throws {
-        let decodedSelection = try JSONDecoder().decode(
-            RetranslateEngine.self, from: Data(#""opencodeConsole""#.utf8)
-        )
-        #expect(decodedSelection == .opencodeConsole)
-        let decodedKind = try JSONDecoder().decode(
-            TranslationEngineKind.self, from: Data(#""opencodeConsole""#.utf8)
-        )
-        #expect(decodedKind == .opencodeConsole)
-        let encoded = try #require(
-            try String(
-                bytes: JSONEncoder().encode(decodedSelection),
-                encoding: .utf8
-            )
-        )
-        #expect(encoded == #""opencodeConsole""#)
+        #expect(encoded == raw)
     }
 
     @Test("the on-device selections name no provider")
@@ -128,41 +113,6 @@ struct RetranslateEngineTests {
         #expect(TranslationEngineKind(provider: .xai) == .xai)
         #expect(TranslationEngineKind(provider: .opencodeGo) == .opencodeGo)
         #expect(TranslationEngineKind(provider: .opencodeConsole) == .opencodeConsole)
-    }
-
-    @Test("marker names match the labels shown on retried rows")
-    func markerNamesMatchRowLabels() {
-        #expect(TranslationEngineKind.appleHighFidelity.markerName == "Apple Intelligence")
-        #expect(TranslationEngineKind.appleFast.markerName == "Apple (NMT)")
-        #expect(TranslationEngineKind.google.markerName == "Google Translate")
-        #expect(TranslationEngineKind.deepl.markerName == "DeepL")
-        #expect(TranslationEngineKind.openrouter.markerName == "OpenRouter")
-        #expect(TranslationEngineKind.openai.markerName == "OpenAI")
-        #expect(TranslationEngineKind.anthropic.markerName == "Anthropic")
-        #expect(TranslationEngineKind.moonshot.markerName == "Moonshot")
-        #expect(TranslationEngineKind.zai.markerName == "Z.ai")
-        #expect(TranslationEngineKind.deepseek.markerName == "DeepSeek")
-        #expect(TranslationEngineKind.xai.markerName == "xAI")
-        #expect(TranslationEngineKind.opencodeGo.markerName == "OpenCode Go")
-        #expect(TranslationEngineKind.opencodeConsole.markerName == "OpenCode Console")
-    }
-
-    @Test("engine display names match the picker labels")
-    func displayNamesMatchPickerLabels() {
-        #expect(RetranslateEngine.session.displayName == "Session engine")
-        #expect(RetranslateEngine.appleFast.displayName == "Apple (NMT)")
-        #expect(RetranslateEngine.appleHighFidelity.displayName == "Apple Intelligence")
-        #expect(RetranslateEngine.google.displayName == "Google Translate")
-        #expect(RetranslateEngine.deepl.displayName == "DeepL")
-        #expect(RetranslateEngine.openrouter.displayName == "OpenRouter")
-        #expect(RetranslateEngine.openai.displayName == "OpenAI")
-        #expect(RetranslateEngine.anthropic.displayName == "Anthropic")
-        #expect(RetranslateEngine.moonshot.displayName == "Moonshot")
-        #expect(RetranslateEngine.zai.displayName == "Z.ai")
-        #expect(RetranslateEngine.deepseek.displayName == "DeepSeek")
-        #expect(RetranslateEngine.xai.displayName == "xAI")
-        #expect(RetranslateEngine.opencodeGo.displayName == "OpenCode Go")
-        #expect(RetranslateEngine.opencodeConsole.displayName == "OpenCode Console")
     }
 
     @Test("the new re-translate selections name their engine kinds")

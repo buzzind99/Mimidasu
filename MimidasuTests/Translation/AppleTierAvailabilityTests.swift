@@ -65,69 +65,61 @@ struct AppleTierAvailabilityTests {
         #expect(AppleTierAvailability.supportsStrategySelection)
     }
 
-    @Test(
-        "the offer and unavailability tables follow the landed evidence",
-        arguments: [
-            (Evidence.unlanded, true, true, false),
-            (Evidence.installedForPair, true, true, false),
-            (Evidence.notInstalledForPair, false, true, true),
-            (Evidence.installedForForeignPair, true, true, false),
-            (Evidence.notInstalledForForeignPair, true, false, false)
-        ]
-    )
-    func offerAndUnavailabilityFollowEvidence(
-        evidence: Evidence, offers: Bool, offersForeign: Bool, knownUnavailable: Bool
-    ) throws {
-        try TestEnvironment.requireMacOS26_4("high-fidelity offers require macOS 26.4")
-        let sut = makeSUT()
-        seed(evidence, on: sut)
-
-        #expect(sut.offersHighFidelity(for: pair) == offers)
-        #expect(sut.offersHighFidelity(for: foreignPair) == offersForeign)
-        #expect(sut.knownUnavailable(for: pair) == knownUnavailable)
+    /// One evidence layout with every table column the union test asserts.
+    struct EvidenceRow: Sendable {
+        let evidence: Evidence
+        let offers: Bool
+        let offersForeign: Bool
+        let knownUnavailable: Bool
+        let landsForPair: Bool
+        let foreignIdentityAbsent: Bool
+        let foreignUnavailable: Bool
+        let available: Bool
     }
 
     @Test(
-        "landing evidence is scoped to its own pair",
+        "offer, identity, and availability tables follow the landed evidence",
         arguments: [
-            (Evidence.unlanded, false, true, false),
-            (Evidence.installedForPair, true, true, false),
-            (Evidence.notInstalledForPair, true, true, false),
-            (Evidence.installedForForeignPair, false, false, false),
-            (Evidence.notInstalledForForeignPair, false, false, true)
+            EvidenceRow(
+                evidence: .unlanded, offers: true, offersForeign: true, knownUnavailable: false,
+                landsForPair: false, foreignIdentityAbsent: true, foreignUnavailable: false,
+                available: false
+            ),
+            EvidenceRow(
+                evidence: .installedForPair, offers: true, offersForeign: true,
+                knownUnavailable: false, landsForPair: true, foreignIdentityAbsent: true,
+                foreignUnavailable: false, available: true
+            ),
+            EvidenceRow(
+                evidence: .notInstalledForPair, offers: false, offersForeign: true,
+                knownUnavailable: true, landsForPair: true, foreignIdentityAbsent: true,
+                foreignUnavailable: false, available: false
+            ),
+            EvidenceRow(
+                evidence: .installedForForeignPair, offers: true, offersForeign: true,
+                knownUnavailable: false, landsForPair: false, foreignIdentityAbsent: false,
+                foreignUnavailable: false, available: false
+            ),
+            EvidenceRow(
+                evidence: .notInstalledForForeignPair, offers: true, offersForeign: false,
+                knownUnavailable: false, landsForPair: false, foreignIdentityAbsent: false,
+                foreignUnavailable: true, available: false
+            )
         ]
     )
-    func landingEvidenceIsPairScoped(
-        evidence: Evidence, landsForPair: Bool, foreignIdentityAbsent: Bool, foreignUnavailable: Bool
-    ) throws {
-        try TestEnvironment.requireMacOS26_4("pair identity requires macOS 26.4")
+    func offerIdentityAndAvailabilityFollowEvidence(row: EvidenceRow) throws {
+        try TestEnvironment.requireMacOS26_4("tier availability tables require macOS 26.4")
         let sut = makeSUT()
-        seed(evidence, on: sut)
+        seed(row.evidence, on: sut)
 
-        #expect(sut.probeLanded(for: pair) == landsForPair)
-        #expect(sut.identityKnown(for: pair) == landsForPair)
-        #expect(!sut.identityKnown(for: foreignPair) == foreignIdentityAbsent)
-        #expect(sut.knownUnavailable(for: foreignPair) == foreignUnavailable)
-    }
-
-    // MARK: - Availability
-
-    @Test(
-        "availability follows the pair's own installed landing",
-        arguments: [
-            (Evidence.unlanded, false),
-            (Evidence.installedForPair, true),
-            (Evidence.notInstalledForPair, false),
-            (Evidence.installedForForeignPair, false),
-            (Evidence.notInstalledForForeignPair, false)
-        ]
-    )
-    func availabilityFollowsThePairsOwnLanding(evidence: Evidence, available: Bool) throws {
-        try TestEnvironment.requireMacOS26_4("availability requires macOS 26.4")
-        let sut = makeSUT()
-        seed(evidence, on: sut)
-
-        #expect(sut.available(for: pair) == available)
+        #expect(sut.offersHighFidelity(for: pair) == row.offers)
+        #expect(sut.offersHighFidelity(for: foreignPair) == row.offersForeign)
+        #expect(sut.knownUnavailable(for: pair) == row.knownUnavailable)
+        #expect(sut.probeLanded(for: pair) == row.landsForPair)
+        #expect(sut.identityKnown(for: pair) == row.landsForPair)
+        #expect(!sut.identityKnown(for: foreignPair) == row.foreignIdentityAbsent)
+        #expect(sut.knownUnavailable(for: foreignPair) == row.foreignUnavailable)
+        #expect(sut.available(for: pair) == row.available)
     }
 
     // MARK: - Resolution
@@ -162,46 +154,21 @@ struct AppleTierAvailabilityTests {
         #expect(sut.effectiveKind(kind, targetCode: pair) == kind)
     }
 
-    @Test("a high-fidelity pick passes through with no evidence")
-    func highFidelityPassesThroughWithoutEvidence() throws {
+    @Test("a high-fidelity pick passes through or degrades with the landed evidence", arguments: [
+        (Evidence.unlanded, RetranslateEngine.appleHighFidelity, TranslationEngineKind.appleHighFidelity),
+        (Evidence.installedForPair, RetranslateEngine.appleHighFidelity, TranslationEngineKind.appleHighFidelity),
+        (Evidence.notInstalledForPair, RetranslateEngine.appleFast, TranslationEngineKind.appleFast),
+        (Evidence.notInstalledForForeignPair, RetranslateEngine.appleHighFidelity, TranslationEngineKind.appleHighFidelity)
+    ])
+    func highFidelityResolutionFollowsEvidence(
+        evidence: Evidence, expectedTier: RetranslateEngine, expectedKind: TranslationEngineKind
+    ) throws {
         try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
         let sut = makeSUT()
+        seed(evidence, on: sut)
 
-        #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
-        #expect(sut.effectiveKind(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
-    }
-
-    @Test("a high-fidelity pick passes through when installed for the pair")
-    func highFidelityPassesThroughWhenInstalled() throws {
-        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
-        let sut = makeSUT()
-
-        sut.land(installed: true, targetCode: pair)
-
-        #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
-        #expect(sut.effectiveKind(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
-    }
-
-    @Test("a not-installed landing degrades both high-fidelity spellings")
-    func notInstalledLandingDegradesBothSpellings() throws {
-        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
-        let sut = makeSUT()
-
-        sut.land(installed: false, targetCode: pair)
-
-        #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == .appleFast)
-        #expect(sut.effectiveKind(.appleHighFidelity, targetCode: pair) == .appleFast)
-    }
-
-    @Test("another pair's unavailability keeps high fidelity")
-    func foreignUnavailabilityKeepsHighFidelity() throws {
-        try TestEnvironment.requireMacOS26_4("strategy selection requires macOS 26.4")
-        let sut = makeSUT()
-
-        sut.land(installed: false, targetCode: foreignPair)
-
-        #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
-        #expect(sut.effectiveKind(.appleHighFidelity, targetCode: pair) == .appleHighFidelity)
+        #expect(sut.effectiveTier(.appleHighFidelity, targetCode: pair) == expectedTier)
+        #expect(sut.effectiveKind(.appleHighFidelity, targetCode: pair) == expectedKind)
     }
 
     @Test("tier and kind degrade in agreement across evidence states", arguments: Evidence.allCases)

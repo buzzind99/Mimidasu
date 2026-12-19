@@ -2,6 +2,78 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
+/// Shared scripted-transport scaffold for the chat-client suites: the
+/// response builders, status handlers, and request-body decoding both
+/// suites drive, so each suite keeps only its client construction.
+enum ChatEngineTestHarness {
+    struct ChatOkResponse: Encodable {
+        let choices: [ChatOkChoice]
+    }
+
+    struct ChatOkChoice: Encodable {
+        let message: ChatOkMessage
+    }
+
+    struct ChatOkMessage: Encodable {
+        let content: String
+    }
+
+    struct Block: Encodable {
+        let type: String
+        let text: String?
+    }
+
+    private struct AnthropicOkResponse: Encodable {
+        let content: [Block]
+    }
+
+    static func httpResponse(_ url: URL, _ status: Int) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+
+    static func statusHandler(
+        _ url: URL, _ code: Int
+    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
+        { _ in (Data(), httpResponse(url, code)) }
+    }
+
+    static func okHandler(
+        _ payload: some Encodable & Sendable, url: URL
+    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
+        { _ in try (JSONEncoder().encode(payload), httpResponse(url, 200)) }
+    }
+
+    static func chatOkContent(
+        _ content: String, url: URL
+    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
+        let payload = ChatOkResponse(
+            choices: [ChatOkChoice(message: ChatOkMessage(content: content))]
+        )
+        return okHandler(payload, url: url)
+    }
+
+    static func anthropicOkContent(
+        blocks: [Block], url: URL
+    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
+        okHandler(AnthropicOkResponse(content: blocks), url: url)
+    }
+
+    static func anthropicTextContent(
+        _ text: String, url: URL
+    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
+        anthropicOkContent(blocks: [Block(type: "text", text: text)], url: url)
+    }
+
+    static func decodeBody<T: Decodable>(_ type: T.Type, _ data: Data?) throws -> T {
+        try JSONDecoder().decode(type, from: #require(data))
+    }
+
+    static func jsonObject(_ data: Data?) throws -> [String: Any] {
+        let data = try #require(data)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+}
+
 /// Tests `AnthropicMessagesClient` against a scripted transport: native
 /// Messages request shape, response text extraction, error mapping, the
 /// compatible fallback, and the transient retry ladder. No network.
@@ -15,15 +87,6 @@ struct AnthropicMessagesClientTests {
     private static let defaultModel = "claude-haiku-5-5"
     private static let messages = LLMTranslationPrompt.messages(for: "こんにちは")
 
-    private struct FakeBlock: Encodable {
-        let type: String
-        let text: String?
-    }
-
-    private struct FakeResponse: Encodable {
-        let content: [FakeBlock]
-    }
-
     private struct FakeErrorEnvelope: Encodable {
         let type: String
         let error: FakeErrorDetail
@@ -32,32 +95,6 @@ struct AnthropicMessagesClientTests {
     private struct FakeErrorDetail: Encodable {
         let type: String
         let message: String
-    }
-
-    private static func httpResponse(_ status: Int) -> HTTPURLResponse {
-        HTTPURLResponse(
-            url: endpoint, statusCode: status, httpVersion: nil, headerFields: nil
-        )!
-    }
-
-    private static func okContent(
-        _ blocks: [FakeBlock]
-    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
-        { _ in
-            try (JSONEncoder().encode(FakeResponse(content: blocks)), httpResponse(200))
-        }
-    }
-
-    private static func textContent(
-        _ text: String
-    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
-        okContent([FakeBlock(type: "text", text: text)])
-    }
-
-    private static func status(
-        _ code: Int
-    ) -> @Sendable (_ index: Int) throws -> (Data, HTTPURLResponse) {
-        { _ in (Data(), httpResponse(code)) }
     }
 
     private static func errorBody(_ type: String) -> Data {
@@ -92,23 +129,11 @@ struct AnthropicMessagesClientTests {
         )
     }
 
-    private static func decodedBody(_ data: Data?) throws -> RequestBody {
-        let data = try #require(data)
-        return try JSONDecoder().decode(RequestBody.self, from: data)
-    }
-
-    private static func jsonObject(_ data: Data?) throws -> [String: Any] {
-        let data = try #require(data)
-        return try #require(
-            try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        )
-    }
-
     // MARK: - Request shape
 
     @Test("sends a native Messages POST with the Anthropic headers")
     func requestShape() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -126,7 +151,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("applies provider extra headers after the standard Messages headers")
     func extraHeaders() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(
             script: script, headers: ["x-opencode-session": "ses_test"]
         )
@@ -142,12 +167,12 @@ struct AnthropicMessagesClientTests {
 
     @Test("Haiku 5.5 sends max_tokens, a top-level system, one user message, disabled thinking, and low effort")
     func haiku55RequestBody() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script, model: "claude-haiku-5-5")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.model == "claude-haiku-5-5")
         #expect(body.maxTokens == 4096)
         #expect(body.system?.contains("Japanese-to-English") == true)
@@ -159,13 +184,13 @@ struct AnthropicMessagesClientTests {
 
     @Test("Haiku 4.5 sends max_tokens without output_config")
     func haiku45RequestBody() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script, model: "claude-haiku-4-5")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
 
-        let body = try Self.decodedBody(script.bodies.first)
-        let object = try Self.jsonObject(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
+        let object = try ChatEngineTestHarness.jsonObject(script.bodies.first)
         #expect(body.maxTokens == 4096)
         #expect(body.thinking?.type == "disabled")
         #expect(body.outputConfig == nil)
@@ -174,13 +199,13 @@ struct AnthropicMessagesClientTests {
 
     @Test("an unknown model sends no thinking or output_config but keeps max_tokens")
     func unknownModelRequestBody() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script, model: "claude-unknown-9")
 
         _ = try await client.complete(Self.messages, compatibleMode: false, onRetry: nil)
 
-        let body = try Self.decodedBody(script.bodies.first)
-        let object = try Self.jsonObject(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
+        let object = try ChatEngineTestHarness.jsonObject(script.bodies.first)
         #expect(body.maxTokens == 4096)
         #expect(body.thinking == nil)
         #expect(body.outputConfig == nil)
@@ -190,7 +215,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("multiple system messages are concatenated into one top-level system string")
     func multipleSystemMessages() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script)
         let messages = [
             LLMChatMessage(role: "system", content: "first"),
@@ -200,7 +225,7 @@ struct AnthropicMessagesClientTests {
 
         _ = try await client.complete(messages, compatibleMode: false, onRetry: nil)
 
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.system == "first\n\nsecond")
         #expect(body.messages.map(\.role) == ["user"])
         #expect(body.messages.first?.content == "こんにちは")
@@ -210,11 +235,11 @@ struct AnthropicMessagesClientTests {
 
     @Test("thinking blocks are ignored and text blocks are concatenated")
     func textBlocksConcatenated() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.okContent([
-            FakeBlock(type: "thinking", text: "internal reasoning"),
-            FakeBlock(type: "text", text: "hello "),
-            FakeBlock(type: "text", text: "there")
-        ]))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicOkContent(blocks: [
+            ChatEngineTestHarness.Block(type: "thinking", text: "internal reasoning"),
+            ChatEngineTestHarness.Block(type: "text", text: "hello "),
+            ChatEngineTestHarness.Block(type: "text", text: "there")
+        ], url: Self.endpoint))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -227,9 +252,9 @@ struct AnthropicMessagesClientTests {
 
     @Test("a response with no text block is a retried badResponse")
     func noTextBlock() async {
-        let script = ScriptedRequestRecorder(handler: Self.okContent([
-            FakeBlock(type: "thinking", text: "internal reasoning")
-        ]))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicOkContent(blocks: [
+            ChatEngineTestHarness.Block(type: "thinking", text: "internal reasoning")
+        ], url: Self.endpoint))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -242,7 +267,7 @@ struct AnthropicMessagesClientTests {
 
     @Test("malformed output is parsed inside the ladder and retried as badResponse")
     func malformedOutputRetried() async {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("   "))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("   ", url: Self.endpoint))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -255,7 +280,9 @@ struct AnthropicMessagesClientTests {
 
     @Test("code fences and wrapping quotes are stripped from the reply")
     func lenientReplyStripped() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("```json\n\"hello\"\n```"))
+        let script = ScriptedRequestRecorder(
+            handler: ChatEngineTestHarness.anthropicTextContent("```json\n\"hello\"\n```", url: Self.endpoint)
+        )
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -323,9 +350,9 @@ extension AnthropicMessagesClientTests {
     func compatibleRetrySucceeds() async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.textContent("hello")(index)
+            return try ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint)(index)
         })
         let client = makeClient(script: script)
 
@@ -336,12 +363,12 @@ extension AnthropicMessagesClientTests {
         #expect(reply == LLMReply(text: "hello", usedCompatibleMode: true))
         #expect(script.requestCount == 2)
 
-        let firstBody = try Self.decodedBody(script.bodies.first)
+        let firstBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(firstBody.thinking?.type == "disabled")
         #expect(firstBody.outputConfig?.effort == "low")
 
-        let retryBody = try Self.decodedBody(script.bodies.last)
-        let retryObject = try Self.jsonObject(script.bodies.last)
+        let retryBody = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.last)
+        let retryObject = try ChatEngineTestHarness.jsonObject(script.bodies.last)
         #expect(retryBody.maxTokens == 4096)
         #expect(retryBody.thinking == nil)
         #expect(retryBody.outputConfig == nil)
@@ -351,7 +378,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a second configuration rejection surfaces the fixed copy after exactly two requests")
     func compatibleRetryFailsWithFixedCopy() async {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -368,7 +395,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("a configuration rejection without reasoning fields fails immediately")
     func noReasoningFieldsNoRetry() async {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let client = makeClient(script: script, options: LLMRequestOptions())
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -385,7 +412,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("compatibleMode strips reasoning fields from the first attempt")
     func compatibleModeFromStart() async throws {
-        let script = ScriptedRequestRecorder(handler: Self.textContent("hello"))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint))
         let client = makeClient(script: script)
 
         let reply = try await client.complete(
@@ -394,7 +421,7 @@ extension AnthropicMessagesClientTests {
 
         #expect(reply == LLMReply(text: "hello", usedCompatibleMode: false))
         #expect(script.requestCount == 1)
-        let body = try Self.decodedBody(script.bodies.first)
+        let body = try ChatEngineTestHarness.decodeBody(RequestBody.self, script.bodies.first)
         #expect(body.maxTokens == 4096)
         #expect(body.thinking == nil)
         #expect(body.outputConfig == nil)
@@ -402,7 +429,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("compatibleMode with a configuration rejection makes no extra request")
     func compatibleModeNoSecondAttempt() async {
-        let script = ScriptedRequestRecorder(handler: Self.status(400))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 400))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -421,7 +448,7 @@ extension AnthropicMessagesClientTests {
 
     @Test("an invalid key fails immediately")
     func invalidKeyFailsImmediately() async {
-        let script = ScriptedRequestRecorder(handler: Self.status(401))
+        let script = ScriptedRequestRecorder(handler: ChatEngineTestHarness.statusHandler(Self.endpoint, 401))
         let client = makeClient(script: script)
 
         let thrown = await #expect(throws: TranslationEngineError.self) {
@@ -436,9 +463,9 @@ extension AnthropicMessagesClientTests {
     func transientStatusRetried(status: Int) async throws {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(status)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, status)(index)
             }
-            return try Self.textContent("hello")(index)
+            return try ChatEngineTestHarness.anthropicTextContent("hello", url: Self.endpoint)(index)
         })
         let log = ProgressLog()
         let client = makeClient(script: script)
@@ -460,9 +487,9 @@ extension AnthropicMessagesClientTests {
     func compatibleRetryRethrowsOtherError() async {
         let script = ScriptedRequestRecorder(handler: { index in
             if index == 0 {
-                return try Self.status(400)(index)
+                return try ChatEngineTestHarness.statusHandler(Self.endpoint, 400)(index)
             }
-            return try Self.status(401)(index)
+            return try ChatEngineTestHarness.statusHandler(Self.endpoint, 401)(index)
         })
         let client = makeClient(script: script)
 
@@ -477,7 +504,7 @@ extension AnthropicMessagesClientTests {
     @Test("an unparseable success body is retried then surfaces as badResponse")
     func unparseableBodyThrows() async {
         let script = ScriptedRequestRecorder(handler: { _ in
-            (Data("garbage".utf8), Self.httpResponse(200))
+            (Data("garbage".utf8), ChatEngineTestHarness.httpResponse(Self.endpoint, 200))
         })
         let client = makeClient(script: script)
 

@@ -190,34 +190,25 @@ struct LLMReasoningOptionsTests {
         )
     }
 
-    // MARK: - OpenCode Go
+    // MARK: - OpenCode gateways
 
-    @Test("OpenCode Go disables thinking only for the known DeepSeek IDs", arguments: [
-        ("deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
-        ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
-        ("glm-5.3-flash", LLMRequestOptions()),
-        ("kimi-k3", LLMRequestOptions()),
-        ("unlisted-model", LLMRequestOptions())
+    @Test("OpenCode gateways disable thinking only for the known DeepSeek IDs", arguments: [
+        (TranslationProvider.opencodeGo, "deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        (TranslationProvider.opencodeGo, "deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        (TranslationProvider.opencodeGo, "glm-5.3-flash", LLMRequestOptions()),
+        (TranslationProvider.opencodeGo, "kimi-k3", LLMRequestOptions()),
+        (TranslationProvider.opencodeGo, "unlisted-model", LLMRequestOptions()),
+        (TranslationProvider.opencodeConsole, "deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        (TranslationProvider.opencodeConsole, "deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
+        (TranslationProvider.opencodeConsole, "glm-5.3-flash", LLMRequestOptions()),
+        (TranslationProvider.opencodeConsole, "kimi-k3", LLMRequestOptions()),
+        (TranslationProvider.opencodeConsole, "unlisted-model", LLMRequestOptions())
     ])
-    func opencodeGoFamilies(model: String, expected: LLMRequestOptions) {
+    func opencodeGatewayFamilies(
+        provider: TranslationProvider, model: String, expected: LLMRequestOptions
+    ) {
         #expect(
-            options(for: .opencodeGo, model: model) == expected,
-            "unexpected fields for \(model)"
-        )
-    }
-
-    // MARK: - OpenCode Console
-
-    @Test("OpenCode Console disables thinking only for the known DeepSeek IDs", arguments: [
-        ("deepseek-v4.1-flash", LLMRequestOptions(thinking: .init(type: "disabled"))),
-        ("deepseek-v4-pro", LLMRequestOptions(thinking: .init(type: "disabled"))),
-        ("glm-5.3-flash", LLMRequestOptions()),
-        ("kimi-k3", LLMRequestOptions()),
-        ("unlisted-model", LLMRequestOptions())
-    ])
-    func opencodeConsoleFamilies(model: String, expected: LLMRequestOptions) {
-        #expect(
-            options(for: .opencodeConsole, model: model) == expected,
+            options(for: provider, model: model) == expected,
             "unexpected fields for \(model)"
         )
     }
