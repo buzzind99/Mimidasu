@@ -7,7 +7,7 @@ import Testing
 /// Direct assertions for `FileProbe`: the pure duration-cap verdict and
 /// type-to-extension map, plus probe behavior against generated WAV
 /// fixtures and refusal shapes.
-@Suite("FileProbe")
+@Suite("FileProbe", Tier2Trait())
 struct FileProbeTests {
 
     struct DurationRow: Sendable {
@@ -283,7 +283,7 @@ struct FileProbeTests {
 
 /// Pure track-selection helpers: ISO 639-2/T and BCP-47 language
 /// normalization, readout naming, and enabled-first candidate order.
-@Suite("FileProbeTracks")
+@Suite("FileProbeTracks", Tier2Trait())
 struct FileProbeTracksTests {
 
     @Test("ISO 639-2/T and BCP-47 Japanese tags are recognized", arguments: [
@@ -403,7 +403,7 @@ struct FileProbeTracksTests {
 /// `ScopedFileAccess` pairing rules: an active grant reports active and
 /// stops exactly once across copies and concurrent stops; deallocation
 /// releases an unstopped grant; non-scoped grants never activate.
-@Suite("ScopedFileAccess")
+@Suite("ScopedFileAccess", Tier2Trait())
 struct ScopedFileAccessTests {
 
     private final class GrantRecorder: Sendable {

@@ -5,7 +5,7 @@ import Testing
 /// in the `SessionController` meter handoff and the `MockASREngine` /
 /// `CrispASREngine` speech gates, and `silenceFloorRMS`, the no-audio
 /// watchdog's threshold.
-@Suite("AudioLevels")
+@Suite("AudioLevels", Tier2Trait())
 struct AudioLevelsTests {
 
     struct Row: Sendable {

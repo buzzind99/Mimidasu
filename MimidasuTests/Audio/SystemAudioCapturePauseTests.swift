@@ -9,7 +9,7 @@ import Testing
 ///
 /// Excluded: `resume()`'s success arm — it needs a tracked rig, so it is
 /// only reachable with a real tap (the live path).
-@Suite("SystemAudioCapture pause")
+@Suite("SystemAudioCapture pause", Tier2Trait())
 struct SystemAudioCapturePauseTests {
 
     @Test("pause marks a running capture paused; stop clears the mark")

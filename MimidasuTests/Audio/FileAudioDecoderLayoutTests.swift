@@ -7,7 +7,7 @@ import Testing
 /// Direct assertions for `FileAudioDecoder.monoSamples` byte-assembly
 /// extraction against handwritten `CMSampleBuffer` layouts: big-endian
 /// integer and float, packed 24-bit, unsigned 16-bit, and planar float.
-@Suite("FileAudioDecoderLayout")
+@Suite("FileAudioDecoderLayout", Tier2Trait())
 struct FileAudioDecoderLayoutTests {
 
     @Test("big-endian int16 interleaved stereo downmixes through monoSamples")

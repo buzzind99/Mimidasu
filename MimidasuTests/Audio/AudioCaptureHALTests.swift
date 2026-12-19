@@ -6,7 +6,7 @@ import Testing
 /// Exercises `AudioCaptureHAL`'s pure state — tap-format storage and handle
 /// tracking — with no Core Audio objects involved. Teardown and destroy paths
 /// stay excluded: they call real HAL APIs.
-@Suite("AudioCaptureHAL")
+@Suite("AudioCaptureHAL", Tier2Trait())
 struct AudioCaptureHALTests {
 
     @Test("a fresh HAL stores a tap format, tracks handles, and no-ops without a rig")

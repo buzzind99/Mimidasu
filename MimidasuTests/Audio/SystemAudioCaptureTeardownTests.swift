@@ -9,7 +9,7 @@ import Testing
 /// synchronously on the calling thread or are parked on test-owned gates, so
 /// the interleavings are structural, not raced: the only timed assert is a
 /// lock-blocked liveness bound. No audio HAL involved.
-@Suite("SystemAudioCapture teardown")
+@Suite("SystemAudioCapture teardown", Tier2Trait())
 struct SystemAudioCaptureTeardownTests {
 
     // MARK: - Fixtures

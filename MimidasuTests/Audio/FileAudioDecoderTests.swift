@@ -5,7 +5,7 @@ import Testing
 
 /// Direct assertions for `FileAudioDecoder`: chunk shapes, sample
 /// totals against the probed duration, and the hand-out counters.
-@Suite("FileAudioDecoder")
+@Suite("FileAudioDecoder", Tier2Trait())
 struct FileAudioDecoderTests {
 
     @Test("the asset route decodes a tone WAV to finite 16 kHz mono samples")
@@ -290,7 +290,7 @@ struct FileAudioDecoderTests {
 
 /// Decoder teardown: an explicit cancel ends the stream immediately on
 /// both routes, is idempotent, and hands out no further samples.
-@Suite("FileAudioDecoderTeardown")
+@Suite("FileAudioDecoderTeardown", Tier2Trait())
 struct FileAudioDecoderTeardownTests {
 
     @Test("cancelling mid-stream stops further chunks on both routes and is idempotent")

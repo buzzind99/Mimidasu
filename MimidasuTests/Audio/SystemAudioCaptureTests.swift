@@ -11,7 +11,7 @@ import Testing
 /// `SystemAudioCaptureTeardownTests`. Converter-creation failure is
 /// fixture-reachable through an invalid rate; failure arms after a converter
 /// is built are not.
-@Suite("SystemAudioCapture")
+@Suite("SystemAudioCapture", Tier2Trait())
 struct SystemAudioCaptureTests {
 
     // MARK: - Fixtures
