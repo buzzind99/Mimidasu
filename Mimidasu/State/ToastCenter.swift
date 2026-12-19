@@ -32,6 +32,24 @@ enum ToastKey {
     static let archiveTranslation = "archive.translation"
     /// A downloaded model was deleted, or could not be.
     static let modelDelete = "model.delete"
+    /// An import's sentences saved but its finalize verb failed twice:
+    /// the empty-pane card naming the next-launch sweep.
+    static let fileImportFinalizeLost = "fileImport.finalizeLost"
+    /// An import completed but its transcript could not be auto-opened.
+    static let fileImportOpenUnavailable = "fileImport.openUnavailable"
+    /// A producer failure that raced a cancellation, surfaced after the
+    /// cancel sequence resolved.
+    static let fileImportFailure = "fileImport.failure"
+    /// A failed-with-landed import opened as interrupted.
+    static let fileImportInterrupted = "fileImport.interrupted"
+    /// The post-import translation kick could not start: busy slot,
+    /// removed key, or an unavailable provider.
+    static let fileImportKick = "fileImport.kick"
+    /// A file-import entry refused at staging: models still loading, no
+    /// model on disk, or a live session in the way.
+    static let fileImportEntryRefused = "fileImport.entryRefused"
+    /// A manual archive-translation start refused under the import lock.
+    static let fileImportManualKick = "fileImport.manualKick"
 }
 
 /// State behind the toast stack. Posts are deduped by key — a repeat event

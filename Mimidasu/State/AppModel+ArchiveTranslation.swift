@@ -53,6 +53,10 @@ extension AppModel {
     /// session as a fresh full pass. The claim refuses while a run is active;
     /// a session no longer in the archive reports that instead of claiming.
     func beginArchiveTranslation(engine: RetranslateEngine, lang: String, sessionID: Int64) {
+        guard !importLockActive else {
+            postImportStickyCard(key: ToastKey.fileImportManualKick, notice: FileImportCopy.manualKickLocked)
+            return
+        }
         let entries: [SessionEntry]
         if let opened = pane.openArchive, opened.id == sessionID {
             // The pane's rows carry every landing since the archive opened.
@@ -98,6 +102,10 @@ extension AppModel {
     /// captured request, so it works whether or not that session is still
     /// open.
     func retryFailedArchiveTranslation() {
+        guard !importLockActive else {
+            postImportStickyCard(key: ToastKey.fileImportManualKick, notice: FileImportCopy.manualKickLocked)
+            return
+        }
         guard !archiveTranslationJob.isBusy,
               let run = archiveTranslationJob.lastRun,
               !archiveTranslationJob.failureIndexes.isEmpty
@@ -140,6 +148,12 @@ extension AppModel {
         engine: RetranslateEngine, lang: String, sessionID: Int64,
         presenter: ArchiveDisclosurePresenter
     ) {
+        // Under the import lock a staged disclosure would silently die
+        // with the run it can never start; refuse with the sticky card.
+        guard !importLockActive else {
+            postImportStickyCard(key: ToastKey.fileImportManualKick, notice: FileImportCopy.manualKickLocked)
+            return
+        }
         guard !archiveTranslationJob.isBusy, translationSession.providerAwaitingDisclosure == nil else {
             return
         }
@@ -180,11 +194,13 @@ extension AppModel {
     /// blocked anyway. The request is built first, then claimed
     /// synchronously — the run reads as claimed from this instant — and
     /// finally the async walk starts.
-    private func claimAndRunArchiveTranslation(_ request: ArchiveTranslationJob.Request) {
-        guard canOpenArchivedSession, archiveTranslationJob.claim(request) else { return }
+    @discardableResult
+    func claimAndRunArchiveTranslation(_ request: ArchiveTranslationJob.Request) -> Bool {
+        guard canOpenArchivedSession, archiveTranslationJob.claim(request) else { return false }
         Task { [archiveTranslationJob] in
             await archiveTranslationJob.run()
         }
+        return true
     }
 
     /// The unavailable card for a bulk start that never claimed: a genuinely

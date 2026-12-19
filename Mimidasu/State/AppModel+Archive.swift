@@ -123,7 +123,7 @@ extension AppModel {
     /// managing always work, but opening a transcript is blocked while any
     /// session is live-ish (the archive window shows an inline hint then).
     var canOpenArchivedSession: Bool {
-        !SessionPhaseMachine.isLiveOrStopping(phase)
+        !SessionPhaseMachine.isLiveOrStopping(phase) && !importLockActive
     }
 
     /// Opens a stored session read-only into the transcript pane: rows and

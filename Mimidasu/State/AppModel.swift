@@ -280,6 +280,57 @@ final class AppModel {
     /// in the bulk archive-translation surface.
     let archiveTranslationJob = ArchiveTranslationJob()
 
+    /// The staged or running file import, when one exists: staging present
+    /// holds the import lock (see the file-import surface) from the file's
+    /// first appearance until its terminal state releases it.
+    var importStaging: FileImportStaging?
+
+    /// The persisted sentence count awaiting a keep/discard answer, set
+    /// while the import prompt is presented; nil otherwise.
+    var pendingImportDiscardPromptCount: Int?
+
+    /// True while the import-specific confirmation (stop the running bulk
+    /// translation, then transcribe) is presented.
+    var pendingImportPhase2Confirmation = false
+
+    /// The security-scoped grant for the staged file, held from staging
+    /// until a terminal state (or a staging abandon) releases it. Retained
+    /// across re-stage exits so a retry press re-probes the same file.
+    @ObservationIgnored var importAccess: ScopedFileAccess?
+
+    /// The live import job, created at the Transcribe press and cleared
+    /// when its terminal outcome is handled. Nil while merely staged.
+    @ObservationIgnored var fileImportJob: FileImportJob?
+
+    /// Test seam for the import job's collaborators; nil builds the
+    /// production seams (real probe, decoder, and engine checkout).
+    @ObservationIgnored var fileImportSeams: FileImportJobSeams?
+
+    /// A prepared press retained while the phase-2 confirmation dwell
+    /// waits for the user's answer.
+    @ObservationIgnored var pendingImportPress: PreparedPress?
+
+    /// The staged file's URL and scope flag, retained for the press-time
+    /// job creation and swaps (the staging snapshot carries display data
+    /// only).
+    @ObservationIgnored var importStagedURL: URL?
+    @ObservationIgnored var importStagedScoped = false
+
+    /// Bumped by every staging probe; a probe publishes only while its
+    /// generation is current, so the last file chosen wins over the last
+    /// probe to finish.
+    @ObservationIgnored var importProbeGeneration = 0
+
+    /// An availability refresh deferred by the import lock; drained once
+    /// at lock release as one fresh pass.
+    @ObservationIgnored var pendingModelRefresh = false
+
+    /// Model adopts queued behind the import lock, FIFO by slot; a repeat
+    /// adopt of a queued choice keeps its original slot.
+    @ObservationIgnored var pendingAdopt: [(choice: ASRModelChoice, slot: Int)] = []
+
+    @ObservationIgnored var pendingAdoptNextSlot = 0
+
     /// Latest resolve result per choice (bundled → downloaded → dev, SHA-256
     /// verified). The Settings Model section reads it to enable selection;
     /// `modelURL` is the active choice's entry. Internal setter: written by
@@ -556,6 +607,13 @@ final class AppModel {
         sessionController.onEngineUnavailable = { [weak self] failure in
             self?.engineIsMock = false
             self?.asrEngineFailure = failure
+        }
+        sessionController.onCheckoutResolved = { [weak self] isMock, _ in
+            // An import checkout resolved a native engine: the failure and
+            // mock state belong to live begins, so clear them here without
+            // touching the Settings-owned model URL.
+            self?.engineIsMock = isMock
+            self?.asrEngineFailure = nil
         }
         sessionController.onSentence = { [weak self] sentence in
             self?.handleSentence(sentence)

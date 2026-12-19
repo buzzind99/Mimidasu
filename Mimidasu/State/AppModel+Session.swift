@@ -21,6 +21,7 @@ extension AppModel {
         // confirm path closes the archive first.
         guard pane.openArchive == nil else { return }
         guard !isCheckingModel else { return }
+        guard !importLockActive else { return }
         // A failed session restarts like an idle one (the sidebar offers
         // Start from `.failed`, and the failure card clears on the
         // next Start); every other active phase refuses. The quit-time latch
@@ -397,6 +398,21 @@ extension AppModel {
             // one already winding down): the teardown runs here.
             await performStop()
         }
+        // A file import winds down before the warm engine retires: its
+        // producer finalizes landed sentences (or abandons to the launch
+        // sweep) within the budget, and only an expired budget latches
+        // retirement without closing under the in-flight call.
+        if let fileImportJob {
+            pendingImportDiscardPromptCount = nil
+            let finished = await fileImportJob.finishForQuit()
+            guard finished else {
+                sessionController.latchRetiredWithoutClose()
+                NotificationCenter.default.post(
+                    name: .mimidasuTerminationTeardownComplete, object: nil
+                )
+                return
+            }
+        }
         retireWarmEngine()
         NotificationCenter.default.post(name: .mimidasuTerminationTeardownComplete, object: nil)
     }
@@ -449,6 +465,13 @@ extension AppModel {
         modelAvailabilityPassesInFlight -= 1
         isCheckingModel = modelAvailabilityPassesInFlight > 0
         guard generation == modelAvailabilityGeneration else { return }
+        // The whole tail defers atomically under the import lock:
+        // publication, the phase move, and the warm-up are dropped as one
+        // unit and re-run as one fresh pass at lock release.
+        guard !importLockActive else {
+            pendingModelRefresh = true
+            return
+        }
         let selected = asrModelSettings.selected
         // A pass can resolve a file the delete has just unlinked. A tombstoned
         // path is not a model any more; a re-downloaded file at the same path
@@ -484,6 +507,7 @@ extension AppModel {
     func selectModel(_ choice: ASRModelChoice) {
         guard !SessionPhaseMachine.isLiveOrStopping(phase) else { return }
         guard modelAvailability[choice] != nil else { return }
+        guard !importLockActive else { return }
         asrModelSettings.select(choice)
         modelSelectionRefresh = Task { await refreshModelAvailability() }
     }
@@ -492,7 +516,20 @@ extension AppModel {
     /// button is explicit intent): re-resolves availability so the new file
     /// is hashed + verified, then auto-selects it.
     func adoptDownloadedModel(_ choice: ASRModelChoice) async {
+        // Under the import lock the adopt queues instead of refreshing or
+        // selecting now; the queued adopt re-runs at lock release, after
+        // the one deferred fresh refresh pass.
+        guard !importLockActive else {
+            queuePendingAdopt(choice)
+            return
+        }
         await refreshModelAvailability()
+        // The lock may have engaged during the refresh: queue instead of
+        // selecting into it, so the adopt survives to the release drain.
+        guard !importLockActive else {
+            queuePendingAdopt(choice)
+            return
+        }
         selectModel(choice)
         // `selectModel` re-resolves in a tracked task; awaiting it here (one
         // extra pass, never overlapping `refreshModelAvailability`) means the
@@ -517,11 +554,12 @@ extension AppModel {
 
     /// Whether this card may offer its delete control right now.
     func canDeleteModel(_ choice: ASRModelChoice) -> Bool {
-        ModelInventory.canDelete(
-            choice,
-            installed: installedModels,
-            isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(phase)
-        )
+        !importLockActive
+            && ModelInventory.canDelete(
+                choice,
+                installed: installedModels,
+                isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(phase)
+            )
     }
 
     /// Deletes one downloaded model file. The last installed model is refused
@@ -551,6 +589,10 @@ extension AppModel {
         }
 
         let removedURL = modelAvailability[choice]
+        // Final lock re-check immediately before the unlink: a delete that
+        // parked across an await aborts here leaving selection and file
+        // intact (the post-await guards above fold the same check in).
+        guard !importLockActive else { return false }
         do {
             try modelRemove(choice)
         } catch {
