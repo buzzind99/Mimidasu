@@ -117,10 +117,12 @@ extension FileImportJob {
             await checkoutFailed(flags: flags, seams: seams)
             return
         }
+        // Decoder creation pulls its first buffer: preparing covers the
+        // identity revalidation and the decoder open that follow.
         await hop { [weak self] in
             self?.showProgress(
-                state: .transcribing, processedMS: 0, saved: nil, eta: nil,
-                indeterminate: false
+                state: .preparing, processedMS: 0, saved: nil, eta: nil,
+                indeterminate: true
             )
         }
         // Identity revalidation: the file on disk must still be the file
@@ -145,6 +147,12 @@ extension FileImportJob {
         } catch {
             await classify(death: .decode, context: context)
             return
+        }
+        await hop { [weak self] in
+            self?.showProgress(
+                state: .transcribing, processedMS: 0, saved: nil, eta: nil,
+                indeterminate: false
+            )
         }
         await runDecodeLoop(context: &context)
     }
@@ -365,13 +373,10 @@ extension FileImportJob {
         // failure it is, split by the same persisted count.
         let effectiveDeath = death ?? (writer.isFailed ? FileImportCauseKind.store : nil)
         if let effectiveDeath {
-            await failureSequence(death: effectiveDeath, ack: ack, row: row, seams: seams)
+            await failureSequence(death: effectiveDeath, context: context)
             return
         }
-        await cleanSequence(
-            rawCount: context.mapper.rawCount, ack: ack, row: row,
-            prepared: context.prepared, seams: seams
-        )
+        await cleanSequence(context: context)
     }
 
     private nonisolated func settleForQuit(
@@ -384,18 +389,41 @@ extension FileImportJob {
         }
     }
 
+    /// Quit latched at a fire point: settle the row silently for quit
+    /// instead of firing a terminal into a terminating model. Returns
+    /// true when settled.
+    private nonisolated func settledForQuit(
+        flags: FileImportRunFlags, ack: Int, row: Int64?, seams: FileImportJobSeams
+    ) async -> Bool {
+        guard flags.isQuitRequested else { return false }
+        await settleForQuit(ack: ack, row: row, seams: seams)
+        return true
+    }
+
     /// No token, producer died: zero persisted restages with the cause's
     /// copy; landed sentences finalize interrupted and auto-open.
     private nonisolated func failureSequence(
-        death: FileImportCauseKind, ack: Int, row: Int64?, seams: FileImportJobSeams
+        death: FileImportCauseKind, context: FileImportRunContext
     ) async {
+        let seams = context.seams
+        let flags = context.flags
+        let ack = context.writer.persistedCount
+        let row = context.writer.sessionID
         if ack == 0 {
-            await hop { [weak self] in self?.showRestage(notice: death.notice) }
+            if !flags.isQuitRequested {
+                await hop { [weak self] in self?.showRestage(notice: death.notice) }
+            }
+            if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+                return
+            }
             await fireTerminal(.restaged)
             return
         }
         guard let row else {
             await hop { [weak self] in self?.noteProducerFailure(death.notice) }
+            if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+                return
+            }
             await fireTerminal(.discarded)
             return
         }
@@ -404,6 +432,9 @@ extension FileImportJob {
         if !landed {
             landed = await seams.finalizeInterruptedFn(row)
         }
+        if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+            return
+        }
         await fireTerminal(landed ? .failedWithLanded(sessionID: row) : .finalizeLost)
     }
 
@@ -411,24 +442,45 @@ extension FileImportJob {
     /// otherwise the complete finalize runs (one retry), and its loss is
     /// the finalize-lost terminal.
     private nonisolated func cleanSequence(
-        rawCount: Int, ack: Int, row: Int64?, prepared: PreparedPress,
-        seams: FileImportJobSeams
+        context: FileImportRunContext
     ) async {
+        let seams = context.seams
+        let flags = context.flags
+        let ack = context.writer.persistedCount
+        let row = context.writer.sessionID
+        let prepared = context.prepared
+        let rawCount = context.mapper.rawCount
         if ack == 0 {
             let notice = rawCount == 0
                 ? FileImportCopy.noSpeech
                 : FileImportCopy.noJapaneseSpeech
-            await hop { [weak self] in self?.showRestage(notice: notice) }
+            if !flags.isQuitRequested {
+                await hop { [weak self] in self?.showRestage(notice: notice) }
+            }
+            if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+                return
+            }
             await fireTerminal(.restaged)
             return
         }
         guard let row else {
+            if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+                return
+            }
             await fireTerminal(.discarded)
             return
         }
         var landed = await seams.finalizeCompleteFn(row, prepared.probe.durationMS)
         if !landed {
             landed = await seams.finalizeCompleteFn(row, prepared.probe.durationMS)
+        }
+        if flags.isQuitRequested {
+            // A landed complete finalize stands as-is; a lost one gets
+            // the quit settle's interrupted finalize as its last chance.
+            if !landed {
+                await settleForQuit(ack: ack, row: row, seams: seams)
+            }
+            return
         }
         await fireTerminal(landed ? .completed(sessionID: row) : .finalizeLost)
     }
@@ -441,17 +493,15 @@ extension FileImportJob {
         seams: FileImportJobSeams, flags: FileImportRunFlags
     ) async {
         if ack == 0 {
-            if let row {
-                _ = await seams.deleteFn(row)
-            }
-            if let death {
-                await hop { [weak self] in self?.noteProducerFailure(death.notice) }
-            }
-            await fireTerminal(.discarded)
+            await discardForCancel(
+                death: death, ack: ack, row: row, seams: seams, flags: flags
+            )
             return
         }
         guard let row else {
-            await fireTerminal(.discarded)
+            await discardForCancel(
+                death: death, ack: ack, row: row, seams: seams, flags: flags
+            )
             return
         }
         let notice = death?.notice
@@ -460,6 +510,14 @@ extension FileImportJob {
         // the continuation is guaranteed to be waiting — no lost resume.
         let keep = await withCheckedContinuation { continuation in
             flags.setPromptContinuation(continuation)
+            // Quit may have latched — and its hook's take already run —
+            // between the classify check and this install: reclaim the
+            // continuation here so the producer never parks on a prompt
+            // that will never be presented. Take-first keeps the later
+            // hook attempt from double-resuming.
+            if flags.isQuitRequested {
+                flags.takePromptContinuation()?.resume(returning: true)
+            }
             Task { @MainActor [weak self] in
                 // Termination already owns the surface: never present the
                 // prompt into a teardown that has cleared it. The
@@ -489,6 +547,27 @@ extension FileImportJob {
             _ = await seams.deleteFn(row)
             await fireTerminal(.discarded)
         }
+    }
+
+    /// The promptless cancel resolutions: at zero persisted the partial
+    /// row deletes and a racing producer failure is noted first; either
+    /// way quit settles silently ahead of the discard fire.
+    private nonisolated func discardForCancel(
+        death: FileImportCauseKind?, ack: Int, row: Int64?,
+        seams: FileImportJobSeams, flags: FileImportRunFlags
+    ) async {
+        if ack == 0 {
+            if let row {
+                _ = await seams.deleteFn(row)
+            }
+            if let death {
+                await hop { [weak self] in self?.noteProducerFailure(death.notice) }
+            }
+        }
+        if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+            return
+        }
+        await fireTerminal(.discarded)
     }
 
     // MARK: - Piece arithmetic

@@ -11,8 +11,7 @@ extension AppModel {
     /// Folded into Start, archive-open, model selection/delete/adopt, and
     /// the archive-translation kick gates.
     var importLockActive: Bool {
-        guard let staging = importStaging else { return false }
-        return staging.jobState != .done
+        importStaging != nil
     }
 
     // MARK: - Staging
@@ -20,22 +19,25 @@ extension AppModel {
     /// Stages one chosen file: seeds the picks, holds security-scoped
     /// access, and starts the eager probe. Refused while an import is
     /// already staged (replacement goes through `swapStagedFile`) or
-    /// while a live session owns the pane phases.
-    func stageImportedFile(url: URL, securityScoped: Bool) {
+    /// while a live session owns the pane phases. Returns whether
+    /// staging engaged; every refusal returns false.
+    @discardableResult
+    func stageImportedFile(url: URL, securityScoped: Bool) -> Bool {
         // A pending disclosure sheet is modal: refuse silently behind it.
-        guard translationSession.providerAwaitingDisclosure == nil else { return }
-        guard importStaging == nil else { return }
+        guard translationSession.providerAwaitingDisclosure == nil, importStaging == nil else {
+            return false
+        }
         guard !SessionPhaseMachine.isLiveOrStopping(phase) else {
             postEntryRefusal(FileImportCopy.entryLiveSession)
-            return
+            return false
         }
         guard !isCheckingModel else {
             postEntryRefusal(FileImportCopy.entryModelsLoading)
-            return
+            return false
         }
         guard !modelAvailability.isEmpty else {
             postEntryRefusal(FileImportCopy.entryNoModel)
-            return
+            return false
         }
         importStagedURL = url
         importStagedScoped = securityScoped
@@ -62,6 +64,7 @@ extension AppModel {
             url: url, securityScoped: securityScoped,
             generation: importProbeGeneration, isSwap: false
         )
+        return true
     }
 
     /// Posts one transient entry-refusal card for a refused staging.
@@ -75,9 +78,12 @@ extension AppModel {
     /// Replaces the staged file while still staged; picks carry over. An
     /// invalid swap keeps the prior staging untouched and records the
     /// rejection inline; the prior file's access stays held until the
-    /// replacement probes ready.
+    /// replacement probes ready. Frozen while a phase-2 confirmation
+    /// retains its press snapshot.
     func swapStagedFile(url: URL, securityScoped: Bool) {
-        guard let staging = importStaging, staging.jobState == .staged else { return }
+        guard let staging = importStaging, staging.jobState == .staged,
+              !pendingImportPhase2Confirmation
+        else { return }
         importProbeGeneration += 1
         importStaging?.isProbing = true
         importStaging?.swapRejection = nil
@@ -97,7 +103,7 @@ extension AppModel {
         }
     }
 
-    private func applyStagingProbeOutcome(
+    func applyStagingProbeOutcome(
         _ outcome: FileProbeOutcome, url: URL, securityScoped: Bool, isSwap: Bool
     ) {
         guard var staging = importStaging else { return }
@@ -118,6 +124,12 @@ extension AppModel {
             importStaging = staging
             adoptProbedFile(url: url, securityScoped: securityScoped)
         case let .failed(failure):
+            if failure == .cancelled {
+                // A cancelled probe publishes no failure: the prior
+                // staging stands with probing cleared.
+                importStaging = staging
+                return
+            }
             if isSwap {
                 staging.swapRejection = failure
             } else {
@@ -160,11 +172,13 @@ extension AppModel {
     }
 
     /// Applies panel pick edits. Frozen outside the staged state (and
-    /// while a probe is in flight): a pick change mid-press would race
+    /// while a probe is in flight, and while a phase-2 confirmation
+    /// retains its press snapshot): a pick change mid-press would race
     /// the press snapshot.
     func updateStagingPicks(_ picks: FileImportPicks) {
         guard let staging = importStaging,
-              staging.jobState == .staged, !staging.isProbing
+              staging.jobState == .staged, !staging.isProbing,
+              !pendingImportPhase2Confirmation
         else { return }
         importStaging?.picks = picks
     }
@@ -196,6 +210,7 @@ extension AppModel {
         importAccess?.stop()
         importAccess = nil
         importStagedURL = nil
+        spawnDeferredModelDrain()
     }
 
     // MARK: - Press
@@ -206,6 +221,7 @@ extension AppModel {
     func pressTranscribe() async {
         guard let staging = importStaging,
               staging.jobState == .staged, !staging.isProbing,
+              !pendingImportPhase2Confirmation,
               case .ready = staging.probeOutcome
         else { return }
         guard !archive.isDegraded else {

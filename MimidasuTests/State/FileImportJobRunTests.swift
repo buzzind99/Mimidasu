@@ -345,4 +345,65 @@ struct FileImportJobRunTests {
         #expect(harness.projection.summaries.first?.status == .interrupted)
         #expect(harness.recorder.terminals.isEmpty)
     }
+
+    @Test("VAD absence skips silent forced pieces but decodes the loud one")
+    func vadAbsentSkipsSilentForcedPiece() async {
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spansError = .vadUnavailable("no vad")
+            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
+        }
+        let decoder = FileImportFakeDecoder()
+        // A 24 s tail window splits into two 12 s forced pieces; only the
+        // second carries signal (serve 13), so the first skips its decode.
+        decoder.configure { state in
+            state.chunkCount = 24
+            state.sampleValue = 0
+            state.sampleValuesByServe = [13: 0.05]
+        }
+        let harness = FileImportJobFixtures.makeHarness(asr: asr, decoder: decoder)
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        guard case .completed = harness.recorder.terminals.first else {
+            Issue.record("expected completed, got \(harness.recorder.terminals)")
+            return
+        }
+        #expect(asr.vadCalls == 1, "the VAD failure was taken once, then forced pieces took over")
+        #expect(asr.decodeCalls == 1, "only the loud forced piece decoded")
+    }
+
+    @Test("a writer failure landing mid-run stops the producer at the enqueue gate")
+    func writerFailureStopsProducerAtEnqueue() async {
+        let appendReturned = DispatchSemaphore(value: 0)
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
+            state.decodeResults = [
+                .success([FileImportJobFixtures.jaSegment("一つ目")]),
+                .success([FileImportJobFixtures.jaSegment("二つ目")])
+            ]
+            // Park the second decode until the writer's first batch has
+            // failed, so the failure latch is down before the next enqueue.
+            state.onDecode = { call in
+                if call == 2 {
+                    appendReturned.wait()
+                }
+            }
+        }
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: asr, decoder: FileImportFakeDecoder(),
+            appendFn: { _, _, _ in
+                appendReturned.signal()
+                return nil
+            }
+        )
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+        #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
+        #expect(asr.decodeCalls == 2, "the producer stopped instead of decoding on")
+    }
 }

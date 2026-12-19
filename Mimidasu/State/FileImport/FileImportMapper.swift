@@ -31,8 +31,7 @@ struct FileImportMapper {
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             rawCount += 1
-            guard segment.t0cs >= 0, segment.t1cs > segment.t0cs else { continue }
-            guard KanaClassification.containsJapanese(text), Self.hasContent(text) else {
+            guard segment.t0cs >= 0, segment.t1cs > segment.t0cs, KanaClassification.containsJapanese(text), Self.hasContent(text) else {
                 continue
             }
             sentences.append(Sentence(

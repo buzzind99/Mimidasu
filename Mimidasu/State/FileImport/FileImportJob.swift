@@ -288,6 +288,11 @@ final class FileImportJob {
         guard !flags.isPressAborted else { return .aborted }
         switch outcome {
         case let .failed(failure):
+            // A cancelled probe is an abort, not a refusal: like the
+            // abort latch above it publishes no failure state.
+            if failure == .cancelled {
+                return .aborted
+            }
             showRestageProbeFailure(failure)
             return .refused
         case let .ready(result, route):

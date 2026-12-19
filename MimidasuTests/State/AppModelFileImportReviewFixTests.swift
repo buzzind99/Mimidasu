@@ -621,4 +621,91 @@ struct FileImportJobReviewFixTests {
         #expect(harness.recorder.terminals.isEmpty)
         #expect(harness.recorder.snapshots.allSatisfy { snapshot in snapshot.jobState != .prompting })
     }
+
+    @Test("the preparing state publishes around decoder creation, before transcribing")
+    func preparingPublishesBeforeTranscribing() async {
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 2)]
+            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
+        }
+        let harness = FileImportJobFixtures.makeHarness(asr: asr, decoder: FileImportFakeDecoder())
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        let states = harness.recorder.snapshots.map(\.jobState)
+        guard let preparing = states.firstIndex(of: .preparing),
+              let transcribing = states.firstIndex(of: .transcribing)
+        else {
+            Issue.record("expected preparing then transcribing, got \(states)")
+            return
+        }
+        #expect(preparing < transcribing, "decoder creation reads preparing, not transcribing")
+    }
+
+    @Test("quit latched during the failure finalize settles silently instead of firing the terminal")
+    func quitDuringFailureFinalizeSettlesSilently() async {
+        let slot = FileImportJobSlot()
+        let attempts = Mutex(0)
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
+            state.decodeResults = [
+                .success([FileImportJobFixtures.jaSegment()]),
+                .failure(.createFailed("boom"))
+            ]
+        }
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: asr, decoder: FileImportFakeDecoder(),
+            finalizeInterruptedFn: { _ in
+                attempts.withLock { current in current += 1 }
+                slot.flags?.latchQuit()
+                return true
+            }
+        )
+        slot.job = harness.job
+        slot.flags = harness.job.flags
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) {
+            attempts.withLock { current in current } >= 1
+        })
+        // Awaiting the producer's end pins the fire point: the quit
+        // settle runs inside the producer before it returns.
+        _ = await harness.job.finishForQuit(timeout: .seconds(5))
+        #expect(harness.recorder.terminals.isEmpty, "no terminal fires into a terminating model")
+        #expect(attempts.withLock { current in current } == 2, "the quit settle re-finalizes once")
+    }
+
+    @Test("quit latched during the complete finalize keeps the landed finalize and stays silent")
+    func quitDuringCompleteFinalizeStaysSilent() async {
+        let slot = FileImportJobSlot()
+        let attempts = Mutex(0)
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 2)]
+            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
+        }
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: asr, decoder: FileImportFakeDecoder(),
+            finalizeCompleteFn: { _, _ in
+                attempts.withLock { current in current += 1 }
+                slot.flags?.latchQuit()
+                return true
+            }
+        )
+        slot.job = harness.job
+        slot.flags = harness.job.flags
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) {
+            attempts.withLock { current in current } >= 1
+        })
+        _ = await harness.job.finishForQuit(timeout: .seconds(5))
+        #expect(harness.recorder.terminals.isEmpty, "no terminal fires into a terminating model")
+        #expect(attempts.withLock { current in current } == 1, "a landed complete finalize is not re-settled")
+    }
 }

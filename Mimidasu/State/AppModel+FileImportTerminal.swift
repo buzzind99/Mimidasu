@@ -92,7 +92,7 @@ extension AppModel {
         importStagedURL = nil
     }
 
-    private func spawnDeferredModelDrain() {
+    func spawnDeferredModelDrain() {
         Task { @MainActor [weak self] in
             await self?.drainDeferredModelRefresh()
         }

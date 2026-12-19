@@ -393,14 +393,7 @@ enum AppModelFileImportLockFixtures {
             resolveModel: { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
             store: store,
             appendFn: { sentences, sessionID, metadata in
-                var resolved = sessionID
-                for sentence in sentences {
-                    guard let row = store.append(
-                        sentence: sentence, sessionID: resolved, metadata: metadata
-                    ) else { return nil }
-                    resolved = row
-                }
-                return resolved
+                store.appendBatch(sentences: sentences, sessionID: sessionID, metadata: metadata)
             },
             statFn: { _ in
                 let call = statCalls.withLock { current -> Int in

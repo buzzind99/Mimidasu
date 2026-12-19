@@ -30,6 +30,47 @@ struct AppModelFileImportRunGateTests {
         #expect(!model.archiveTranslationJob.isCancelled)
     }
 
+    @Test("swap and pick edits are refused while the phase-2 confirmation dwell retains its press")
+    func swapAndPicksFrozenDuringConfirmationDwell() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(url: url)
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
+        AppModelFileImportLockFixtures.claimDummyBulkRun(model: model)
+
+        await model.pressTranscribe()
+        #expect(model.pendingImportPhase2Confirmation)
+        #expect(model.importStaging?.jobState == .staged, "the shell reads staged during the dwell")
+
+        guard let jobBefore = model.fileImportJob else {
+            Issue.record("the gated press retains its job")
+            return
+        }
+        let pressBefore = model.pendingImportPress
+        await model.pressTranscribe()
+        #expect(model.fileImportJob === jobBefore, "a re-press behind the confirmation replaces nothing")
+        #expect(model.pendingImportPress == pressBefore, "the retained press snapshot stands")
+        #expect(model.pendingImportPhase2Confirmation)
+
+        let picksBefore = model.importStaging?.picks
+        var edited = picksBefore ?? FileImportPicks(
+            modelChoice: .lite, targetLang: "de", provider: .deepl
+        )
+        edited.provider = .deepl
+        edited.targetLang = "de"
+        model.updateStagingPicks(edited)
+        #expect(model.importStaging?.picks == picksBefore, "picks freeze behind the retained press")
+
+        model.swapStagedFile(
+            url: URL(fileURLWithPath: "/tmp/mimidasu-import-swap-target.wav"),
+            securityScoped: false
+        )
+        #expect(model.importStaging?.isProbing == false, "no swap probe starts during the dwell")
+        #expect(model.importStagedURL == url, "the retained press still names its file")
+
+        model.declineImportPhase2Cancellation()
+        #expect(!model.pendingImportPhase2Confirmation)
+    }
+
     @Test("confirm cancels the running bulk job before checkout")
     func confirmCancelsBeforeCheckout() async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
@@ -137,6 +178,101 @@ struct AppModelFileImportRunGateTests {
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
         #expect(card?.body.contains("no longer available") == true)
         #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
+    }
+
+    @Test("kick claim against a vanished record posts the busy card and sends nothing")
+    func kickClaimVanishedRecordPostsBusyCard() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportLock.vanished",
+            provider: .appleFast, translateAfter: true
+        )
+        // The complete finalize lands, then the record vanishes before
+        // the terminal stretch reads it back for the kick claim.
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model,
+            finalizeCompleteFn: { sessionID, _ in
+                _ = model.archiveProjection.delete(id: sessionID)
+                return true
+            }
+        )
+
+        await model.pressTranscribe()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportKick }
+        })
+        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
+        #expect(card?.title == "English translation did not start")
+        #expect(card?.body.contains("Another transcript is being translated") == true)
+        #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
+        let openCard = model.toasts.toasts.first { toast in
+            toast.key == ToastKey.fileImportOpenUnavailable
+        }
+        #expect(openCard != nil, "the vanished record also fails the auto-open")
+    }
+
+    @Test("kick claim folds already-translated sentences out of the missing scope")
+    func kickClaimFoldsTranslatedSentences() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportLock.pretranslated",
+            provider: .appleFast, translateAfter: true
+        )
+        // Two sentences land; the complete finalize lands and index 0
+        // already carries the kick target's translation when the claim
+        // reads it, leaving index 1 genuinely missing.
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
+            state.decodeResults = [
+                .success([FileImportJobFixtures.jaSegment("一つ目")]),
+                .success([FileImportJobFixtures.jaSegment("二つ目")])
+            ]
+        }
+        let decoder = FileImportFakeDecoder()
+        decoder.configure { state in
+            state.chunkCount = 3
+            state.sampleValue = 0.1
+        }
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, asrOverride: asr, decoderOverride: decoder,
+            finalizeCompleteFn: { sessionID, durationMS in
+                let landed = model.archiveProjection.finalize(
+                    session: sessionID, durationMS: durationMS, saved: false
+                )
+                _ = model.archive.upsert(
+                    translation: SentenceTranslation(lang: "en", text: "done"),
+                    index: 0, session: sessionID
+                )
+                return landed
+            }
+        )
+
+        // The kick's run must resolve an engine in this host: the echo
+        // double stands in for the on-device session so beginRun fires.
+        model.archiveTranslationJob.resolveEngine = { _, _ in
+            .ready(
+                engine: EchoTranslationEngine(transform: { text in "T:\(text)" }),
+                kind: .appleFast, capturedCredential: nil
+            )
+        }
+
+        await model.pressTranscribe()
+
+        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        guard let sessionID = model.pane.openSessionID else {
+            Issue.record("the completed import auto-opened")
+            return
+        }
+        let stored = model.archive.sessionResult(id: sessionID).successValue ?? nil
+        #expect(stored?.entries.count == 2, "both pieces landed before the kick claim reads them")
+        #expect(await pollUntil(timeout: 5) { model.archiveTranslationJob.lastRun != nil })
+        #expect(
+            model.archiveTranslationJob.lastRun?.request.translated == [0],
+            "the claim snapshot carries the already-translated index"
+        )
+        #expect(model.archiveTranslationJob.lastRun?.request.scope == .missing)
     }
 
     @Test("a key rotated under a wired run posts the sticky revocation card and keeps landings")

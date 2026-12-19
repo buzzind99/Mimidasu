@@ -7,7 +7,6 @@ enum FileImportJobState: Equatable, Sendable {
     case cancelling
     case prompting
     case finalizing
-    case done
 }
 
 struct FileImportPicks: Equatable, Sendable {

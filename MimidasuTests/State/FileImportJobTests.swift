@@ -177,6 +177,26 @@ struct FileImportJobTests {
         #expect(harness.job.staging.jobState == .staged)
     }
 
+    @Test("a cancelled preflight probe reads as aborted with no failure published")
+    func preflightCancelledProbeAborts() async {
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
+            probeFn: { _, _ in .failed(.cancelled) }
+        )
+
+        let preparation = await harness.job.preparePress(
+            picks: harness.job.staging.picks, settingsTarget: "en"
+        )
+
+        #expect(preparation == .aborted)
+        #expect(harness.job.staging.failureReason == nil, "a cancellation is not a refusal reason")
+        #expect(harness.job.staging.noticeTitle == nil)
+        guard case .ready = harness.job.staging.probeOutcome else {
+            Issue.record("prior ready outcome stands, got \(String(describing: harness.job.staging.probeOutcome))")
+            return
+        }
+    }
+
     @Test("preflight refuses while the archive store is degraded")
     func preflightStoreDegraded() async {
         let harness = FileImportJobFixtures.makeHarness(
