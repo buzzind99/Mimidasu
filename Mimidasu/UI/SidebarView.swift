@@ -399,6 +399,11 @@ extension SidebarView {
     }
 
     private var asrDetailColor: Color {
+        // The staging row summarizes the import pick, never the live
+        // engine's failure color.
+        if model.importStaging != nil {
+            return Theme.secondaryText
+        }
         if model.asrEngineFailure != nil {
             return model.engineIsMock ? Theme.dotYellow : Theme.liveRed
         }
@@ -439,13 +444,23 @@ extension SidebarView {
         runtime.isAppleFallbackLatched
     }
 
+    /// The archive plan's displayed provider while an import holds the
+    /// pane: the staging target and pick while translating, the live
+    /// Settings target and selection while the toggle is off. A filtered
+    /// Apple tier reads as the engine the import will actually use.
+    private var stagingDisplayedProvider: RetranslateEngine? {
+        guard let staging = model.importStaging else { return nil }
+        return staging.displayedProvider(model: model)
+    }
+
     /// Names the engine actually attached to the queue: an external run
     /// names `activeExternalProvider` (recorded at attachment time), never
     /// the picker — a mid-session selection change must not relabel an
-    /// engine the queue isn't using.
+    /// engine the queue isn't using. While an import holds the pane, the
+    /// archive plan's displayed provider for the staging picks instead.
     private var translationEngineName: String {
-        if let staging = model.importStaging {
-            return FileImportUICopy.providerName(staging.picks.provider)
+        if let provider = stagingDisplayedProvider {
+            return FileImportUICopy.providerName(provider)
         }
         return SidebarStatus.translationEngineName(
             activeEngine: runtime.engine,
@@ -456,8 +471,8 @@ extension SidebarView {
     }
 
     private var translationDetail: String {
-        if let staging = model.importStaging {
-            return FileImportUICopy.isExternal(staging.picks.provider) ? "External" : "On-device"
+        if let provider = stagingDisplayedProvider {
+            return FileImportUICopy.isExternal(provider) ? "External" : "On-device"
         }
         return SidebarStatus.translationDetail(
             status: model.translationSession.translationStatus,
