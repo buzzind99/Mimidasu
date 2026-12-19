@@ -1,11 +1,17 @@
 #!/bin/zsh
 #   scripts/lint.sh          check only (exit 1 on issues)
 #   scripts/lint.sh --fix    auto-format in place, then re-check
+#   scripts/lint.sh --changed       check only .swift files changed vs HEAD
+#   scripts/lint.sh --fix-changed   auto-format changed files, then re-check
 #
 # Compact output: one line per tool when clean; on violations, violations
 # grouped by rule as rule: file:line-ranges. Raw tool output: build/lint.log.
 # Runs in strict mode: SwiftLint warnings fail the script, as do SwiftFormat
 # violations and SwiftLint errors.
+# --changed modes use a HEAD base (staged+unstaged diff plus untracked
+# .swift files; deleted paths skipped). SwiftLint analyzer rules need a
+# whole-tree compilation-log run, so they apply only in the default and
+# --fix modes; full lint remains the pre-merge gate.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -15,16 +21,51 @@ mkdir -p build
 
 fail=0
 
-if [[ "${1:-}" == "--fix" ]]; then
+mode="${1:-}"
+if (( $# > 1 )); then
+  echo "usage: scripts/lint.sh [--fix|--changed|--fix-changed]" >&2; exit 2
+fi
+case "$mode" in
+  ""|--fix|--changed|--fix-changed) ;;
+  *) echo "usage: scripts/lint.sh [--fix|--changed|--fix-changed]" >&2; exit 2 ;;
+esac
+
+changed_files=()
+if [[ "$mode" == "--changed" || "$mode" == "--fix-changed" ]]; then
+  # && inside the substitution: failure of EITHER git command must fail the
+  # run (a bare newline sequence would report only the last command's status
+  # and silently skip linting tracked-modified files).
+  changed_out=$(git -c core.quotePath=false diff HEAD --name-only -- '*.swift' \
+                && git -c core.quotePath=false ls-files --others --exclude-standard -- '*.swift') \
+    || { echo "error: git diff/ls-files failed (not a git checkout?)" >&2; exit 2; }
+  while IFS= read -r f; do
+    if [[ -n "$f" && -f "$f" ]]; then changed_files+=("$f"); fi
+  done <<< "$changed_out"
+  if (( ${#changed_files[@]} == 0 )); then
+    echo "lint ($mode): no changed .swift files"
+    echo "RESULT: PASS"
+    exit 0
+  fi
+fi
+
+if [[ "$mode" == "--fix" ]]; then
   swiftformat . --quiet >> build/lint.log 2>&1
   echo "Formatted."
+elif [[ "$mode" == "--fix-changed" ]]; then
+  swiftformat --quiet "${changed_files[@]}" >> build/lint.log 2>&1
+  echo "Formatted ${#changed_files[@]} changed file(s)."
 fi
 
 # Capture both tools (no --quiet for swiftformat: it hides violation lines).
 sf_status=0
-sf_out=$(swiftformat --lint . 2>&1) || sf_status=$?
 sl_status=0
-sl_out=$(swiftlint --strict --quiet 2>&1) || sl_status=$?
+if [[ "$mode" == "--changed" || "$mode" == "--fix-changed" ]]; then
+  sf_out=$(swiftformat --lint "${changed_files[@]}" 2>&1) || sf_status=$?
+  sl_out=$(swiftlint --strict --quiet "${changed_files[@]}" 2>&1) || sl_status=$?
+else
+  sf_out=$(swiftformat --lint . 2>&1) || sf_status=$?
+  sl_out=$(swiftlint --strict --quiet 2>&1) || sl_status=$?
+fi
 printf '=== swiftformat --lint (exit %d) ===\n%s\n' "$sf_status" "$sf_out" >> build/lint.log
 printf '=== swiftlint (exit %d) ===\n%s\n' "$sl_status" "$sl_out" >> build/lint.log
 
