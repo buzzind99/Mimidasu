@@ -474,17 +474,23 @@ struct TapLookupSessionTests {
         let harness = TapLookupSessionHarness()
         let newer = found(["飴"])
         let stale = found(["雨"])
+        let staleAnchor = LookupAnchor.transcript(sentenceIndex: 0, tokenIndex: 0)
+        let currentAnchor = LookupAnchor.transcript(sentenceIndex: 1, tokenIndex: 2)
 
-        let staleTask = harness.session.tap(request("雨"), anchor: .liveStrip, favorites: .empty)
-        let newerTask = harness.session.tap(request("飴"), anchor: .liveStrip, favorites: .empty)
+        let staleTask = harness.session.tap(request("雨"), anchor: staleAnchor, favorites: .empty)
+        let newerTask = harness.session.tap(request("飴"), anchor: currentAnchor, favorites: .empty)
         try await waitOrCancel(2, in: harness.resolver)
 
         await harness.resolver.land(newer, surface: "飴")
         await newerTask.value
+        #expect(harness.session.presentation?.content == newer)
+        #expect(harness.session.anchor == currentAnchor)
         await harness.resolver.land(stale, surface: "雨")
         await staleTask.value
 
         #expect(harness.session.presentation?.content == newer)
+        #expect(harness.session.anchor == currentAnchor)
+        #expect(harness.session.popoverItem(for: staleAnchor) == nil)
         #expect(harness.spy.warnings.isEmpty)
         #expect(harness.spy.faults.isEmpty)
     }
@@ -499,9 +505,10 @@ struct TapLookupSessionTests {
     func staleFeedbackDrops(_ staleAnswer: LookupAnswer) async throws {
         let harness = TapLookupSessionHarness()
         let current = found(["飴"])
+        let currentAnchor = LookupAnchor.transcript(sentenceIndex: 0, tokenIndex: 1)
 
         let staleTask = harness.session.tap(request("雨"), anchor: .liveStrip, favorites: .empty)
-        let newerTask = harness.session.tap(request("飴"), anchor: .liveStrip, favorites: .empty)
+        let newerTask = harness.session.tap(request("飴"), anchor: currentAnchor, favorites: .empty)
         try await waitOrCancel(2, in: harness.resolver)
 
         await harness.resolver.land(current, surface: "飴")
@@ -510,6 +517,7 @@ struct TapLookupSessionTests {
         await staleTask.value
 
         #expect(harness.session.presentation?.content == current)
+        #expect(harness.session.anchor == currentAnchor)
         #expect(harness.spy.warnings.isEmpty)
         #expect(harness.spy.faults.isEmpty)
     }
@@ -529,6 +537,8 @@ struct TapLookupSessionTests {
         #expect(harness.session.presentation == nil)
         #expect(harness.session.anchor == nil)
         #expect(harness.session.popoverItem(for: .liveStrip) == nil)
+        #expect(harness.spy.warnings.isEmpty)
+        #expect(harness.spy.faults.isEmpty)
     }
 
     @Test(
@@ -548,13 +558,16 @@ struct TapLookupSessionTests {
         await harness.resolver.land(staleAnswer, surface: "xyz")
         await task.value
 
+        #expect(harness.session.presentation == nil)
         #expect(harness.spy.warnings.isEmpty)
         #expect(harness.spy.faults.isEmpty)
     }
 }
 
 /// Anchor ownership over the session surface: the pager keeps it, a fallback
-/// promotion outlives a later dismissal, and clear empties both halves.
+/// promotion outlives a later dismissal, clear empties both halves, a
+/// same-anchor retap keeps the newest content, and a dismissal does not
+/// retire an airborne answer.
 extension TapLookupSessionTests {
 
     @Test("a pager step leaves the anchor and popover ownership unchanged")
@@ -612,5 +625,61 @@ extension TapLookupSessionTests {
         #expect(harness.session.presentation == nil)
         #expect(harness.session.popoverItem(for: word) == nil)
         #expect(harness.session.popoverItem(for: .liveStrip) == nil)
+    }
+
+    @Test("a same-anchor rapid retap keeps the newest content and the anchor")
+    func sameAnchorRetapKeepsNewestContent() async throws {
+        let harness = TapLookupSessionHarness()
+        let anchor = LookupAnchor.transcript(sentenceIndex: 2, tokenIndex: 1)
+        let firstContent = found(["雨"])
+        let secondContent = found(["飴"])
+
+        let firstTask = harness.session.tap(request("雨"), anchor: anchor, favorites: .empty)
+        let secondTask = harness.session.tap(request("飴"), anchor: anchor, favorites: .empty)
+        try await waitOrCancel(2, in: harness.resolver)
+
+        await harness.resolver.land(secondContent, surface: "飴")
+        await secondTask.value
+        await harness.resolver.land(firstContent, surface: "雨")
+        await firstTask.value
+
+        let presentation = try #require(harness.session.presentation)
+        #expect(presentation.content == secondContent)
+        #expect(harness.session.anchor == anchor)
+        #expect(harness.session.popoverItem(for: anchor) == presentation)
+        #expect(harness.spy.warnings.isEmpty)
+        #expect(harness.spy.faults.isEmpty)
+    }
+
+    @Test("a dismissal is not a generation boundary: an airborne answer still re-presents")
+    func dismissalDoesNotInvalidateAnAirborneAnswer() async throws {
+        let harness = TapLookupSessionHarness()
+        let dismissedAnchor = LookupAnchor.transcript(sentenceIndex: 0, tokenIndex: 1)
+        let pendingAnchor = LookupAnchor.transcript(sentenceIndex: 2, tokenIndex: 0)
+        let pendingContent = found(["雨"])
+
+        // Prime the popover at one anchor.
+        _ = try await present(found(["飴"]), surface: "飴", anchor: dismissedAnchor, in: harness)
+        #expect(harness.session.anchor == dismissedAnchor)
+
+        // A second lookup goes airborne, and the first popover is dismissed
+        // while it is still parked — the dismissal is the only state change.
+        let pendingTask = harness.session.tap(
+            request("雨"), anchor: pendingAnchor, favorites: .empty
+        )
+        try await waitOrCancel(1, in: harness.resolver)
+        harness.session.dismissPopover(from: dismissedAnchor)
+        #expect(harness.session.anchor == nil)
+
+        await harness.resolver.land(pendingContent, surface: "雨")
+        await pendingTask.value
+
+        #expect(
+            harness.session.anchor == pendingAnchor,
+            "only a tap, a clear, or a session boundary retires an airborne answer — a dismissal does not"
+        )
+        #expect(harness.session.presentation?.content == pendingContent)
+        #expect(harness.spy.warnings.isEmpty)
+        #expect(harness.spy.faults.isEmpty)
     }
 }

@@ -274,7 +274,6 @@ suite	SidebarStatusTests	2	UI
 suite	SystemAudioCapturePauseTests	2	Audio
 suite	SystemAudioCaptureTeardownTests	2	Audio
 suite	SystemAudioCaptureTests	2	Audio
-suite	TapLookupSessionRaceTests	2	Dictionary
 suite	TapLookupSessionTests	2	Dictionary
 suite	TargetLanguageTests	2	Translation
 suite	TierVocabularyTests	2	Translation

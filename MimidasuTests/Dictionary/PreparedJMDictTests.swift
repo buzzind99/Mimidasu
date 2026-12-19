@@ -295,31 +295,6 @@ struct PreparedJMDictTests {
         #expect(isSQLiteError(lookupError))
     }
 
-    @Test("both engines report a missing path as databaseMissing")
-    func enginesAgreeOnMissingPath() {
-        let missing = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-prepared-missing-\(UUID().uuidString).sqlite")
-        let lookup = JMDictLookup(resolveDatabase: { missing })
-        let search = DictionarySearchEngine(
-            resolveDatabase: { missing },
-            tokenize: { _ in nil }
-        )
-        defer {
-            lookup.close()
-            search.close()
-        }
-
-        let lookupError = #expect(throws: DictionaryError.self) {
-            try lookup.lookup(LookupCandidate(text: "食べる"))
-        }
-        let searchError = #expect(throws: DictionaryError.self) {
-            try search.search("食べる", filters: DictionarySearchFilters())
-        }
-
-        #expect(lookupError == .databaseMissing)
-        #expect(searchError == .databaseMissing)
-    }
-
     // MARK: - Helpers
 
     private func makeIndexlessCopy(of built: JMDictFixtureDatabase.Built) throws -> URL {

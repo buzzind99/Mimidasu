@@ -156,12 +156,14 @@ final class DictionarySearchEngineLemmaGatingTests {
         #expect(hit.highlightRange == nil)
     }
 
-    @Test("prefers the genuine base over the unwrapped potential")
-    func lemmaPrefersBaseOverUnwrap() throws {
+    @Test("prefers the genuine base over the unwrapped potential", arguments: [false, true])
+    func lemmaPrefersBaseOverUnwrap(commonOnly: Bool) throws {
         // くれろ's base くれる exists, so the retry answers くれる and never
         // probes the くる unwrap — shape alone cannot tell a potential from
-        // a dictionary -える verb.
-        let outcome = try Self.baseOverUnwrapFixture().outcome("くれろ")
+        // a dictionary -える verb. Both くれる and くる are common, so the
+        // common-only row keeps both post-join rows: the base must still win
+        // and the unwrap must be dropped, matching the unfiltered order.
+        let outcome = try Self.baseOverUnwrapFixture().outcome("くれろ", commonOnly: commonOnly)
 
         #expect(outcome.hits.contains { hit in
             hit.entSeq == 9_990_181 && hit.matchKind == .lemma
@@ -212,19 +214,6 @@ final class DictionarySearchEngineLemmaGatingTests {
             hit.entSeq == 1_358_280 && hit.matchKind == .lemma
         })
         #expect(!filtered.hits.contains { hit in hit.entSeq == 9_990_183 })
-    }
-
-    @Test("prefers the genuine base over the unwrap when filtered")
-    func lemmaPrefersBaseOverUnwrapWhenFiltered() throws {
-        // Both くれる and くる are common, so a common-only search keeps both
-        // post-join rows: the base must still win and the unwrap must be
-        // dropped, matching the unfiltered two-stage order.
-        let filtered = try Self.baseOverUnwrapFixture().outcome("くれろ", commonOnly: true)
-
-        #expect(filtered.hits.contains { hit in
-            hit.entSeq == 9_990_181 && hit.matchKind == .lemma
-        })
-        #expect(!filtered.hits.contains { hit in hit.entSeq == 9_990_182 })
     }
 
     /// くれる's base and くる's potential unwrap, both common, so the lemma

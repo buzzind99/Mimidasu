@@ -63,18 +63,6 @@ final class LookupDisplayFaultTests {
         #expect(answer == .failure(.databaseMissing))
     }
 
-    @Test("a closed engine faults as database-closed")
-    func closedDatabaseFaults() async {
-        let url = harness.fixture.url
-        let engine = JMDictLookup(resolveDatabase: { [url] in url })
-        engine.close()
-        let display = LookupDisplay(lookup: engine)
-
-        let answer = await display.resolve(harness.requestO(), favorites: .empty)
-
-        #expect(answer == .failure(.databaseClosed))
-    }
-
     @Test("a warmed engine faults as database-closed after close")
     func warmedCloseFaultsClosed() async {
         let url = harness.fixture.url

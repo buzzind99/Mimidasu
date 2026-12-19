@@ -27,6 +27,11 @@ struct HostCompatTests {
         for statement in ArchiveDatabase.schema {
             try database.execute(statement)
         }
+
+        let columns = try Self.columnNames(of: "sessions", in: database)
+        #expect(columns.contains("source_kind"))
+        #expect(columns.contains("source_ext"))
+        #expect(columns.contains("file_size_bytes"))
     }
 
     @Test("the favorites schema executes on an empty in-memory database")
@@ -80,22 +85,6 @@ struct HostCompatTests {
             }
         }
         return names
-    }
-
-    @Test("a fresh archive schema carries the provenance columns")
-    func freshArchiveSchemaCarriesProvenanceColumns() throws {
-        let database = try Self.openInMemoryDatabase()
-        defer { database.close() }
-
-        try database.execute("PRAGMA foreign_keys = ON")
-        for statement in ArchiveDatabase.schema {
-            try database.execute(statement)
-        }
-
-        let columns = try Self.columnNames(of: "sessions", in: database)
-        #expect(columns.contains("source_kind"))
-        #expect(columns.contains("source_ext"))
-        #expect(columns.contains("file_size_bytes"))
     }
 
     @Test("the provenance migration upgrades an old-shape table, idempotently", Tier0Trait())

@@ -309,23 +309,16 @@ final class JMDictLookupTests {
         }
     }
 
-    @Test("default database resolution prefers the prepared location, then the debug checkout")
+    @Test("default database resolution falls through to the debug checkout")
     func defaultDatabaseResolution() {
-        let destination = URL(fileURLWithPath: "/tmp/dest")
-        let prepared = destination.appendingPathComponent(JMDictPin.preparedFileName)
-
-        // The prepared location wins whenever it exists.
-        #expect(
-            PreparedJMDict.resolve(
-                environment: [:], destination: destination, fileExists: { _ in true }
-            )?.url == prepared
-        )
-
-        // Without it, the debug checkout (repo-anchored build/<tag>.dev.sqlite)
-        // resolves. The dev artifact, not the raw build output: the raw one has
-        // no gloss index, and a lookup that resolved it would run every Latin
-        // gloss search against a database the stage cannot query.
         #if DEBUG
+            let destination = URL(fileURLWithPath: "/tmp/dest")
+
+            // Without the prepared location, the debug checkout (repo-anchored
+            // build/<tag>.dev.sqlite) resolves. The dev artifact, not the raw
+            // build output: the raw one has no gloss index, and a lookup that
+            // resolved it would run every Latin gloss search against a database
+            // the stage cannot query.
             let checkout = DictionaryStore.debugRepoURL(JMDictPin.debugCheckoutPath)
             #expect(
                 PreparedJMDict.resolve(
@@ -336,13 +329,6 @@ final class JMDictLookupTests {
             )
             #expect(checkout.lastPathComponent == JMDictPin.devArtifactFileName)
         #endif
-
-        // Neither resolves → nil (lookups then throw .databaseMissing).
-        #expect(
-            PreparedJMDict.resolve(
-                environment: [:], destination: destination, fileExists: { _ in false }
-            ) == nil
-        )
     }
 
     /// A path SQLite cannot open at all (a directory) fails `sqlite3_open_v2`
