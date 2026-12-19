@@ -8,7 +8,7 @@ import Testing
 /// Driven through `init(spellings:)` rather than a database — the seam folds
 /// and sorts exactly as the load does, so these are assertions about the
 /// matching rules, not about a corpus.
-@Suite("Case-bearing headword spellings")
+@Suite("Case-bearing headword spellings", Tier2Trait())
 struct CaseHeadwordSpellingsTests {
     private let mixed = CaseHeadwordSpellings(spellings: ["ActiveX", "iPhone", "TKG"])
 

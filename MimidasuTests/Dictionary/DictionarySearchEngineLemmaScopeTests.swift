@@ -7,7 +7,7 @@ import Testing
 /// name, which has no dictionary form to be.
 /// Split from the lemma suites to respect the type-body budget. Everything
 /// here runs offline with an injected tokenizer.
-@Suite("DictionarySearchEngine lemma scope")
+@Suite("DictionarySearchEngine lemma scope", Tier2Trait())
 final class DictionarySearchEngineLemmaScopeTests {
     /// A 食べ汚す-shaped compound the lemma probe merely extends, plus a
     /// name whose reading the probe spells out exactly.

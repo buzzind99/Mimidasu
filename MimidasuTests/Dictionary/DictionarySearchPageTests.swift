@@ -4,7 +4,7 @@ import Testing
 /// Pins the pure projection from a search outcome and a window to the values
 /// the list renders: the visible slice, the count, the footer action, and the
 /// empty message. Every outcome here is synthetic, so no database is involved.
-@Suite("Dictionary search page")
+@Suite("Dictionary search page", Tier2Trait())
 struct DictionarySearchPageTests {
     private func makeHits(_ count: Int) -> [DictionarySearchHit] {
         (0 ..< count).map { index in

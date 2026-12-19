@@ -6,7 +6,7 @@ import Testing
 /// string from the single copy authority (`DictionaryError.errorDescription`),
 /// and the same bare miss reads as a miss — never a failure — on the row path
 /// and the tap path alike.
-@Suite("Lookup cross-path consistency")
+@Suite("Lookup cross-path consistency", Tier2Trait())
 @MainActor
 struct LookupCrossPathConsistencyTests {
 

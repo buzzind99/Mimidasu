@@ -9,7 +9,7 @@ import Testing
 /// (true NFKC) at the SQL boundary, so halfwidth and fullwidth spellings
 /// answer identically; one end-to-end test drives it through the
 /// annotator's gate as well.
-@Suite("JMDictLookup headword gate")
+@Suite("JMDictLookup headword gate", Tier2Trait())
 final class JMDictHeadwordGateTests {
     private let databaseURL: URL
     private let engine: JMDictLookup

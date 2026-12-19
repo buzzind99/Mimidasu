@@ -6,7 +6,7 @@ import Testing
 /// what it ranks, which field the highlight lands in, and how the filters,
 /// errors and the outcome envelope read. Everything here runs offline — the
 /// live suite beside it covers what the fixture is too small to stage.
-@Suite("DictionarySearchEngine")
+@Suite("DictionarySearchEngine", Tier2Trait())
 final class DictionarySearchEngineTests {
     private let fixture: DictionarySearchFixture
 

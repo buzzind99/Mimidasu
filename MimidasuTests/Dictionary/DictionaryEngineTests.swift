@@ -92,7 +92,7 @@ private func makeFakeFFI(
 
 // MARK: - DictionaryEngine (fake runtime)
 
-@Suite("DictionaryEngine", .serialized)
+@Suite("DictionaryEngine", .serialized, Tier2Trait(), .timeLimit(.minutes(2)))
 struct DictionaryEngineTests {
 
     init() {
@@ -300,7 +300,7 @@ struct DictionaryEngineTests {
 /// must index the original input's Unicode scalars by construction — the
 /// adversarial tests pin it. The shared `LiveDictionaryRuntime` backs the
 /// suite (see its doc comment for the leak-test footprint constraint).
-@Suite("DictionaryEngine live runtime", .enabled(if: LiveDictionaryRuntime.isAvailable))
+@Suite("DictionaryEngine live runtime", .enabled(if: LiveDictionaryRuntime.isAvailable), Tier3Trait())
 struct DictionaryEngineLiveTests {
 
     // MARK: Helpers

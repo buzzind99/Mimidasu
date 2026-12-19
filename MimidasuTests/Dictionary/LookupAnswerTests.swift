@@ -5,7 +5,7 @@ import Testing
 /// case, and the accessor semantics carried over from the pinned content —
 /// found/not-found expose their display and fallbacks, no-hit and failure
 /// expose none. Pure unit tests — no engine, no database.
-@Suite("LookupAnswer")
+@Suite("LookupAnswer", Tier2Trait())
 struct LookupAnswerTests {
 
     // MARK: - Fixtures

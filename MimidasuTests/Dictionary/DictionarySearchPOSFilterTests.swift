@@ -5,7 +5,7 @@ import Testing
 /// multi-select union, and coexistence with the other filters. Split from
 /// `DictionarySearchFilterTests` so both types stay inside the body budget.
 /// Everything here runs offline.
-@Suite("DictionarySearchPOSFilters")
+@Suite("DictionarySearchPOSFilters", Tier2Trait())
 struct DictionarySearchPOSFilterTests {
     @Test("maps the closed vocabularies and verb/adjective families", arguments: zip(
         ["aux-adj", "adv", "aux", "pref", "suf", "n-pref", "n-suf", "num",

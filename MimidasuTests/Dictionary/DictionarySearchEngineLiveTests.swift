@@ -7,7 +7,7 @@ import Testing
 /// saturates the window, the load-more that widens it, and the bounded-fetch
 /// budgets the tuning constants exist to hold. Live-gated — it runs against the
 /// pinned prepared database, and disables itself when that is not installed.
-@Suite("DictionarySearchEngine live", .enabled(if: InstalledJMDict.url != nil))
+@Suite("DictionarySearchEngine live", .enabled(if: InstalledJMDict.url != nil), Tier3Trait())
 struct DictionarySearchEngineLiveTests {
     private func makeEngine() throws -> DictionarySearchEngine {
         DictionarySearchEngine(

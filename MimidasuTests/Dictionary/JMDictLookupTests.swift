@@ -2,7 +2,7 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-@Suite("JMDictLookup")
+@Suite("JMDictLookup", Tier2Trait())
 final class JMDictLookupTests {
     private let databaseURL: URL
     /// Shared with `JMDictLookupHeadwordRowTests`, which extends this suite
@@ -43,7 +43,7 @@ final class JMDictLookupTests {
 
     // MARK: Hits
 
-    @Test("hits the lemma candidate with pitch and JLPT from the matched headword row")
+    @Test("hits the lemma candidate with pitch and JLPT from the matched headword row", Tier0Trait())
     func lemmaHit() throws {
         let result = try #require(try engine.lookup(LookupCandidate(text: "食べる")))
         #expect(result.matched == "食べる")
@@ -156,7 +156,7 @@ final class JMDictLookupTests {
         #expect(entry.senses.map(\.glosses.first) == ["there", "that far"])
     }
 
-    @Test("keeps the kana-restricted sense for a reading inside the restriction")
+    @Test("keeps the kana-restricted sense for a reading inside the restriction", Tier0Trait())
     func kanaRestrictedSenseKept() throws {
         let result = try #require(try engine.lookup(LookupCandidate(text: "あそこ")))
 
@@ -172,7 +172,7 @@ final class JMDictLookupTests {
 
     // MARK: Misses
 
-    @Test("returns nil for a candidate with no headword")
+    @Test("returns nil for a candidate with no headword", Tier0Trait())
     func noHitReturnsNil() throws {
         #expect(try engine.lookup(LookupCandidate(text: "きのこっぷ")) == nil)
     }

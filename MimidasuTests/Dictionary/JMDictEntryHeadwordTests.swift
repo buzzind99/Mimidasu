@@ -19,7 +19,7 @@ private let headwordExpectations: [String?] = [
 /// The written form a star keys on: the kanji writing when present, the
 /// reading otherwise, with an empty spelling counting as absent — pinned on
 /// the entry property and on the static rule it delegates to.
-@Suite("JMDict entry headword")
+@Suite("JMDict entry headword", Tier2Trait())
 struct JMDictEntryHeadwordTests {
 
     // MARK: - Fixtures

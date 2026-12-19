@@ -128,7 +128,7 @@ private func present(
 }
 
 @MainActor
-@Suite("TapLookupSession")
+@Suite("TapLookupSession", Tier2Trait())
 struct TapLookupSessionTests {
 
     // MARK: - Answer routing

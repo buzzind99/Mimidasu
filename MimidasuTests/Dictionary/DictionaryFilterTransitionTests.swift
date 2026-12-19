@@ -5,7 +5,7 @@ import Testing
 /// rules, the match-group and clear floors, normalization, and a seeded walk
 /// over random event sequences. No database and no window — every case is a
 /// value assertion on `apply` and `normalized`.
-@Suite("DictionaryFilterTransition")
+@Suite("DictionaryFilterTransition", Tier2Trait())
 struct DictionaryFilterTransitionTests {
 
     // MARK: - Toggle carry-over

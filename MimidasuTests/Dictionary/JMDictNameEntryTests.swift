@@ -7,7 +7,7 @@ import Testing
 /// the lookup, pager ranking, and reading fallback must resolve them with
 /// zero JMnedict-specific query paths, and the WITHOUT ROWID primary key
 /// must keep the coincident-spelling metadata pickup keb-first.
-@Suite("JMDictLookup JMnedict name entries")
+@Suite("JMDictLookup JMnedict name entries", Tier2Trait())
 final class JMDictNameEntryTests {
     private let databaseURL: URL
     private let engine: JMDictLookup

@@ -4,7 +4,7 @@ import Testing
 
 /// The four pager-ranking tiers — surface match, reading match, commonness,
 /// ent_seq — pinned on synthetic homographs sharing one headword.
-@Suite("JMDictLookup pager ranking")
+@Suite("JMDictLookup pager ranking", Tier2Trait())
 final class JMDictLookupPagerRankingTests {
     private let databaseURL: URL
     private let engine: JMDictLookup

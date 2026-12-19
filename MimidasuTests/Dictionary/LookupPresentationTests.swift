@@ -5,7 +5,7 @@ import Testing
 /// identity preservation, and pager clamping. Pure transforms — no engine,
 /// database, or app state — plus the one routing rule the session applies:
 /// only a pinnable answer ever becomes one.
-@Suite("LookupPresentation")
+@Suite("LookupPresentation", Tier2Trait())
 struct LookupPresentationTests {
 
     // MARK: - Fixtures

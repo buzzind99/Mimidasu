@@ -74,7 +74,7 @@ func pagerStart(for answer: LookupAnswer) -> Int {
     LookupPresentation.initial(content: answer, entryIndex: 0).entryIndex
 }
 
-@Suite("LookupDisplay")
+@Suite("LookupDisplay", Tier2Trait())
 final class LookupDisplayTests {
     private let harness: LookupDisplayHarness
 

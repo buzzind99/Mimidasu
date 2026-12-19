@@ -6,7 +6,7 @@ import Testing
 /// The lemma retry over the fixture database: kana inflected forms, the
 /// romaji bridge through the converted kana, and the potential-form unwrap.
 /// Everything here runs offline with an injected tokenizer.
-@Suite("DictionarySearchEngine lemma")
+@Suite("DictionarySearchEngine lemma", Tier2Trait())
 final class DictionarySearchEngineLemmaTests {
     private let fixture: DictionarySearchFixture
 

@@ -24,7 +24,7 @@ private let liveDatabaseURL: URL? = {
     return FileManager.default.fileExists(atPath: checkout.path) ? checkout : nil
 }()
 
-@Suite("JMDictLookup live database", .enabled(if: liveDatabaseURL != nil))
+@Suite("JMDictLookup live database", .enabled(if: liveDatabaseURL != nil), Tier3Trait())
 struct JMDictLookupLiveTests {
     private let engine: JMDictLookup
 

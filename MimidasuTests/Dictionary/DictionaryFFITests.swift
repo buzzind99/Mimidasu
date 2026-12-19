@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - DictionaryFFI loading
 
-@Suite("DictionaryFFI loading")
+@Suite("DictionaryFFI loading", Tier2Trait())
 struct DictionaryFFITests {
 
     @Test("returns nil when the library is missing")

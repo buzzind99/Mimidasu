@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// The engine-level expansion entry point over the fixture database.
-@Suite("JMDictLookup forward expansion")
+@Suite("JMDictLookup forward expansion", Tier2Trait())
 final class JMDictLookupExpansionTests {
     private let databaseURL: URL
     private let engine: JMDictLookup

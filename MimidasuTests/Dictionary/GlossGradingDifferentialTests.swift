@@ -20,7 +20,7 @@ import Testing
 /// column offset zero, and a column whose fold is not the identity.
 ///
 /// Live-gated, like the recall suite: it needs the pinned prepared database.
-@Suite("Gloss grading differential", .enabled(if: InstalledJMDict.url != nil))
+@Suite("Gloss grading differential", .enabled(if: InstalledJMDict.url != nil), Tier3Trait())
 struct GlossGradingDifferentialTests {
     /// Probes chosen to reach every branch: a prefix match, a whole-word match
     /// buried mid-column, and a substring match. All at least three characters

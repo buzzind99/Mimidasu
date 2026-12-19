@@ -5,7 +5,7 @@ import Testing
 /// the prolonged-sound and script-switch probes, the prefix-only switch probe
 /// a mixed-script reading is reached by, and the apostrophe a stranded sokuon
 /// reads back as.
-@Suite("DictionarySearchEngine prolonged candidates")
+@Suite("DictionarySearchEngine prolonged candidates", Tier2Trait())
 struct DictionarySearchEngineProlongedTests {
 
     @Test("a dash spelling probes the marked reading and both scripts of it")

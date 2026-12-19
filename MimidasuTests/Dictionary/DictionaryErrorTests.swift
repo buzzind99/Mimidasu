@@ -6,7 +6,7 @@ import Testing
 /// through both description entry points, the one SQLite mapper, and the
 /// total map every thrown error passes through. Pure unit tests — no
 /// database, no annotator.
-@Suite("DictionaryError")
+@Suite("DictionaryError", Tier2Trait())
 struct DictionaryErrorTests {
 
     struct Row: Sendable {

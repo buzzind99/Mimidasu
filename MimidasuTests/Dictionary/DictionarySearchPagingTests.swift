@@ -4,7 +4,7 @@ import Testing
 /// What a search hands back: every row the stages it ran found, and the
 /// window's say over which stages ran at all. Everything here runs offline over
 /// the fixture database.
-@Suite("DictionarySearch paging")
+@Suite("DictionarySearch paging", Tier2Trait())
 struct DictionarySearchPagingTests {
     /// A state over the ordinary fixture: a handful of rows, every one of which
     /// fits a single page, so the window is all these cases have to narrow.

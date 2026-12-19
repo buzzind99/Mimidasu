@@ -22,7 +22,7 @@ import Testing
 /// The probe is `ion` instead: 34,703 word entries (36,218 word-range sense
 /// rows) and 11,691 name entries, the densest three-character crossing of the
 /// offset in the corpus.
-@Suite("JMDict gloss index uncapped scope", .enabled(if: InstalledJMDict.url != nil))
+@Suite("JMDict gloss index uncapped scope", .enabled(if: InstalledJMDict.url != nil), Tier3Trait())
 struct JMDictGlossIndexScopeTests {
     private func database() throws -> SQLiteDatabase {
         guard let url = InstalledJMDict.url else { throw CancellationError() }

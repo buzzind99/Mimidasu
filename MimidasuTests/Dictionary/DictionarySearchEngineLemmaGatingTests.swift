@@ -6,7 +6,7 @@ import Testing
 /// dual-arm, base-before-unwrap order, and the `requiresExactCount` refusal.
 /// Split from `DictionarySearchEngineLemmaTests` to respect the type-body
 /// budget. Everything here runs offline with an injected tokenizer.
-@Suite("DictionarySearchEngine lemma gating")
+@Suite("DictionarySearchEngine lemma gating", Tier2Trait())
 final class DictionarySearchEngineLemmaGatingTests {
     private let fixture: DictionarySearchFixture
 

@@ -14,7 +14,7 @@ import Testing
 ///
 /// Split from the two main suites to keep them inside the type-body ceiling;
 /// the fixture harness is the same one line for line.
-@Suite("DictionarySearchEngine badge metadata")
+@Suite("DictionarySearchEngine badge metadata", Tier2Trait())
 final class DictionarySearchEngineBadgeTests {
     private let fixture: DictionarySearchFixture
 

@@ -19,7 +19,7 @@ import Testing
 /// as it did because hand-built corpora happen to agree. Hence the real
 /// database, and hence the accented probes below — an ASCII-only probe set
 /// passes against an index that folds nothing at all.
-@Suite("JMDict gloss index recall", .enabled(if: InstalledJMDict.url != nil))
+@Suite("JMDict gloss index recall", .enabled(if: InstalledJMDict.url != nil), Tier3Trait())
 struct JMDictGlossIndexRecallTests {
     private func database() throws -> SQLiteDatabase {
         guard let url = InstalledJMDict.url else {

@@ -183,7 +183,7 @@ func makeJMDictSmokeDatabase(
 
 // MARK: - DictionaryStore
 
-@Suite("DictionaryStore", .serialized)
+@Suite("DictionaryStore", .serialized, Tier2Trait(), .timeLimit(.minutes(2)))
 final class DictionaryStoreTests {
 
     let tempRootDirectory: TemporaryDirectory

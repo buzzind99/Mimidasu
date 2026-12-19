@@ -9,7 +9,7 @@ import Testing
 /// A generic internal error stays covered at the pure map in
 /// `DictionaryErrorTests`: the engine is concrete, so no throwing stub seam
 /// exists for it here and none is introduced.
-@Suite("LookupDisplay faults")
+@Suite("LookupDisplay faults", Tier2Trait())
 final class LookupDisplayFaultTests {
     private let harness: LookupDisplayHarness
 

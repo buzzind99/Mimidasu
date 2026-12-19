@@ -6,7 +6,7 @@ import Testing
 /// adoption accepts, and how each open failure surfaces. The engine agreement
 /// cases pin that lookup and search report the same infrastructure failure for
 /// the same path.
-@Suite("PreparedJMDict")
+@Suite("PreparedJMDict", Tier2Trait())
 struct PreparedJMDictTests {
     private let destination = URL(fileURLWithPath: "/tmp/prepared-jmdict-tests", isDirectory: true)
 

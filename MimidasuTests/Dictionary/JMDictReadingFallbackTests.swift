@@ -5,7 +5,7 @@ import Testing
 /// The annotator's reading fallback (`JMDictLookup.reading(forWriting:)`)
 /// over the fixture database: the minimal kanji-writing → entry-reading
 /// query behind the tokenizer's standalone-kanji gaps (圧, 灼, …).
-@Suite("JMDictLookup reading fallback")
+@Suite("JMDictLookup reading fallback", Tier2Trait())
 final class JMDictReadingFallbackTests {
     private let databaseURL: URL
     private let engine: JMDictLookup

@@ -4,7 +4,7 @@ import Testing
 /// The JMnedict half's frozen facts: the ingest offset that separates words
 /// from names, the name predicate the entry property agrees with, and the
 /// name-type vocabulary the badge rows and the filter read.
-@Suite("JMDict name entries")
+@Suite("JMDict name entries", Tier2Trait())
 struct JMDictNameEntriesTests {
 
     // MARK: - Fixtures

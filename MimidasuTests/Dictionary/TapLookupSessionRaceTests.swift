@@ -87,7 +87,7 @@ private func found(_ headwords: [String]) -> LookupAnswer {
 /// ordering is deterministic; ordinary answer routing stays in
 /// `TapLookupSessionTests`.
 @MainActor
-@Suite("TapLookupSession races")
+@Suite("TapLookupSession races", Tier2Trait())
 struct TapLookupSessionRaceTests {
 
     // MARK: - Landing order

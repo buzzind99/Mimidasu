@@ -5,7 +5,7 @@ import Testing
 /// standalone verbs whose base is the potential itself (作れる), which
 /// misses the JMDict headword index — the expansion queries the unwrapped
 /// dictionary form (作る) as a second lemma candidate behind it.
-@Suite("JMDictExpansion potential unwrap")
+@Suite("JMDictExpansion potential unwrap", Tier2Trait())
 final class JMDictPotentialUnwrapTests {
     private func segments(_ pairs: (surface: String, lemma: String?)...) -> [LookupSegment] {
         pairs.map { pair in LookupSegment(surface: pair.surface, lemma: pair.lemma) }

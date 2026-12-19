@@ -10,7 +10,7 @@ import Testing
 /// statement the ingestion build executes — which keeps the DDL honest: if
 /// it ever stops producing an index the planner will serve the load from,
 /// these tests are where that shows.
-@Suite("JMDict case index")
+@Suite("JMDict case index", Tier2Trait())
 final class JMDictCaseIndexTests {
     private let directory: URL
     private let source: DictionarySearchFixture

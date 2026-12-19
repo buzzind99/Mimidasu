@@ -16,12 +16,12 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 /// against a throwaway in-memory database. The usability cases build the same
 /// throwaway fixture the lookup suites use, whose index comes from the
 /// production DDL; see `JMDictFTSIndexErrorTests` for the error rendering.
-@Suite("JMDictFTSIndex host capability")
+@Suite("JMDictFTSIndex host capability", Tier2Trait())
 struct JMDictFTSIndexCapabilityTests {
 
     // MARK: - Resolution
 
-    @Test("the resolver follows the capability probe")
+    @Test("the resolver follows the capability probe", Tier0Trait())
     func resolutionMatchesCapability() {
         let resolved = JMDictFTSIndex.createSQL
         let pinned = SQLiteDatabase.supportsTrigramDiacriticPin
@@ -87,7 +87,7 @@ struct JMDictFTSIndexCapabilityTests {
         #expect(JMDictFTSIndex.isAvailable)
     }
 
-    @Test("the fallback declaration executes on this host")
+    @Test("the fallback declaration executes on this host", Tier0Trait())
     func fallbackDeclarationIsAccepted() {
         // The declaration a floor host runs. It has to be spendable here too:
         // the fixture builders and the pre-3.45 path both use it.
@@ -412,7 +412,7 @@ struct JMDictFTSIndexCapabilityTests {
 /// `IndexError` reaches the user through the dictionary card's body, which
 /// renders `localizedDescription`: without `LocalizedError` it would read as
 /// the opaque default `(Mimidasu.JMDictFTSIndex.IndexError error 0.)`.
-@Suite("JMDictFTSIndex error reporting")
+@Suite("JMDictFTSIndex error reporting", Tier2Trait())
 struct JMDictFTSIndexErrorTests {
     @Test("a corpus overflow names the corpus fault and the addressed limit")
     func senseCountOverflowIsActionable() throws {

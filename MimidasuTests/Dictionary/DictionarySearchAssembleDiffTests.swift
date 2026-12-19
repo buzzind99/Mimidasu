@@ -15,7 +15,7 @@ import Testing
 /// So the old shape is reimplemented here verbatim and run against the new one
 /// over a fixture whose survivors exceed `maxRows` — the only regime where the
 /// two can actually differ, since below `maxRows` both join everything.
-@Suite("DictionarySearch assemble reorder")
+@Suite("DictionarySearch assemble reorder", Tier2Trait())
 struct DictionarySearchAssembleDiffTests {
     /// Survivors in excess of `maxRows`, a third of them common, with gloss
     /// text that varies in length — so the three keys that can vary in this

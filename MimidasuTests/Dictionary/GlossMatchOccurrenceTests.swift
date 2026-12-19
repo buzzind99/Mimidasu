@@ -5,7 +5,7 @@ import Testing
 /// in a sense column, not just the leftmost one within each gloss. Offline
 /// pins for the shapes that decide a row's tier; the graded-corpus proof that
 /// the fast path agrees lives in `GlossGradingDifferentialTests`.
-@Suite("GlossMatch occurrence grading")
+@Suite("GlossMatch occurrence grading", Tier2Trait())
 struct GlossMatchOccurrenceTests {
 
     @Test("a later word-boundary occurrence outranks the leftmost one")

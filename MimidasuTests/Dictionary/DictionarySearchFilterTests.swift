@@ -6,7 +6,7 @@ import Testing
 /// match-group selection answers, and how the JLPT and name-type selections
 /// narrow the rows. Split from the engine suite so both types stay inside the
 /// body budget. Everything here runs offline.
-@Suite("DictionarySearchFilters")
+@Suite("DictionarySearchFilters", Tier2Trait())
 final class DictionarySearchFilterTests {
     private let fixture: DictionarySearchFixture
 

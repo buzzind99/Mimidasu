@@ -36,7 +36,7 @@ struct SaturationCase: Sendable, CustomTestStringConvertible {
 /// construction, the merge and rank keys, the SQL shapes, and the clamps.
 /// Pure, so each rule can be pinned exactly — the ladder suites can only
 /// observe their sum.
-@Suite("DictionarySearchEngine internals")
+@Suite("DictionarySearchEngine internals", Tier2Trait())
 final class DictionarySearchEngineInternalsTests {
 
     // MARK: Pure helpers

@@ -6,7 +6,7 @@ import Testing
 /// that reaches them from a lowercased query. Split from the main suite to
 /// keep both inside the type-body ceiling; the fixture harness is the same
 /// one line for line.
-@Suite("DictionarySearchEngine spelling stages")
+@Suite("DictionarySearchEngine spelling stages", Tier2Trait())
 final class DictionarySearchEngineSpellingTests {
     private let fixture: DictionarySearchFixture
 

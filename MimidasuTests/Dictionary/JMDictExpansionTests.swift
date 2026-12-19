@@ -3,7 +3,7 @@ import Testing
 
 /// The pure forward-expansion candidate builder: join rules, adjacency
 /// validation against the sentence text, caps, and candidate ordering.
-@Suite("JMDictExpansion candidates")
+@Suite("JMDictExpansion candidates", Tier2Trait())
 final class JMDictExpansionCandidateTests {
     private func segments(_ pairs: (surface: String, lemma: String?)...) -> [LookupSegment] {
         pairs.map { pair in LookupSegment(surface: pair.surface, lemma: pair.lemma) }

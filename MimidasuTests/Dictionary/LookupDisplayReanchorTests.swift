@@ -5,7 +5,7 @@ import Testing
 /// resolution end to end, plus the `reAnchoredTapIndex` seam directly — the
 /// defensive single place where a request whose stored index disagrees with
 /// its segments is recovered before the engine lookup.
-@Suite("LookupDisplay re-anchor")
+@Suite("LookupDisplay re-anchor", Tier2Trait())
 final class LookupDisplayReanchorTests {
     private let harness: LookupDisplayHarness
 

@@ -3,7 +3,7 @@ import Foundation
 import SQLite3
 import Testing
 
-@Suite("SQLiteDatabase")
+@Suite("SQLiteDatabase", Tier2Trait())
 final class SQLiteDatabaseTests {
 
     private let tempDirectory: TemporaryDirectory
