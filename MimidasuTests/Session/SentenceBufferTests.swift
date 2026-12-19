@@ -144,6 +144,15 @@ struct SentenceBufferTests {
         #expect(sink.all.isEmpty)
     }
 
+    @Test("Latin and digit finals count as content", arguments: ["abc", "600", "a1"])
+    func latinDigitFinalEmitted(finalText: String) {
+        let (buffer, sink) = makeSUT()
+
+        buffer.append(finalText: finalText, startSample: 0, endSample: oneSecondInSamples)
+
+        #expect(sink.all.map(\.text) == [finalText])
+    }
+
     @Test("emits nothing for a final made only of kana-block marks", arguments: [
         "・・・", // middle dots
         "ーー", // long-vowel marks

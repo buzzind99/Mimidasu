@@ -197,4 +197,18 @@ struct SessionEngineChannelTests {
         #expect(labels(of: deliveredEvents(outcome) ?? []) == ["final:flush"])
         #expect(engine.flushCount == 2)
     }
+
+    @Test("markLive after finish does not reopen the channel")
+    func markLiveAfterFinishIgnored() async {
+        let engine = ScriptedASREngine(finish: [finishFinal])
+        let channel = SessionEngineChannel()
+        channel.started()
+        _ = await channel.finish(engine: engine)
+
+        channel.markLive()
+
+        let outcome = await channel.pauseFlush(engine: engine)
+        #expect(isSuperseded(outcome), "a finished channel stays finished")
+        #expect(engine.flushCount == 0)
+    }
 }
