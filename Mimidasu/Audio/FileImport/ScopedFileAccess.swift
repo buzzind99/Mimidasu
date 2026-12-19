@@ -15,16 +15,17 @@ public struct ScopedFileAccess: Sendable {
     /// Pairs one start with at most one stop. The stopped flag is
     /// mutex-guarded so concurrent `stop()` calls (and the deinit-time
     /// release racing one) still release the grant exactly once; the
-    /// underlying URL call happens outside the lock, once, for the
-    /// caller that wins the flip.
+    /// underlying stop call happens outside the lock, once, for the
+    /// caller that wins the flip. Start and stop are injected so tests
+    /// can exercise an active grant without a security-scoped URL.
     private final class Token: Sendable {
-        private let url: URL
         private let started: Bool
+        private let stopAccess: @Sendable () -> Void
         private let stopped = Mutex(false)
 
-        init(url: URL, securityScoped: Bool) {
-            self.url = url
-            started = securityScoped ? url.startAccessingSecurityScopedResource() : false
+        init(start: @escaping @Sendable () -> Bool, stop: @escaping @Sendable () -> Void) {
+            stopAccess = stop
+            started = start()
         }
 
         var isActive: Bool {
@@ -40,7 +41,7 @@ public struct ScopedFileAccess: Sendable {
                 return true
             }
             if shouldStop {
-                url.stopAccessingSecurityScopedResource()
+                stopAccess()
             }
         }
 
@@ -52,7 +53,17 @@ public struct ScopedFileAccess: Sendable {
     private let token: Token
 
     public init(url: URL, securityScoped: Bool) {
-        token = Token(url: url, securityScoped: securityScoped)
+        token = Token(
+            start: { securityScoped ? url.startAccessingSecurityScopedResource() : false },
+            stop: { url.stopAccessingSecurityScopedResource() }
+        )
+    }
+
+    /// Test seam: a grant backed by injected start/stop hooks instead of
+    /// a real security-scoped URL. Start runs once at initialization;
+    /// stop runs at most once and only when start returned true.
+    init(start: @escaping @Sendable () -> Bool, stop: @escaping @Sendable () -> Void) {
+        token = Token(start: start, stop: stop)
     }
 
     public var isActive: Bool {
