@@ -35,6 +35,43 @@ enum FileImportCauseKind: Equatable, Sendable {
     }
 }
 
+/// Why the decode loop stopped early: the user's cancel token, or a
+/// producer death the classifier splits by persisted count.
+enum FileImportRunSignal: Error, Equatable, Sendable {
+    case cancelled
+    case producerDied(FileImportCauseKind)
+}
+
+/// Smoothed throughput over completed speech windows. The ETA appears
+/// only once five speech windows have been measured, so a leading-silence
+/// start never quotes a rate the run cannot sustain.
+struct FileImportETA {
+    private var speechWindows = 0
+    private var rateMediaSecondsPerSecond: Double?
+
+    mutating func update(
+        mediaSeconds: Double, elapsed: Duration, isSpeechWindow: Bool,
+        remainingSeconds: Double
+    ) -> Int? {
+        if isSpeechWindow {
+            speechWindows += 1
+            let elapsedSeconds = Double(elapsed.components.seconds)
+                + Double(elapsed.components.attoseconds) / 1e18
+            if elapsedSeconds > 0 {
+                let rate = mediaSeconds / elapsedSeconds
+                let smoothed = rateMediaSecondsPerSecond.map { prior in
+                    prior * 0.7 + rate * 0.3
+                } ?? rate
+                rateMediaSecondsPerSecond = smoothed
+            }
+        }
+        guard speechWindows >= 5, let rate = rateMediaSecondsPerSecond, rate > 0 else {
+            return nil
+        }
+        return Int(max(0, remainingSeconds / rate))
+    }
+}
+
 /// The press-time snapshot: everything the run reads is frozen here, so a
 /// settings change after the press can never reach into a running import.
 struct PreparedPress: Equatable, Sendable {
@@ -235,6 +272,7 @@ final class FileImportJob {
             current.jobState = .staged
             current.progress = nil
             current.failureReason = nil
+            current.swapRejection = nil
             current.noticeTitle = notice.title
             current.noticeBody = notice.body
         }
@@ -248,12 +286,22 @@ final class FileImportJob {
             current.progress = nil
             current.probeOutcome = .failed(failure)
             current.failureReason = failure
+            current.swapRejection = nil
             current.trackReadout = nil
             current.formatReadout = nil
             current.durationMS = nil
             current.fileSizeBytes = nil
             current.noticeTitle = nil
             current.noticeBody = nil
+        }
+    }
+
+    /// Restores the published shell to the staged panel after an aborted
+    /// preflight, leaving the probe and failure facts as they stood.
+    private func restoreStagedAfterAbort() {
+        publish { current in
+            current.jobState = .staged
+            current.progress = nil
         }
     }
 
@@ -271,8 +319,12 @@ final class FileImportJob {
         publish { current in
             current.noticeTitle = nil
             current.noticeBody = nil
+            current.swapRejection = nil
         }
-        guard !flags.isPressAborted else { return .aborted }
+        guard !flags.isPressAborted else {
+            restoreStagedAfterAbort()
+            return .aborted
+        }
         guard !seams.isStoreDegraded() else {
             showRestage(notice: FileImportCopy.archiveUnavailable)
             return .refused
@@ -283,14 +335,21 @@ final class FileImportJob {
             showRestageProbeFailure(.unreadable)
             return .refused
         }
-        guard !flags.isPressAborted else { return .aborted }
+        guard !flags.isPressAborted else {
+            restoreStagedAfterAbort()
+            return .aborted
+        }
         let outcome = await seams.probeFn(url, securityScoped)
-        guard !flags.isPressAborted else { return .aborted }
+        guard !flags.isPressAborted else {
+            restoreStagedAfterAbort()
+            return .aborted
+        }
         switch outcome {
         case let .failed(failure):
             // A cancelled probe is an abort, not a refusal: like the
             // abort latch above it publishes no failure state.
             if failure == .cancelled {
+                restoreStagedAfterAbort()
                 return .aborted
             }
             showRestageProbeFailure(failure)
@@ -333,6 +392,9 @@ final class FileImportJob {
         importKick = prepared.picks.translateAfter
             ? (target: prepared.picks.targetLang, provider: prepared.picks.provider)
             : nil
+        showProgress(
+            state: .checkingOut, processedMS: 0, saved: nil, eta: nil, indeterminate: true
+        )
         let seams = seams
         let flags = flags
         let fileURL = url
@@ -359,6 +421,7 @@ final class FileImportJob {
             current.progress = nil
             current.noticeTitle = nil
             current.noticeBody = nil
+            current.swapRejection = nil
         }
     }
 
@@ -384,6 +447,7 @@ final class FileImportJob {
     func finishForQuit(timeout: Duration = .seconds(10)) async -> Bool {
         flags.latchQuit()
         flags.latchCancel()
+        flags.abortPress()
         flags.takePromptContinuation()?.resume(returning: true)
         guard let producerTask else { return true }
         return await withCheckedContinuation { continuation in
@@ -397,6 +461,82 @@ final class FileImportJob {
                 try? await Task.sleep(for: timeout)
                 box.resume(false)
             }
+        }
+    }
+}
+
+extension FileImportJob {
+    /// A cancel or quit latched before the first window decodes: cancel the
+    /// decoder when one opened, drain the writer with nothing enqueued, and
+    /// restage the file for a cancel (or return silently for quit). Returns
+    /// whether the run must stop before decoding.
+    nonisolated func cancelBeforeTranscribing(
+        decoder: (any FileImportDecoding)?, writer: FileImportWriter,
+        flags: FileImportRunFlags
+    ) async -> Bool {
+        guard flags.isCancelled || flags.isQuitRequested else { return false }
+        if let decoder {
+            await decoder.cancel()
+        }
+        await writer.closeAndDrain()
+        guard !flags.isQuitRequested else { return true }
+        await hop { [weak self] in
+            self?.showRestage(notice: FileImportCopy.cancelledWhileLoading)
+        }
+        await fireTerminal(.restaged)
+        return true
+    }
+
+    /// Publishes `.preparing` unless a cancel or quit already latched; a
+    /// stopped run takes the pre-start cancel path instead. Check and
+    /// publish happen together on the main actor so a cancelled run never
+    /// flashes the state.
+    nonisolated func publishPreparingIfNotStopped(
+        writer: FileImportWriter, flags: FileImportRunFlags
+    ) async -> Bool {
+        let started = await MainActor.run { [weak self] in
+            guard let self, !flags.isCancelled, !flags.isQuitRequested else { return false }
+            showProgress(
+                state: .preparing, processedMS: 0, saved: nil, eta: nil,
+                indeterminate: true
+            )
+            return true
+        }
+        if started { return true }
+        _ = await cancelBeforeTranscribing(decoder: nil, writer: writer, flags: flags)
+        return false
+    }
+
+    /// Publishes `.transcribing` unless a cancel or quit already latched; a
+    /// stopped run cancels the opened decoder and takes the pre-start path.
+    nonisolated func publishTranscribingIfNotStopped(
+        decoder: (any FileImportDecoding)?, writer: FileImportWriter,
+        flags: FileImportRunFlags
+    ) async -> Bool {
+        let started = await MainActor.run { [weak self] in
+            guard let self, !flags.isCancelled, !flags.isQuitRequested else { return false }
+            showProgress(
+                state: .transcribing, processedMS: 0, saved: nil, eta: nil,
+                indeterminate: false
+            )
+            return true
+        }
+        if started { return true }
+        _ = await cancelBeforeTranscribing(decoder: decoder, writer: writer, flags: flags)
+        return false
+    }
+
+    /// The stat-recheck mismatch exit: drain the writer and restage the
+    /// unavailable file, silently when quit already owns teardown.
+    nonisolated func restageFileUnavailable(
+        writer: FileImportWriter, flags: FileImportRunFlags
+    ) async {
+        await writer.closeAndDrain()
+        if !flags.isQuitRequested {
+            await hop { [weak self] in
+                self?.showRestage(notice: FileImportCopy.fileUnavailable)
+            }
+            await fireTerminal(.restaged)
         }
     }
 }

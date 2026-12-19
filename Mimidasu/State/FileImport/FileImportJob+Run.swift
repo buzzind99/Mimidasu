@@ -1,42 +1,5 @@
 import Foundation
 
-/// Why the decode loop stopped early: the user's cancel token, or a
-/// producer death the classifier splits by persisted count.
-enum FileImportRunSignal: Error, Equatable, Sendable {
-    case cancelled
-    case producerDied(FileImportCauseKind)
-}
-
-/// Smoothed throughput over completed speech windows. The ETA appears
-/// only once five speech windows have been measured, so a leading-silence
-/// start never quotes a rate the run cannot sustain.
-struct FileImportETA {
-    private var speechWindows = 0
-    private var rateMediaSecondsPerSecond: Double?
-
-    mutating func update(
-        mediaSeconds: Double, elapsed: Duration, isSpeechWindow: Bool,
-        remainingSeconds: Double
-    ) -> Int? {
-        if isSpeechWindow {
-            speechWindows += 1
-            let elapsedSeconds = Double(elapsed.components.seconds)
-                + Double(elapsed.components.attoseconds) / 1e18
-            if elapsedSeconds > 0 {
-                let rate = mediaSeconds / elapsedSeconds
-                let smoothed = rateMediaSecondsPerSecond.map { prior in
-                    prior * 0.7 + rate * 0.3
-                } ?? rate
-                rateMediaSecondsPerSecond = smoothed
-            }
-        }
-        guard speechWindows >= 5, let rate = rateMediaSecondsPerSecond, rate > 0 else {
-            return nil
-        }
-        return Int(max(0, remainingSeconds / rate))
-    }
-}
-
 /// Everything one producer pass carries between its stages: the checked-out
 /// engine lane, the decode lane once it opens, the sibling writer, the
 /// frozen press snapshot, the seams, the run latches, and the per-run
@@ -102,12 +65,6 @@ extension FileImportJob {
         prepared: PreparedPress, url: URL, seams: FileImportJobSeams,
         flags: FileImportRunFlags
     ) async {
-        await hop { [weak self] in
-            self?.showProgress(
-                state: .checkingOut, processedMS: 0, saved: nil, eta: nil,
-                indeterminate: true
-            )
-        }
         let writer = FileImportWriter(store: seams.store, appendFn: seams.appendFn)
         writer.begin(metadata: Self.metadata(for: prepared, url: url))
         let engine: any FileImportASR
@@ -117,25 +74,15 @@ extension FileImportJob {
             await checkoutFailed(flags: flags, seams: seams)
             return
         }
-        // Decoder creation pulls its first buffer: preparing covers the
-        // identity revalidation and the decoder open that follow.
-        await hop { [weak self] in
-            self?.showProgress(
-                state: .preparing, processedMS: 0, saved: nil, eta: nil,
-                indeterminate: true
-            )
-        }
+        guard await publishPreparingIfNotStopped(writer: writer, flags: flags) else { return }
         // Identity revalidation: the file on disk must still be the file
         // the press stat captured — a swap since checkout restages before
         // a single sample decodes.
         guard seams.statFn(url) == prepared.stat else {
-            await writer.closeAndDrain()
-            if !flags.isQuitRequested {
-                await hop { [weak self] in
-                    self?.showRestage(notice: FileImportCopy.fileUnavailable)
-                }
-                await fireTerminal(.restaged)
-            }
+            await restageFileUnavailable(writer: writer, flags: flags)
+            return
+        }
+        if await cancelBeforeTranscribing(decoder: nil, writer: writer, flags: flags) {
             return
         }
         var context = FileImportRunContext(
@@ -145,14 +92,21 @@ extension FileImportJob {
         do {
             context.decoder = try await seams.makeDecoder(prepared.probe, prepared.route, url)
         } catch {
+            if await cancelBeforeTranscribing(
+                decoder: context.decoder, writer: writer, flags: flags
+            ) {
+                return
+            }
             await classify(death: .decode, context: context)
             return
         }
-        await hop { [weak self] in
-            self?.showProgress(
-                state: .transcribing, processedMS: 0, saved: nil, eta: nil,
-                indeterminate: false
-            )
+        guard await publishTranscribingIfNotStopped(
+            decoder: context.decoder, writer: writer, flags: flags
+        ) else { return }
+        if await cancelBeforeTranscribing(
+            decoder: context.decoder, writer: writer, flags: flags
+        ) {
+            return
         }
         await runDecodeLoop(context: &context)
     }
@@ -193,6 +147,7 @@ extension FileImportJob {
         } catch {
             death = .decode
         }
+        await context.decoder?.cancel()
         await classify(death: death, context: context)
     }
 
@@ -256,7 +211,7 @@ extension FileImportJob {
         let windowDurationS = Double(window.count) / 16000
         var vadAbsent = false
         let pieces: [Piece]
-        if !Self.windowHasLoudSlice(window) {
+        if !Self.hasLoudSlice(window) {
             // A window whose every second sits at the silence floor cannot
             // carry speech: skip the VAD pass entirely. Progress below
             // still advances past it.
@@ -278,7 +233,7 @@ extension FileImportJob {
             }
             let pcm = Self.slice(window, piece)
             guard !pcm.isEmpty else { continue }
-            if vadAbsent, AudioLevels.rms(of: pcm) <= AudioLevels.silenceFloorRMS {
+            if vadAbsent, !Self.hasLoudSlice(pcm) {
                 continue
             }
             decodedAnyPiece = true
@@ -358,20 +313,21 @@ extension FileImportJob {
                 saved: ack, eta: nil, indeterminate: false
             )
         }
+        // A writer failure the producer never raced (its latch landed after
+        // the last enqueue check) still classifies as the store failure it
+        // is, split by the same persisted count — including when a cancel
+        // token raced ahead of the next enqueue.
+        let effectiveDeath = death ?? (writer.isFailed ? FileImportCauseKind.store : nil)
         if flags.isQuitRequested {
             await settleForQuit(ack: ack, row: row, seams: seams)
             return
         }
         if flags.isCancelled {
             await cancelSequence(
-                death: death, ack: ack, row: row, seams: seams, flags: flags
+                death: effectiveDeath, ack: ack, row: row, seams: seams, flags: flags
             )
             return
         }
-        // A writer failure the producer never raced (its latch landed
-        // after the last enqueue check) still classifies as the store
-        // failure it is, split by the same persisted count.
-        let effectiveDeath = death ?? (writer.isFailed ? FileImportCauseKind.store : nil)
         if let effectiveDeath {
             await failureSequence(death: effectiveDeath, context: context)
             return
@@ -420,14 +376,17 @@ extension FileImportJob {
             return
         }
         guard let row else {
-            await hop { [weak self] in self?.noteProducerFailure(death.notice) }
+            await hop { [weak self] in
+                self?.noteProducerFailure(
+                    FileImportCopy.interruptionReason(death, savedCount: ack)
+                )
+            }
             if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
                 return
             }
             await fireTerminal(.discarded)
             return
         }
-        await hop { [weak self] in self?.noteProducerFailure(death.notice) }
         var landed = await seams.finalizeInterruptedFn(row)
         if !landed {
             landed = await seams.finalizeInterruptedFn(row)
@@ -504,7 +463,9 @@ extension FileImportJob {
             )
             return
         }
-        let notice = death?.notice
+        let notice = death.map { cause in
+            FileImportCopy.interruptionReason(cause, savedCount: ack)
+        }
         // Install the answer continuation BEFORE publishing the prompt:
         // the answer can only be given once the prompt is up, and by then
         // the continuation is guaranteed to be waiting — no lost resume.
@@ -532,21 +493,59 @@ extension FileImportJob {
             }
         }
         if keep {
-            if flags.isQuitRequested {
-                _ = await seams.finalizeInterruptedFn(row)
-                return
-            }
-            var landed = await seams.finalizeInterruptedFn(row)
-            if !landed {
-                landed = await seams.finalizeInterruptedFn(row)
-            }
-            await fireTerminal(landed ? .interruptedKeep(sessionID: row) : .finalizeLost)
+            await settlePromptKeep(row: row, ack: ack, seams: seams, flags: flags)
         } else {
-            // An answered discard is honored even if quit latched while
-            // the producer was waking: the user's explicit answer wins.
-            _ = await seams.deleteFn(row)
-            await fireTerminal(.discarded)
+            await settlePromptDiscard(row: row, ack: ack, seams: seams, flags: flags)
         }
+    }
+
+    /// Prompt answered keep: finalize the interrupted row (one retry), then
+    /// let a quit latched during the finalize settle silently ahead of the
+    /// terminal.
+    private nonisolated func settlePromptKeep(
+        row: Int64, ack: Int, seams: FileImportJobSeams, flags: FileImportRunFlags
+    ) async {
+        if flags.isQuitRequested {
+            _ = await seams.finalizeInterruptedFn(row)
+            return
+        }
+        var landed = await seams.finalizeInterruptedFn(row)
+        if !landed {
+            landed = await seams.finalizeInterruptedFn(row)
+        }
+        if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+            return
+        }
+        await fireTerminal(landed ? .interruptedKeep(sessionID: row) : .finalizeLost)
+    }
+
+    /// Prompt answered discard: honored even if quit latched while the
+    /// producer was waking; a delete that keeps failing routes to the
+    /// finalize-lost outcome (or a silent quit settle).
+    private nonisolated func settlePromptDiscard(
+        row: Int64, ack: Int, seams: FileImportJobSeams, flags: FileImportRunFlags
+    ) async {
+        let deleted = await deleteRowForDiscard(row: row, seams: seams)
+        if deleted {
+            await fireTerminal(.discarded, evenIfQuit: true)
+            return
+        }
+        if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+            return
+        }
+        await fireTerminal(.finalizeLost)
+    }
+
+    /// Deletes one partial row at discard, retrying once like the finalize
+    /// verbs. Returns whether the row is gone.
+    private nonisolated func deleteRowForDiscard(
+        row: Int64, seams: FileImportJobSeams
+    ) async -> Bool {
+        var deleted = await seams.deleteFn(row)
+        if !deleted {
+            deleted = await seams.deleteFn(row)
+        }
+        return deleted
     }
 
     /// The promptless cancel resolutions: at zero persisted the partial
@@ -556,13 +555,18 @@ extension FileImportJob {
         death: FileImportCauseKind?, ack: Int, row: Int64?,
         seams: FileImportJobSeams, flags: FileImportRunFlags
     ) async {
-        if ack == 0 {
-            if let row {
-                _ = await seams.deleteFn(row)
+        if let row {
+            let deleted = await deleteRowForDiscard(row: row, seams: seams)
+            if !deleted {
+                if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
+                    return
+                }
+                await fireTerminal(.finalizeLost)
+                return
             }
-            if let death {
-                await hop { [weak self] in self?.noteProducerFailure(death.notice) }
-            }
+        }
+        if ack == 0, let death {
+            await hop { [weak self] in self?.noteProducerFailure(death.notice) }
         }
         if await settledForQuit(flags: flags, ack: ack, row: row, seams: seams) {
             return
@@ -572,12 +576,12 @@ extension FileImportJob {
 
     // MARK: - Piece arithmetic
 
-    /// Whether any one-second slice of the window rises above the silence
-    /// floor. A whole-window RMS average would dilute a short quiet
-    /// utterance under the floor and skip its VAD pass, so the gate reads
-    /// the peak slice instead — same total multiply-adds, early exit on
-    /// the first loud slice.
-    private nonisolated static func windowHasLoudSlice(_ window: [Float]) -> Bool {
+    /// Whether any one-second slice of the buffer rises above the silence
+    /// floor. A whole-buffer RMS average would dilute a short quiet
+    /// utterance under the floor and skip its decode, so both the window
+    /// gate and the forced-piece pre-gate read the peak slice instead —
+    /// same total multiply-adds, early exit on the first loud slice.
+    private nonisolated static func hasLoudSlice(_ window: [Float]) -> Bool {
         let sliceSamples = 16000
         var start = 0
         while start < window.count {
@@ -638,13 +642,19 @@ extension FileImportJob {
 
     // MARK: - Main-actor hops
 
-    private nonisolated func hop(_ body: @MainActor @escaping () -> Void) async {
+    nonisolated func hop(_ body: @MainActor @escaping () -> Void) async {
         await MainActor.run { body() }
     }
 
-    private nonisolated func fireTerminal(_ outcome: FileImportTerminal) async {
+    nonisolated func fireTerminal(
+        _ outcome: FileImportTerminal, evenIfQuit: Bool = false
+    ) async {
         await MainActor.run { [weak self] in
-            self?.onTerminal?(outcome)
+            guard let self else { return }
+            if !evenIfQuit, flags.isQuitRequested {
+                return
+            }
+            onTerminal?(outcome)
         }
     }
 }

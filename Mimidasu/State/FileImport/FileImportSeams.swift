@@ -32,6 +32,12 @@ protocol FileImportDecoding: Sendable {
     func nextChunk(maxSamples: Int) async throws -> [Float]?
     var totalHandedOut: Int { get async }
     var startOffsetSeconds: Double { get async }
+    func cancel() async
+}
+
+extension FileImportDecoding {
+    /// Default teardown for decoders that hold no resources to release.
+    func cancel() async {}
 }
 
 /// The ASR lane the import job drives: span decode and VAD over one PCM

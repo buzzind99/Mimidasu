@@ -14,6 +14,7 @@ final class FileImportFakeASR: FileImportASR, @unchecked Sendable {
         var decodeCalls = 0
         var vadCalls = 0
         var onDecode: (@Sendable (Int) -> Void)?
+        var onVAD: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
@@ -32,6 +33,8 @@ final class FileImportFakeASR: FileImportASR, @unchecked Sendable {
 
     func vadSpans(pcm: [Float]) throws -> [(startS: Double, endS: Double)] {
         state.withLock { current in current.vadCalls += 1 }
+        let hook = state.withLock { current in current.onVAD }
+        hook?()
         let snapshot = state.withLock { current in
             (current.spans, current.spansError)
         }
@@ -73,6 +76,7 @@ final class FileImportFakeDecoder: FileImportDecoding, @unchecked Sendable {
         var gateAtServe: Int?
         var errorAtServe: Int?
         var sampleValuesByServe: [Int: Float] = [:]
+        var customChunksByServe: [Int: [Float]] = [:]
         var onServe: (@Sendable (Int) -> Void)?
     }
 
@@ -105,7 +109,8 @@ final class FileImportFakeDecoder: FileImportDecoding, @unchecked Sendable {
         let snapshot = state.withLock { current in
             (current.onServe, current.gate, current.gateAtServe, current.chunkCount,
              current.samplesPerChunk, current.sampleValue, current.errorAtServe,
-             current.sampleValuesByServe[serve] ?? current.sampleValue)
+             current.sampleValuesByServe[serve] ?? current.sampleValue,
+             current.customChunksByServe[serve])
         }
         snapshot.0?(serve)
         if snapshot.1 != nil, snapshot.2 == serve {
@@ -115,8 +120,9 @@ final class FileImportFakeDecoder: FileImportDecoding, @unchecked Sendable {
             throw FileDecodeError.readFailed("fake decode failure")
         }
         guard serve <= snapshot.3 else { return nil }
-        state.withLock { current in current.handed += snapshot.4 }
-        return Array(repeating: snapshot.7, count: snapshot.4)
+        let chunk = snapshot.8 ?? Array(repeating: snapshot.7, count: snapshot.4)
+        state.withLock { current in current.handed += chunk.count }
+        return chunk
     }
 }
 
@@ -137,6 +143,7 @@ final class FileImportRecorder {
 final class FileImportJobSlot: @unchecked Sendable {
     var job: FileImportJob?
     var flags: FileImportRunFlags?
+    var projection: ArchiveProjection?
 }
 
 /// The import job suites' shared construction: an isolated store and
@@ -206,56 +213,36 @@ enum FileImportJobFixtures {
         probeFn: (@Sendable (URL, Bool) async -> FileProbeOutcome)? = nil,
         resolveModelFn: (@Sendable (ASRModelChoice) -> URL?)? = nil,
         statFn: (@Sendable (URL) -> FileImportFileStat?)? = nil,
+        deleteFn: (@MainActor (Int64) -> Bool)? = nil,
+        archive: ArchiveStore? = nil,
         storeDegraded: Bool = false
     ) -> Harness {
-        let store = isolatedArchive()
+        let store = archive ?? isolatedArchive()
         let projection = ArchiveProjection(store: store)
         let result = probeResult(durationMS: durationMS)
-        var seams = FileImportJobSeams(
-            probeFn: { _, _ in .ready(result, route: .audioFile) },
-            makeDecoder: { _, _, _ in decoder },
-            checkoutFn: { _, _ in asr },
-            resolveModel: { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
+        let seams = FileImportJobSeams(
+            probeFn: probeFn ?? { _, _ in .ready(result, route: .audioFile) },
+            makeDecoder: makeDecoderFn ?? { _, _, _ in decoder },
+            checkoutFn: checkoutFn ?? { _, _ in asr },
+            resolveModel: resolveModelFn ?? { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
             store: store,
-            appendFn: { sentences, sessionID, metadata in
+            appendFn: appendFn ?? { sentences, sessionID, metadata in
                 store.appendBatch(sentences: sentences, sessionID: sessionID, metadata: metadata)
             },
-            statFn: { _ in FileImportFileStat(sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a") },
+            statFn: statFn ?? { _ in
+                FileImportFileStat(sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a")
+            },
             isStoreDegraded: { storeDegraded },
-            finalizeCompleteFn: { sessionID, ms in
+            finalizeCompleteFn: finalizeCompleteFn ?? { sessionID, ms in
                 projection.finalize(session: sessionID, durationMS: ms, saved: false)
             },
-            finalizeInterruptedFn: { sessionID in
+            finalizeInterruptedFn: finalizeInterruptedFn ?? { sessionID in
                 projection.finalizeInterrupted(session: sessionID)
             },
-            deleteFn: { sessionID in
+            deleteFn: deleteFn ?? { sessionID in
                 projection.delete(id: sessionID)
             }
         )
-        if let appendFn {
-            seams.appendFn = appendFn
-        }
-        if let finalizeCompleteFn {
-            seams.finalizeCompleteFn = finalizeCompleteFn
-        }
-        if let finalizeInterruptedFn {
-            seams.finalizeInterruptedFn = finalizeInterruptedFn
-        }
-        if let checkoutFn {
-            seams.checkoutFn = checkoutFn
-        }
-        if let makeDecoderFn {
-            seams.makeDecoder = makeDecoderFn
-        }
-        if let probeFn {
-            seams.probeFn = probeFn
-        }
-        if let resolveModelFn {
-            seams.resolveModel = resolveModelFn
-        }
-        if let statFn {
-            seams.statFn = statFn
-        }
         let recorder = FileImportRecorder()
         let slot = FileImportJobSlot()
         let job = FileImportJob(
@@ -365,7 +352,9 @@ enum AppModelFileImportLockFixtures {
         asrOverride: FileImportFakeASR? = nil,
         decoderOverride: FileImportFakeDecoder? = nil,
         checkoutGate: AsyncGate? = nil,
-        finalizeCompleteFn: (@MainActor (Int64, Int) -> Bool)? = nil
+        makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)? = nil,
+        finalizeCompleteFn: (@MainActor (Int64, Int) -> Bool)? = nil,
+        finalizeInterruptedFn: (@MainActor (Int64) -> Bool)? = nil
     ) -> FileImportJobSeams {
         let statCalls = Mutex(0)
         let expected = FileImportFileStat(
@@ -385,7 +374,7 @@ enum AppModelFileImportLockFixtures {
                     trackReadout: "Japanese · AAC", formatReadout: "M4A"
                 ), route: .audioFile)
             },
-            makeDecoder: { _, _, _ in decoder },
+            makeDecoder: makeDecoderFn ?? { _, _, _ in decoder },
             checkoutFn: testCheckoutFn(
                 model: model, asr: asr, cancelledLog: checkoutCancelled,
                 gate: checkoutGate, claimAtCheckout: claimAtCheckout
@@ -406,7 +395,7 @@ enum AppModelFileImportLockFixtures {
             finalizeCompleteFn: finalizeCompleteFn ?? { sessionID, durationMS in
                 projection.finalize(session: sessionID, durationMS: durationMS, saved: false)
             },
-            finalizeInterruptedFn: { sessionID in
+            finalizeInterruptedFn: finalizeInterruptedFn ?? { sessionID in
                 projection.finalizeInterrupted(session: sessionID)
             },
             deleteFn: { sessionID in
