@@ -265,6 +265,39 @@ struct AppModelPauseTests {
         #expect(await pollUntil { sut.model.phase == .idle })
     }
 
+    @Test("a stop that wins the deferred-resume race abandons the rebuild")
+    func stopWinsDeferredResumeRaceAbandonsRebuild() async {
+        let gate = CountingGate()
+        let sut = await makeSUT(pauseGate: gate)
+        await startRunning(sut)
+        sut.model.pause()
+        #expect(
+            await pollUntil { gate.enteredCount == 1 },
+            "the pause is parked on its gate"
+        )
+        #expect(sut.model.phase == .paused)
+        sut.model.deferredCaptureError = "device died"
+        sut.model.resume()
+        // The stop lands before the chained resume task runs, so the resume
+        // wakes to a phase that is no longer paused.
+        sut.model.stop()
+        #expect(sut.model.phase == .stopping)
+
+        gate.release()
+
+        #expect(
+            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            "the stop winds the paused session down"
+        )
+        #expect(
+            sut.log.names.filter { name in name == "capture.start" }.count == 1,
+            "the abandoned resume never rebuilds the capture"
+        )
+        #expect(!sut.log.names.contains("capture.resume"))
+        #expect(!sut.model.phaseMachine.isResuming, "the abandoned resume releases the latch")
+        #expect(sut.model.deferredCaptureError == nil)
+    }
+
     @Test("a failed resume falls back to the capture-lost flow")
     func failedResumeReportsCaptureLost() async {
         let gate = CountingGate()

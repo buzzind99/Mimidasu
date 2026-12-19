@@ -17,5 +17,8 @@ extension AppModel: SessionLifecycleHost {
         toasts.clearAll()
         notices.dismiss()
         reducePhase(.stopCompleted)
+        // A drain that stopped on the live phase preserved its adopts; the
+        // teardown that ends that phase is their next release point.
+        spawnDeferredModelDrain()
     }
 }

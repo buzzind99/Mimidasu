@@ -91,6 +91,10 @@ extension AppModel {
         guard reducePhase(.beginFailed(error.localizedDescription)).isLegal else {
             return
         }
+        // A failed begin ends `.starting` without a teardown: the release
+        // drain that stopped at the live phase would otherwise never run
+        // again. Resume queued model adopts and the warm-up re-arm here.
+        spawnDeferredModelDrain()
         // Freeze the SESSION duration at the failure: a capture that died
         // mid-start would otherwise leave the endedAt anchor nil and the frozen
         // path reading now − startedAt per render.
