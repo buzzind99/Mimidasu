@@ -275,6 +275,8 @@ struct AppModelFileImportReviewFixTests {
         #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportFailure }
         #expect(card?.title == "Transcription failed")
+        #expect(card?.body.contains("after 1 sentence had been saved") == true)
+        #expect(card?.body.contains("before any sentences were saved") == false)
         #expect(model.archiveProjection.summaries.first?.status == .interrupted)
     }
 
@@ -338,10 +340,15 @@ struct AppModelFileImportReviewFixTests {
         #expect(model.asrModelSettings.selected == .lite)
         #expect(model.pendingAdopt.map { pending in pending.choice } == [.haas])
 
-        model.phase = .idle
-        await model.drainDeferredModelRefresh()
-        #expect(model.asrModelSettings.selected == .haas)
-        #expect(model.pendingAdopt.isEmpty)
+        // The live phase ends: teardown-complete spawns the deferred drain
+        // that applies the adopt preserved through the interruption.
+        model.phase = .stopping
+        model.sessionTeardownDidFinish(at: ContinuousClock.now)
+
+        #expect(await pollUntil(timeout: 5) {
+            model.asrModelSettings.selected == .haas && model.pendingAdopt.isEmpty
+        }, "the teardown-complete drain applies the preserved adopt")
+        #expect(model.phase == .idle)
     }
 }
 

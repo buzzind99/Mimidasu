@@ -604,17 +604,7 @@ final class AppModel {
                 self?.postMockFallbackNotice()
             }
         }
-        sessionController.onEngineUnavailable = { [weak self] failure in
-            self?.engineIsMock = false
-            self?.asrEngineFailure = failure
-        }
-        sessionController.onCheckoutResolved = { [weak self] isMock, _ in
-            // An import checkout resolved a native engine: the failure and
-            // mock state belong to live begins, so clear them here without
-            // touching the Settings-owned model URL.
-            self?.engineIsMock = isMock
-            self?.asrEngineFailure = nil
-        }
+        wireCheckoutDiagnostics()
         sessionController.onSentence = { [weak self] sentence in
             self?.handleSentence(sentence)
         }
@@ -648,6 +638,31 @@ final class AppModel {
         sessionController.onAudioDetected = { [weak self] in
             // Capture is finally carrying signal: retire the warning.
             self?.toasts.dismiss(key: ToastKey.noAudio)
+        }
+    }
+
+    /// Wires the two checkout callbacks that keep live-engine health
+    /// (`engineIsMock`/`asrEngineFailure`) scoped: a failure under the import
+    /// lock belongs to the import surface unless it checked out the
+    /// Settings-selected model outside a begin, and a resolved checkout
+    /// clears the state only when it resolved the active model's path.
+    private func wireCheckoutDiagnostics() {
+        sessionController.onEngineUnavailable = { [weak self] failure in
+            guard let self else { return }
+            if importLockActive {
+                guard importStaging?.picks.modelChoice == asrModelSettings.selected,
+                      !sessionController.beginInProgress
+                else { return }
+            }
+            engineIsMock = false
+            asrEngineFailure = failure
+        }
+        sessionController.onCheckoutResolved = { [weak self] isMock, resolvedURL in
+            guard let self, let resolvedURL, let activeURL = modelURL,
+                  resolvedURL.standardizedFileURL == activeURL.standardizedFileURL
+            else { return }
+            engineIsMock = isMock
+            asrEngineFailure = nil
         }
     }
 

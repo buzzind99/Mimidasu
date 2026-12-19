@@ -5,10 +5,10 @@ import Testing
 
 /// Tests the import lock's folds into `AppModel` (Start, archive-open,
 /// model select/delete/adopt, availability refresh), the deferred drain
-/// at lock release, the phase-2 confirmation gate at press, the phase-2
-/// kick revalidation cards, and the revocation card — all over an isolated
-/// archive with scripted import seams, so no run touches a real file,
-/// model, or engine.
+/// at lock release and after a failed begin, the phase-2 confirmation
+/// gate at press, the phase-2 kick revalidation cards, and the revocation
+/// card — all over an isolated archive with scripted import seams, so no
+/// run touches a real file, model, or engine.
 @MainActor
 @Suite("AppModel file import locks")
 struct AppModelFileImportLockTests {
@@ -219,5 +219,160 @@ struct AppModelFileImportLockTests {
         )
         #expect(model.importStaging?.swapRejection == nil, "a cancelled swap records no rejection")
         #expect(model.importStaging?.isProbing == false)
+    }
+
+    @Test("a cancelled initial probe publishes the unreadable refusal instead of an empty state")
+    func cancelledInitialProbePublishesUnreadable() {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportLock.cancelledinitial"
+        )
+        var probing = model.importStaging
+        probing?.probeOutcome = nil
+        probing?.isProbing = true
+        probing?.durationMS = nil
+        model.importStaging = probing
+
+        model.applyStagingProbeOutcome(
+            .failed(.cancelled), url: url, securityScoped: false, isSwap: false
+        )
+
+        #expect(model.importStaging?.isProbing == false)
+        #expect(model.importStaging?.probeOutcome == .failed(.unreadable))
+        #expect(model.importStaging?.failureReason == .unreadable)
+        #expect(model.importStaging?.durationMS == nil)
+    }
+
+    @Test("abandoning a staging dismisses the manual-kick card posted under the lock")
+    func abandonDismissesManualKickCard() {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportReviewFix.kickabandon"
+        )
+        model.beginArchiveTranslation(engine: .appleFast, lang: "en", sessionID: 1)
+        #expect(model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportManualKick })
+
+        model.cancelStaging()
+
+        #expect(model.importStaging == nil)
+        #expect(!model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportManualKick })
+    }
+
+    @Test("a completed import dismisses the manual-kick card posted under the lock")
+    func terminalDismissesManualKickCard() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportReviewFix.kickterminal"
+        )
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
+        model.beginArchiveTranslation(engine: .appleFast, lang: "en", sessionID: 1)
+        #expect(model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportManualKick })
+
+        await model.pressTranscribe()
+
+        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(model.importStaging == nil)
+        #expect(!model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportManualKick })
+    }
+
+    @Test("a drain with nothing pending re-arms the selected model's warm-up")
+    func drainWithNothingPendingSchedulesWarmUp() async {
+        let engine = ScriptedASREngine()
+        let calls = FileImportObservedLog<[String]>([])
+        let enabled = Mutex(false)
+        let selected = URL(fileURLWithPath: "/tmp/mimidasu-selected-model.gguf")
+        let model = makeIdleModel(
+            suite: "test.AppModelFileImportReviewFix.warmdrain",
+            makeSessionController: { live, latency, _, translationQueue in
+                SessionController(
+                    live: live, latency: latency, translationQueue: translationQueue,
+                    makeEngine: { modelURL, allowMock in
+                        let name = modelURL?.lastPathComponent ?? "nil"
+                        calls.mutate { current in current.append("\(name)/\(allowMock)") }
+                        return ASREngineBuild(engine: engine)
+                    },
+                    makeCapture: { ScriptedCapture() },
+                    warmUpEnabled: { enabled.withLock { current in current } }
+                )
+            },
+            initialModelResolve: { _ in selected }
+        )
+        await model.initialModelCheck?.value
+        model.phase = .idle
+        #expect(calls.value.isEmpty, "warm-up was disabled during launch")
+        enabled.withLock { current in current = true }
+
+        await model.drainDeferredModelRefresh()
+
+        #expect(await pollUntil(timeout: 5) {
+            calls.value == ["mimidasu-selected-model.gguf/false"]
+        })
+        #expect(model.modelURL == selected)
+    }
+
+    @Test("a queued adopt resumes after a begin failure")
+    func drainResumesQueuedAdoptAfterBeginFailure() async throws {
+        let directory = try TemporaryDirectory()
+        let directoryURL = directory.url
+        let gate = AsyncGate()
+        let log = CallLog()
+        let engine = ScriptedASREngine(
+            log: log, prepareError: ASREngineError.createFailed("model load failed"), logFlush: false
+        )
+        let capture = ScriptedCapture(log: log, startGate: gate)
+        let message = ASREngineError.createFailed("model load failed").localizedDescription
+        let model = makeIdleModel(
+            suite: "test.AppModelFileImportLock.begindrain",
+            makeSessionController: { live, latency, _, translationQueue in
+                SessionController(
+                    live: live, latency: latency, translationQueue: translationQueue,
+                    makeEngine: { _, _ in ASREngineBuild(engine: engine) },
+                    makeCapture: { capture },
+                    warmUpEnabled: { false }
+                )
+            },
+            archive: isolatedArchive(),
+            dictionaryPreparation: DictionaryPreparation(
+                prepare: { URL(fileURLWithPath: "/tmp/ipadic.dic") },
+                prepareJMDict: { URL(fileURLWithPath: "/tmp/jmdict.sqlite") },
+                jmdictSearchDegradation: { nil }
+            ),
+            initialModelResolve: { choice in
+                directoryURL.appendingPathComponent("\(choice.rawValue).gguf")
+            }
+        )
+        await model.initialModelCheck?.value
+        model.phase = .idle
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
+        await model.adoptDownloadedModel(.lite)
+        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
+        model.importStaging = nil
+        defer { gate.open() }
+
+        model.start()
+        #expect(
+            await pollUntil { gate.isEntered },
+            "begin parks in capture start inside the starting phase"
+        )
+        #expect(model.phase == .starting)
+        // The release drain racing this begin stops at the starting phase and
+        // leaves the adopt queued for the next drain.
+        await model.drainDeferredModelRefresh()
+        #expect(model.asrModelSettings.selected == .haas)
+        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
+
+        gate.open()
+        #expect(
+            await pollUntil { model.phase == .failed(message) },
+            "the prepare failure fails the start"
+        )
+        #expect(
+            await pollUntil(timeout: 5) {
+                model.asrModelSettings.selected == .lite && model.pendingAdopt.isEmpty
+            },
+            "the begin-failure drain applies the preserved adopt"
+        )
+        #expect(model.phase == .failed(message), "the adopt drain leaves the failed phase alone")
     }
 }

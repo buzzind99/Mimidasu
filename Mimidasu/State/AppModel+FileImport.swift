@@ -82,7 +82,8 @@ extension AppModel {
     /// retains its press snapshot.
     func swapStagedFile(url: URL, securityScoped: Bool) {
         guard let staging = importStaging, staging.jobState == .staged,
-              !pendingImportPhase2Confirmation
+              !pendingImportPhase2Confirmation,
+              staging.probeOutcome != nil || !staging.isProbing
         else { return }
         importProbeGeneration += 1
         importStaging?.isProbing = true
@@ -126,7 +127,18 @@ extension AppModel {
         case let .failed(failure):
             if failure == .cancelled {
                 // A cancelled probe publishes no failure: the prior
-                // staging stands with probing cleared.
+                // staging stands with probing cleared. With no prior probe
+                // outcome to stand on, surface the unreadable refusal so the
+                // panel leaves its empty probing state.
+                if !isSwap, staging.probeOutcome == nil {
+                    staging.probeOutcome = .failed(.unreadable)
+                    staging.failureReason = .unreadable
+                    staging.swapRejection = nil
+                    staging.trackReadout = nil
+                    staging.formatReadout = nil
+                    staging.durationMS = nil
+                    staging.fileSizeBytes = nil
+                }
                 importStaging = staging
                 return
             }
@@ -204,12 +216,15 @@ extension AppModel {
         importProbeGeneration += 1
         pendingImportPhase2Confirmation = false
         pendingImportPress = nil
+        fileImportJob?.latchCancel()
+        fileImportJob?.abortPress()
         fileImportJob = nil
         pendingImportDiscardPromptCount = nil
         importStaging = nil
         importAccess?.stop()
         importAccess = nil
         importStagedURL = nil
+        dismissImportLockCards()
         spawnDeferredModelDrain()
     }
 
@@ -221,9 +236,12 @@ extension AppModel {
     func pressTranscribe() async {
         guard let staging = importStaging,
               staging.jobState == .staged, !staging.isProbing,
-              !pendingImportPhase2Confirmation,
+              !pendingImportPhase2Confirmation, fileImportJob == nil,
               case .ready = staging.probeOutcome
         else { return }
+        // A rejection from an earlier swap belongs to the staging panel's
+        // last interaction, never to this press's refusal or restage.
+        importStaging?.swapRejection = nil
         guard !archive.isDegraded else {
             importStaging?.noticeTitle = FileImportCopy.archiveUnavailable.title
             importStaging?.noticeBody = FileImportCopy.archiveUnavailable.body
@@ -301,22 +319,32 @@ extension AppModel {
     // MARK: - Run controls
 
     /// The rail Cancel (and Esc outside the prompt): latches the producer
-    /// token. The rail acknowledges a transcribing stop immediately; the
-    /// prompt state itself is Esc=Keep, handled by `respondImportPrompt`.
+    /// token and acknowledges the stop immediately in every active state so
+    /// a pre-start cancel shows its pending restage and a transcribing stop
+    /// moves to cancelling. The prompt state itself is Esc=Keep, handled by
+    /// `respondImportPrompt`.
     func cancelImportRun() {
         guard let staging = importStaging else { return }
         switch staging.jobState {
         case .checkingOut, .preparing, .transcribing, .cancelling:
             fileImportJob?.latchCancel()
-            if staging.jobState == .transcribing {
-                var current = staging
-                current.jobState = .cancelling
-                if var progress = current.progress {
-                    progress.jobState = .cancelling
-                    current.progress = progress
-                }
-                importStaging = current
+            var current = staging
+            current.jobState = .cancelling
+            if var progress = current.progress {
+                progress.jobState = .cancelling
+                current.progress = progress
+            } else {
+                current.progress = FileImportProgress(
+                    jobState: .cancelling,
+                    processedMS: 0,
+                    totalMS: staging.durationMS ?? 0,
+                    sentencesSaved: staging.progress?.sentencesSaved,
+                    etaSeconds: nil,
+                    isIndeterminate: true,
+                    elapsedSeconds: 0
+                )
             }
+            importStaging = current
         default:
             break
         }
@@ -347,7 +375,12 @@ extension AppModel {
     /// and never awaited inside it: one fresh availability pass if a
     /// refresh deferred, then the queued adopts in FIFO slot order.
     func drainDeferredModelRefresh() async {
-        guard pendingModelRefresh || !pendingAdopt.isEmpty else { return }
+        guard pendingModelRefresh || !pendingAdopt.isEmpty else {
+            // Nothing queued: the lock release still re-arms the Settings
+            // model's warm-up, which a cross-model import checkout displaced.
+            sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
+            return
+        }
         pendingModelRefresh = false
         await refreshModelAvailability()
         // Peek-first: a lock engaged mid-drain (a second import staged in
@@ -357,11 +390,13 @@ extension AppModel {
         while let first = pendingAdopt.first {
             guard !importLockActive,
                   !SessionPhaseMachine.isLiveOrStopping(phase)
-            else { break }
+            else { return }
             pendingAdopt.removeFirst()
             selectModel(first.choice)
             await modelSelectionRefresh?.value
         }
+        guard !importLockActive, !SessionPhaseMachine.isLiveOrStopping(phase) else { return }
+        sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
     }
 
     // MARK: - Job factory
@@ -377,14 +412,17 @@ extension AppModel {
             url: url, securityScoped: importStagedScoped,
             staging: staging, seams: seams
         )
-        job.onStagingChange = { [weak self] snapshot in
-            self?.importStaging = snapshot
+        job.onStagingChange = { [weak self, weak job] snapshot in
+            guard let self, let job, fileImportJob === job else { return }
+            importStaging = snapshot
         }
-        job.onPromptRequest = { [weak self] count in
-            self?.pendingImportDiscardPromptCount = count
+        job.onPromptRequest = { [weak self, weak job] count in
+            guard let self, let job, fileImportJob === job else { return }
+            pendingImportDiscardPromptCount = count
         }
-        job.onTerminal = { [weak self] outcome in
-            self?.handleImportTerminal(outcome)
+        job.onTerminal = { [weak self, weak job] outcome in
+            guard let self, let job, fileImportJob === job else { return }
+            handleImportTerminal(outcome)
         }
         return job
     }

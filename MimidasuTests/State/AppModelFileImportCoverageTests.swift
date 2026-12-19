@@ -130,6 +130,90 @@ struct AppModelFileImportCoverageTests {
         #expect(model.importStaging?.durationMS != nil)
     }
 
+    @Test("a swap during the initial probe is ignored and the staged file still lands ready")
+    func swapDuringInitialProbeIgnored() async throws {
+        let directory = try TemporaryDirectory()
+        let first = try wavURL(in: directory, named: "first.wav", seconds: 0.5)
+        let missing = directory.fileURL("missing.wav")
+        let model = makeIdleModel(
+            suite: "test.AppModelFileImportCoverage.swapprobe", archive: isolatedArchive(),
+            initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
+        )
+        await model.initialModelCheck?.value
+        model.phase = .idle
+
+        model.stageImportedFile(url: first, securityScoped: false)
+        #expect(model.importStaging?.isProbing == true)
+        model.swapStagedFile(url: missing, securityScoped: false)
+        #expect(model.importStaging?.fileName == "first.wav", "the initial probe's file stands")
+        #expect(model.importStaging?.isProbing == true, "the refused swap starts no second probe")
+
+        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        guard case .ready = model.importStaging?.probeOutcome else {
+            Issue.record("the initial probe must land ready")
+            return
+        }
+        #expect(model.importStaging?.swapRejection == nil)
+        #expect(model.importStagedURL == first)
+    }
+
+    @Test("a failed swap rejection clears on press and never masks the restage notice")
+    func failedSwapRejectionClearedOnPressRestage() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportCoverage.swapperst"
+        )
+        model.swapStagedFile(
+            url: URL(fileURLWithPath: "/tmp/mimidasu-import-missing-swap.m4a"),
+            securityScoped: false
+        )
+        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(model.importStaging?.swapRejection == .unreadable)
+        #expect(model.importStaging?.fileName == "mimidasu-import-lock-fixture.m4a")
+
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 2)]
+            state.decodeResults = [.success([])]
+        }
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, asrOverride: asr
+        )
+
+        await model.pressTranscribe()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.importStaging?.noticeTitle == "No speech detected"
+        })
+        #expect(model.importStaging?.swapRejection == nil, "the stale rejection is cleared")
+        #expect(model.importStaging?.jobState == .staged)
+    }
+
+    @Test("a press-time probe failure clears a stale swap rejection and shows its own failure")
+    func pressProbeFailureClearsStaleSwapRejection() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportCoverage.swapprobe"
+        )
+        model.swapStagedFile(
+            url: URL(fileURLWithPath: "/tmp/mimidasu-import-missing-swap.m4a"),
+            securityScoped: false
+        )
+        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(model.importStaging?.swapRejection == .unreadable)
+        var seams = AppModelFileImportLockFixtures.testSeams(model: model)
+        seams.probeFn = { _, _ in .failed(.noAudioTrack) }
+        model.fileImportSeams = seams
+
+        await model.pressTranscribe()
+
+        #expect(model.importStaging?.swapRejection == nil)
+        #expect(model.importStaging?.failureReason == .noAudioTrack)
+        #expect(model.importStaging?.probeOutcome == .failed(.noAudioTrack))
+        #expect(model.importStaging?.jobState == .staged)
+        #expect(model.fileImportJob == nil)
+    }
+
     @Test("a failed staging probe shows its reason with no meta")
     func stageProbeFailure() async throws {
         let directory = try TemporaryDirectory()
@@ -306,5 +390,190 @@ struct AppModelFileImportCoverageTests {
         )
         await model.initialModelCheck?.value
         #expect(model.phase == .needsModel)
+    }
+}
+
+/// Checkout-diagnostics scoping under and around the import lock, plus the
+/// rail-cancel journeys for checkout and decoder preparation.
+@MainActor
+@Suite("AppModel file import checkout and run-state edges")
+struct AppModelFileImportCheckoutEdgeTests {
+
+    @Test("a checkout resolved for a different model leaves the active failure and mock state")
+    func checkoutResolvedForOtherModelIsIgnored() {
+        let model = makeIdleModel(
+            suite: "test.AppModelFileImportCoverage.checkoutother", archive: isolatedArchive()
+        )
+        let active = URL(fileURLWithPath: "/tmp/models/balanced.gguf")
+        let other = URL(fileURLWithPath: "/tmp/models/lite.gguf")
+        model.modelURL = active
+        model.engineIsMock = true
+        model.asrEngineFailure = .createFailed("boom")
+
+        model.sessionController.onCheckoutResolved?(false, other)
+        #expect(model.engineIsMock)
+        #expect(model.asrEngineFailure == .createFailed("boom"))
+        #expect(model.modelURL == active)
+
+        let equivalent = URL(fileURLWithPath: "/tmp/models/../models/balanced.gguf")
+        model.sessionController.onCheckoutResolved?(false, equivalent)
+        #expect(!model.engineIsMock)
+        #expect(model.asrEngineFailure == nil)
+        #expect(model.modelURL == active)
+    }
+
+    @Test("an import-only checkout failure under the lock leaves live engine health alone")
+    func checkoutFailureUnderLockScopedToImportPick() {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportCoverage.checkoutscope"
+        )
+        let failure = ASREngineError.createFailed("lite missing")
+        model.asrModelSettings.select(.haas)
+        model.engineIsMock = true
+        model.importStaging?.picks.modelChoice = .lite
+
+        model.sessionController.onEngineUnavailable?(failure)
+        #expect(model.asrEngineFailure == nil, "the import pick's failure stays on the import surface")
+        #expect(model.engineIsMock, "the ignored refusal leaves the mock label untouched")
+
+        model.importStaging?.picks.modelChoice = .haas
+        model.sessionController.onEngineUnavailable?(failure)
+        #expect(model.asrEngineFailure == failure, "the selected model's failure still updates")
+        #expect(!model.engineIsMock)
+    }
+
+    @Test("a checkout refusal while a begin is in progress does not overwrite engine health under lock")
+    func checkoutRefusalDuringBeginInProgressIgnored() {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportCoverage.beginprogress"
+        )
+        let failure = ASREngineError.createFailed(
+            "Engine checkout refused while a session start is in progress"
+        )
+        model.asrModelSettings.select(.haas)
+        model.engineIsMock = true
+        model.sessionController.beginInProgress = true
+
+        model.sessionController.onEngineUnavailable?(failure)
+        #expect(model.asrEngineFailure == nil)
+        #expect(model.engineIsMock, "the refusal during a begin changes nothing")
+
+        model.sessionController.beginInProgress = false
+        model.sessionController.onEngineUnavailable?(failure)
+        #expect(model.asrEngineFailure == failure)
+        #expect(!model.engineIsMock)
+    }
+
+    @Test("cancel during checkout moves to cancelling then restages the file")
+    func cancelDuringCheckoutMovesToCancellingAndRestages() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportRunCoverage.cancelcheckout"
+        )
+        let gate = AsyncGate()
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, checkoutGate: gate
+        )
+
+        await model.pressTranscribe()
+        #expect(await pollUntil { gate.isEntered })
+        #expect(model.importStaging?.jobState == .checkingOut)
+
+        model.cancelImportRun()
+        #expect(model.importStaging?.jobState == .cancelling)
+        gate.open()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.importStaging?.jobState == .staged
+                && model.importStaging?.noticeTitle == "Transcription cancelled"
+        })
+        #expect(model.importStaging != nil, "the staged file returns, not an emptied pane")
+        #expect(model.fileImportJob == nil)
+        #expect(model.archiveProjection.summaries.isEmpty)
+    }
+
+    @Test("cancel during decoder preparation restages the file instead of discarding it")
+    func cancelDuringPreparingRestagesFile() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportRunCoverage.cancelprepare"
+        )
+        let gate = AsyncGate()
+        let decoder = FileImportFakeDecoder()
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 2)]
+            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
+        }
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, asrOverride: asr, decoderOverride: decoder,
+            makeDecoderFn: { _, _, _ in
+                await gate.wait()
+                return decoder
+            }
+        )
+
+        await model.pressTranscribe()
+        #expect(await pollUntil { gate.isEntered })
+        #expect(model.importStaging?.jobState == .preparing)
+
+        model.cancelImportRun()
+        #expect(model.importStaging?.jobState == .cancelling)
+        #expect(model.importStaging?.progress?.jobState == .cancelling)
+        gate.open()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.importStaging?.jobState == .staged
+                && model.importStaging?.noticeTitle == "Transcription cancelled"
+        })
+        #expect(model.importStaging != nil, "the staged panel returns, never the empty pane")
+        #expect(model.importStaging?.progress == nil)
+        #expect(model.fileImportJob == nil)
+        #expect(asr.decodeCalls == 0)
+        #expect(model.archiveProjection.summaries.isEmpty)
+    }
+
+    @Test("failed-with-landed copy points to the archive window when auto-open fails")
+    func failedWithLandedOpenFailureUsesArchiveWindowCopy() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportCoverage.failedopen"
+        )
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
+            state.decodeResults = [
+                .success([FileImportJobFixtures.jaSegment("一つ目")]),
+                .failure(.createFailed("boom"))
+            ]
+        }
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, asrOverride: asr,
+            finalizeInterruptedFn: { sessionID in
+                let landed = model.archiveProjection.finalizeInterrupted(session: sessionID)
+                model.phase = .running
+                return landed
+            }
+        )
+
+        await model.pressTranscribe()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportInterrupted }
+        })
+        let openCard = model.toasts.toasts.first { toast in
+            toast.key == ToastKey.fileImportOpenUnavailable
+        }
+        #expect(openCard?.title == "Transcript could not be opened")
+        let toast = model.toasts.toasts.first { toast in
+            toast.key == ToastKey.fileImportInterrupted
+        }
+        #expect(toast?.title == "Transcription interrupted")
+        #expect(toast?.body.contains("saved 1 sentence") == true)
+        #expect(toast?.body.contains("open it from the archive window") == true)
+        #expect(toast?.body.contains("transcript is open") == false)
+        #expect(toast?.body.contains("toolbar above") == false)
     }
 }

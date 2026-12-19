@@ -202,15 +202,17 @@ struct AppModelFileImportRunCoverageTests {
         let card = model.toasts.toasts.first { toast in
             toast.key == ToastKey.fileImportInterrupted
         }
-        #expect(card?.title == "Transcription failed")
+        #expect(card?.title == "Transcription interrupted")
+        #expect(card?.body.contains("saved 1 sentence") == true)
+        #expect(card?.body.contains("before any sentences") == false)
     }
 
-    @Test("a finalize that reports success without listing still posts the open card and kicks")
+    @Test("a finalize without a listed row posts the open card and opened-false kick copy")
     func openUnavailableCardAndKickStillRuns() async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(
             url: url, suite: "test.AppModelFileImportRunCoverage.openfail",
-            provider: .appleFast, translateAfter: true
+            provider: .deepl, translateAfter: true
         )
         model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
             model: model, finalizeCompleteFn: { _, _ in true }
@@ -223,6 +225,11 @@ struct AppModelFileImportRunCoverageTests {
         })
         #expect(model.pane.openSessionID == nil)
         #expect(model.importStaging == nil)
+        let kickCard = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
+        #expect(kickCard?.title == "English translation did not start")
+        #expect(kickCard?.body.contains("API key was removed") == true)
+        #expect(kickCard?.body.contains("open the transcript from the archive window") == true)
+        #expect(kickCard?.body.contains("toolbar above") == false)
         model.cancelArchiveTranslation()
     }
 
@@ -440,6 +447,56 @@ struct FileImportJobCoverageTests {
         )
         #expect(revoked.body.contains("1,204 of 40,404"))
         #expect(revoked.body.contains("39,200"))
+
+        // Saved-aware failure copy per cause: zero-saved keeps the cause's
+        // own notice; landed counts keep the title and state the saved total.
+        func checkInterruptionCopy(_ cause: FileImportCauseKind, _ fragment: String) {
+            let zero = FileImportCopy.interruptionReason(cause, savedCount: 0)
+            #expect(zero.title == cause.notice.title)
+            #expect(zero.body == cause.notice.body)
+            let landed = FileImportCopy.interruptionReason(cause, savedCount: 1)
+            #expect(landed.title == cause.notice.title)
+            #expect(landed.body.contains(fragment))
+            #expect(!landed.body.contains("before any sentences were saved"))
+            #expect(!landed.body.contains("nothing was kept"))
+            let many = FileImportCopy.interruptionReason(cause, savedCount: 1204)
+            #expect(many.title == cause.notice.title)
+            #expect(many.body.contains("1,204 sentences"))
+        }
+        checkInterruptionCopy(.decode, "after 1 sentence had been saved")
+        checkInterruptionCopy(.spanDecode, "after 1 sentence had been saved")
+        checkInterruptionCopy(.store, "after 1 sentence had been saved")
+        checkInterruptionCopy(.backstop, "1 sentence had been saved before it stopped")
+
+        let revokedBeforeAny = FileImportCopy.translationRevoked(
+            providerName: "DeepL", translated: 0, total: 3
+        )
+        #expect(revokedBeforeAny.body.contains("before any sentences were translated"))
+        #expect(revokedBeforeAny.body.contains("translate the 3 sentences"))
+        #expect(!revokedBeforeAny.body.contains("Those 0 translations"))
+        #expect(!revokedBeforeAny.body.contains("after 0 of 3"))
+        let revokedOne = FileImportCopy.translationRevoked(
+            providerName: "DeepL", translated: 0, total: 1
+        )
+        #expect(revokedOne.body.contains("translate the 1 sentence."))
+
+        let interruptedClosed = FileImportCopy.interrupted(savedCount: 1, opened: false)
+        #expect(interruptedClosed.body.contains("saved as interrupted"))
+        #expect(interruptedClosed.body.contains("open it from the archive window"))
+        #expect(!interruptedClosed.body.contains("toolbar above"))
+        let busyClosed = FileImportCopy.kickBusy(targetName: "English", opened: false)
+        #expect(busyClosed.body.contains("open the transcript from the archive window"))
+        #expect(!busyClosed.body.contains("toolbar above"))
+        let keyClosed = FileImportCopy.kickKeyRemoved(
+            providerName: "DeepL", targetName: "English", opened: false
+        )
+        #expect(keyClosed.body.contains("open the transcript from the archive window"))
+        #expect(!keyClosed.body.contains("toolbar above"))
+        let unavailableClosed = FileImportCopy.kickProviderUnavailable(
+            providerName: "DeepL", targetName: "English", opened: false
+        )
+        #expect(unavailableClosed.body.contains("open the transcript from the archive window"))
+        #expect(!unavailableClosed.body.contains("toolbar above"))
     }
 
     @Test("staging picks default the translate toggle on")

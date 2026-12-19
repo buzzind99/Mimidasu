@@ -91,6 +91,49 @@ struct AppModelFileImportRunGateTests {
                 "the completed import auto-opens after the stretch")
     }
 
+    @Test("confirm publishes checkingOut synchronously and refuses a duplicate press")
+    func confirmPublishesCheckingOutSynchronously() async {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportLock.confirmsync"
+        )
+        let gate = AsyncGate()
+        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+            model: model, checkoutGate: gate
+        )
+        AppModelFileImportLockFixtures.claimDummyBulkRun(model: model)
+
+        await model.pressTranscribe()
+        #expect(model.pendingImportPhase2Confirmation)
+        guard let job = model.fileImportJob else {
+            Issue.record("the gated press retains its job")
+            return
+        }
+
+        await model.confirmImportPhase2Cancellation()
+        #expect(
+            model.importStaging?.jobState == .checkingOut,
+            "published before the producer resumes"
+        )
+        #expect(model.fileImportJob === job)
+
+        await model.pressTranscribe()
+        #expect(model.fileImportJob === job, "a re-press while the producer runs is refused")
+        #expect(model.importStaging?.jobState == .checkingOut)
+
+        model.cancelImportRun()
+        #expect(model.importStaging?.jobState == .cancelling)
+        gate.open()
+
+        #expect(await pollUntil(timeout: 5) {
+            model.importStaging?.jobState == .staged
+                && model.importStaging?.noticeTitle == "Transcription cancelled"
+        })
+        #expect(model.fileImportJob == nil)
+        #expect(model.importStaging != nil)
+        #expect(model.archiveProjection.summaries.isEmpty)
+    }
+
     @Test("confirm with a changed file identity aborts and leaves the running job untouched")
     func confirmMismatchLeavesRunUntouched() async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
@@ -180,8 +223,8 @@ struct AppModelFileImportRunGateTests {
         #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
     }
 
-    @Test("kick claim against a vanished record posts the busy card and sends nothing")
-    func kickClaimVanishedRecordPostsBusyCard() async {
+    @Test("kick claim against a vanished record posts the unreadable-record card and sends nothing")
+    func kickClaimVanishedRecordPostsRecordUnavailableCard() async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(
             url: url, suite: "test.AppModelFileImportLock.vanished",
@@ -204,12 +247,16 @@ struct AppModelFileImportRunGateTests {
         })
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
         #expect(card?.title == "English translation did not start")
-        #expect(card?.body.contains("Another transcript is being translated") == true)
+        #expect(card?.body.contains("couldn’t be read from the archive") == true)
+        #expect(card?.body.contains("Open it from the archive window") == true)
+        #expect(card?.body.contains("Another transcript is being translated") == false)
+        #expect(card?.body.contains("Your transcript is complete and saved") == false)
         #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
         let openCard = model.toasts.toasts.first { toast in
             toast.key == ToastKey.fileImportOpenUnavailable
         }
-        #expect(openCard != nil, "the vanished record also fails the auto-open")
+        #expect(openCard?.title == "Transcript could not be opened")
+        #expect(card != nil, "the vanished record posts the kick card alongside the open card")
     }
 
     @Test("kick claim folds already-translated sentences out of the missing scope")
@@ -326,5 +373,114 @@ struct AppModelFileImportRunGateTests {
         let stored = try #require(model.archive.sessionResult(id: sessionID).successValue ?? nil)
         let landed = stored.entries.filter { entry in entry.translation(for: "en") != nil }
         #expect(landed.count == 1, "the landed translation before rotation stands")
+    }
+}
+
+/// Production-seam and default-wiring edges of the import surface: the
+/// production decoder and archive verbs behind the injected factory, rail
+/// cancel from an active state without a progress snapshot, and the default
+/// high-fidelity probe and model-removal seams.
+@MainActor
+@Suite("AppModel file import seam edges")
+struct AppModelFileImportSeamEdgeTests {
+
+    @Test("production seams decode a real file and append, finalize, and delete rows")
+    func productionSeamsExerciseDecoderAndArchiveVerbs() async throws {
+        let directory = try TemporaryDirectory()
+        let wav = directory.fileURL("tone.wav")
+        try writeFileImportWAV(url: wav, seconds: 0.5, tone: true)
+        let model = makeIdleModel(
+            suite: "test.AppModelFileImportLock.productionseams",
+            archive: isolatedArchive(),
+            initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
+        )
+        await model.initialModelCheck?.value
+        model.phase = .idle
+        AppModelFileImportLockFixtures.claimDummyBulkRun(model: model)
+        model.stageImportedFile(url: wav, securityScoped: false)
+        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+
+        await model.pressTranscribe()
+        #expect(model.pendingImportPhase2Confirmation, "the busy bulk job gates the press")
+        guard let job = model.fileImportJob,
+              let outcome = model.importStaging?.probeOutcome,
+              case let .ready(probe, route) = outcome
+        else {
+            Issue.record("the gated press retains its job and probed file")
+            return
+        }
+        let seams = job.seams
+        let decoder = try await seams.makeDecoder(probe, route, wav)
+        let chunk = try await decoder.nextChunk(maxSamples: 16000)
+        #expect(chunk != nil)
+        await decoder.cancel()
+
+        let metadata = SessionMetadata(
+            startedAt: Date(), sourceLang: "ja", targetLang: "en",
+            model: "Haas-ja-v1.0-GGUF", chunkMS: 160, name: wav.lastPathComponent,
+            sourceKind: .file, sourceExt: "wav", fileSizeBytes: 42
+        )
+        let row = try #require(seams.appendFn([makeSentence(index: 0, text: "こんにちは")], nil, metadata))
+        #expect(seams.finalizeCompleteFn(row, 500))
+        let second = try #require(seams.appendFn([makeSentence(index: 0, text: "さようなら")], nil, metadata))
+        #expect(seams.finalizeInterruptedFn(second))
+        #expect(seams.deleteFn(second))
+        let deleted = model.archive.summaryResult(id: second).successValue ?? nil
+        #expect(deleted == nil)
+        model.declineImportPhase2Cancellation()
+        model.cancelStaging()
+    }
+
+    @Test("rail cancel from a progress-less active state publishes a cancelling snapshot")
+    func cancelFromProgresslessActiveStatePublishesProgress() {
+        let url = AppModelFileImportLockFixtures.tempFileURL()
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: url, suite: "test.AppModelFileImportLock.cancelprogress"
+        )
+        var running = model.importStaging
+        running?.jobState = .checkingOut
+        running?.progress = nil
+        model.importStaging = running
+
+        model.cancelImportRun()
+
+        let progress = model.importStaging?.progress
+        #expect(model.importStaging?.jobState == .cancelling)
+        #expect(progress?.jobState == .cancelling)
+        #expect(progress?.processedMS == 0)
+        #expect(progress?.totalMS == 3000)
+        #expect(progress?.sentencesSaved == nil)
+        #expect(progress?.etaSeconds == nil)
+        #expect(progress?.isIndeterminate == true)
+        #expect(progress?.elapsedSeconds == 0)
+    }
+
+    @Test("default seams wire the high-fidelity probe and model-removal defaults")
+    func defaultSeamsWireProbeAndRemoval() async {
+        let suite = "test.AppModelFileImportLock.defaultseams"
+        let model = AppModel(
+            translationSettings: isolatedTranslationSettings(suite: suite),
+            overlaySettings: isolatedOverlaySettings(suite: suite),
+            asrModelSettings: isolatedASRModelSettings(suite: suite),
+            favorites: isolatedFavorites(),
+            archive: isolatedArchive(),
+            initialModelResolve: { _ in nil }
+        )
+        await model.initialModelCheck?.value
+        model.translationSession.tierAvailability.beginProbe(for: "en")
+        #expect(await pollUntil(timeout: 10) {
+            model.translationSession.tierAvailability.probe.targetCode == "en"
+        })
+        let absent = ASRModelChoice.allCases.first { choice in
+            !FileManager.default.fileExists(atPath: ModelLocator.downloadedURL(for: choice).path)
+        }
+        if let absent {
+            do {
+                try model.modelRemove(absent)
+                Issue.record("removing an absent model file should throw")
+            } catch {
+                // Expected: the default removal target is not on disk.
+            }
+        }
     }
 }
