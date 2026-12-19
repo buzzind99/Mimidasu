@@ -6,7 +6,7 @@ import Testing
 /// the production default, persisted round-trip,
 /// and the stable raw-value contract the storage payload relies on.
 @MainActor
-@Suite("ASRModelSettings")
+@Suite("ASRModelSettings", Tier2Trait())
 struct ASRModelSettingsTests {
 
     // MARK: - Defaults

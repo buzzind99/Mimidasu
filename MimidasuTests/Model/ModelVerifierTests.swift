@@ -8,7 +8,7 @@ import Testing
 /// (skipped via `.enabled(if:)` when the fixture is absent — see
 /// `ModelTestFixtures`). Verdict caching uses injected `VerdictStore`s at
 /// temporary URLs so tests never touch the real Application Support store.
-@Suite("ModelVerifier")
+@Suite("ModelVerifier", Tier1Trait())
 struct ModelVerifierTests {
 
     private let temporary: TemporaryDirectory
@@ -47,7 +47,7 @@ struct ModelVerifierTests {
         #expect(try #require(error).message.contains("could not be read"))
     }
 
-    @Test("a file that mismatches the pinned digest is not verified")
+    @Test("a file that mismatches the pinned digest is not verified", Tier0Trait())
     func mismatchedDigestIsUnverified() throws {
         let file = try temporary.write(Data([0x00, 0x01, 0x02]), named: "mismatch.gguf")
 
@@ -201,7 +201,7 @@ struct ModelVerifierTests {
         #expect(store.isVerified(file, for: .lite), "the promoted hot set answers the repeat call")
     }
 
-    @Test("a corrupt store file degrades to empty")
+    @Test("a corrupt store file degrades to empty", Tier0Trait())
     func corruptStoreDegradesToEmpty() throws {
         let storeURL = temporary.fileURL("corrupt-verdicts.json")
         try Data("not json".utf8).write(to: storeURL)
@@ -300,7 +300,7 @@ struct ModelVerifierTests {
 
     // MARK: - verify
 
-    @Test("verify rejects a mismatching file with the pinned message")
+    @Test("verify rejects a mismatching file with the pinned message", Tier0Trait())
     func verifyRejectsMismatch() throws {
         let file = try temporary.write(Data([0xFF]), named: "mismatch-verify.gguf")
 

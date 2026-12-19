@@ -6,7 +6,7 @@ import Testing
 /// one takes over when another is deleted, and when a deletion is allowed.
 /// The URLs are scratch paths under a temporary directory — the rules
 /// themselves never touch the file system.
-@Suite("Model inventory")
+@Suite("Model inventory", Tier2Trait())
 struct ModelInventoryTests {
 
     private let temporary: TemporaryDirectory

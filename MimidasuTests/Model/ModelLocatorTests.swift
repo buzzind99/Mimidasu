@@ -11,7 +11,7 @@ import Testing
 /// branch in production and are unreachable via the default locators in the
 /// test host whenever an installed model exists; the nil return itself is
 /// pinned by the injected-candidates tests below.
-@Suite("ModelLocator")
+@Suite("ModelLocator", Tier2Trait())
 struct ModelLocatorTests {
 
     // MARK: - Path composition

@@ -11,7 +11,7 @@ import Testing
 /// the pin; skipped when absent). Verdict stores are injected, so no test
 /// writes to the production `VerdictStore.shared` cache.
 @MainActor
-@Suite("ModelDownloader delegate callbacks")
+@Suite("ModelDownloader delegate callbacks", Tier2Trait())
 struct ModelDownloaderDelegateTests {
 
     private let temporary: TemporaryDirectory

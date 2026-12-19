@@ -15,7 +15,7 @@ import Testing
 /// `ModelDownloaderDelegateTests`. Verdict stores are injected, so no test
 /// writes to the production `VerdictStore.shared` cache.
 @MainActor
-@Suite("ModelDownloader")
+@Suite("ModelDownloader", Tier2Trait())
 struct ModelDownloaderTests {
 
     private let temporary: TemporaryDirectory

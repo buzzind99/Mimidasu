@@ -5,7 +5,7 @@ import Testing
 /// Tests `ModelRemoval` against a scratch directory: the unlink and the
 /// verdict-cache eviction happen together, and a failed unlink leaves the
 /// verdict alone so the cache never claims a file that is still there.
-@Suite("Model removal")
+@Suite("Model removal", Tier2Trait())
 struct ModelRemovalTests {
 
     private let temporary: TemporaryDirectory

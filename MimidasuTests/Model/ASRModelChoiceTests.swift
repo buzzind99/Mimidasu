@@ -2,7 +2,7 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-@Suite("ASRModelChoice")
+@Suite("ASRModelChoice", Tier2Trait())
 struct ASRModelChoiceTests {
     @Test("every choice exposes complete display and download metadata")
     func metadataPerChoice() {
