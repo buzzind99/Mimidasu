@@ -6,7 +6,7 @@ import Testing
 /// record, caps and truncation are enforced, and `.dictionary` swaps
 /// ENGINES + AUDIO for the DICTIONARY card.
 @MainActor
-@Suite("Dictionary lookup content assembly")
+@Suite("Dictionary lookup content assembly", Tier2Trait())
 struct DictionaryContentTests {
 
     // MARK: - Fixtures

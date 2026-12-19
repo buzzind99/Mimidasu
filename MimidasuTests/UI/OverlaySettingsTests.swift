@@ -5,7 +5,7 @@ import Testing
 /// Tests `OverlaySettings` with an isolated `UserDefaults` suite, so
 /// parallel tests never share persisted state.
 @MainActor
-@Suite("OverlaySettings")
+@Suite("OverlaySettings", Tier2Trait())
 struct OverlaySettingsTests {
 
     // MARK: - Helpers

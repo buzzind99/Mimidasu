@@ -4,7 +4,7 @@ import Testing
 /// Tests the file-import UI's pure copy and state mappings: the probe
 /// failure table, the duration/size/count spellings, the step timeline,
 /// the run rail's tags and readouts, and the two prompts' wording.
-@Suite("File import surface copy and mapping")
+@Suite("File import surface copy and mapping", Tier2Trait())
 struct FileImportSurfaceTests {
 
     /// One expected probe-failure rendering in the table below.

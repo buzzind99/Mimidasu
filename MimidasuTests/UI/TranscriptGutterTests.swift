@@ -4,7 +4,7 @@ import Testing
 /// Tests the transcript gutter's shared width: every row measures the
 /// transcript's widest timestamp, so the sentence column moves as one when the
 /// clock gains a digit and stays put while it does not.
-@Suite("Transcript gutter")
+@Suite("Transcript gutter", Tier2Trait())
 struct TranscriptGutterTests {
 
     // MARK: - Helpers

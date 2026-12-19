@@ -7,7 +7,7 @@ import Testing
 ///
 /// These are the values the hosts pass today — a change to any one of them
 /// fails here rather than on screen.
-@Suite("Dictionary definition plan")
+@Suite("Dictionary definition plan", Tier2Trait())
 struct DictionaryDefinitionPlanTests {
 
     // MARK: - Fixtures

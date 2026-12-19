@@ -7,7 +7,7 @@ import Testing
 /// filled when the annotator yields nothing), the activation rule that
 /// keeps the HUD on the legacy path, equality and fingerprint
 /// mode-sensitivity, and the tap request construction.
-@Suite("RubyTextView dictionary mode")
+@Suite("RubyTextView dictionary mode", Tier2Trait())
 @MainActor
 struct RubyTextViewTests {
 

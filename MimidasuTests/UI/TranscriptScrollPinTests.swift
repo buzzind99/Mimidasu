@@ -25,7 +25,7 @@ private func snapshot(
 /// unpin/repin, the mixed-tick deferral, growth handling under a
 /// stationary offset, the jump-button visibility mapping, and the
 /// mode-flip mapping for the live feed vs. a finished record.
-@Suite("Transcript scroll pin")
+@Suite("Transcript scroll pin", Tier2Trait())
 struct TranscriptScrollPinTests {
 
     // MARK: - Chase while pinned
@@ -207,7 +207,7 @@ struct TranscriptScrollPinTests {
 
 /// Archive mode and the opening jump share the same pure core; they are a
 /// second suite so neither struct outgrows the type-length rule.
-@Suite("Transcript scroll pin archive mode")
+@Suite("Transcript scroll pin archive mode", Tier2Trait())
 struct TranscriptScrollPinArchiveTests {
 
     // MARK: - Archive record mode

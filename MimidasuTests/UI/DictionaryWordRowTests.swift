@@ -12,7 +12,7 @@ import Testing
 /// spans, the romaji's source, or the star's meaning fails here rather than
 /// on screen.
 @MainActor
-@Suite("Dictionary word row")
+@Suite("Dictionary word row", Tier2Trait())
 struct DictionaryWordRowTests {
 
     // MARK: - Fixtures

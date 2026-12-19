@@ -4,7 +4,7 @@ import Testing
 /// The scalar-offset arithmetic behind the accent highlight. This is the one
 /// class of bug most likely to ship silently — a wrong offset does not crash,
 /// it lights up the wrong morae — so the boundaries are pinned directly.
-@Suite("MatchHighlight")
+@Suite("MatchHighlight", Tier2Trait())
 struct MatchHighlightTests {
     @Test("splits a field around the match")
     func splits() {

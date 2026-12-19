@@ -7,7 +7,7 @@ import Testing
 /// nil-store fallbacks, and the show-time plans against the placement
 /// math they wrap. No panels, screens, or app model involved.
 @MainActor
-@Suite("OverlayPresentation")
+@Suite("OverlayPresentation", Tier2Trait())
 struct OverlayPresentationTests {
 
     private let mainRect = CGRect(x: 0, y: 0, width: 1920, height: 1040)

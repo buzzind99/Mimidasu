@@ -8,7 +8,7 @@ import Testing
 /// slot's rule (trim, nil when empty) and the draft's prefill are covered
 /// once.
 @MainActor
-@Suite("Archive rename confirmation")
+@Suite("Archive rename confirmation", Tier2Trait())
 struct ArchiveRenameConfirmationTests {
 
     private func summary(name: String?) -> ArchivedSessionSummary {
@@ -63,7 +63,7 @@ struct ArchiveRenameConfirmationTests {
 /// The shared rename question's own decisions: what Save stores, what Cancel
 /// leaves alone, and what a dismissal does.
 @MainActor
-@Suite("Archive rename confirmation actions")
+@Suite("Archive rename confirmation actions", Tier2Trait())
 struct ArchiveRenameConfirmationActionTests {
 
     /// A stored session, so a rename has something to land on.
@@ -156,7 +156,7 @@ struct ArchiveRenameConfirmationActionTests {
 
 /// The language badge's code: the uppercase primary subtag of a raw code —
 /// the archive chips' badge and the target-language picker's row badge.
-@Suite("Archive language badge")
+@Suite("Archive language badge", Tier2Trait())
 struct ArchiveLanguageBadgeTests {
 
     @Test("an unknown code keeps its own badge, never the target-language fallback")
@@ -169,7 +169,7 @@ struct ArchiveLanguageBadgeTests {
 /// The language chip's VoiceOver text: the counts, plus the "translating"
 /// note while a bulk run claims the language — one string for the chip and
 /// the banner's viewed-language label.
-@Suite("Archive language chip accessibility")
+@Suite("Archive language chip accessibility", Tier2Trait())
 struct ArchiveLanguageChipAccessibilityTests {
 
     @Test(

@@ -4,7 +4,7 @@ import Testing
 /// Tests the translation pill mapping: tone × engine label per status, and
 /// the fallback-latch override — a latched `.ready` is degraded (yellow),
 /// not healthy (green).
-@Suite("TranslationPill mapping")
+@Suite("TranslationPill mapping", Tier2Trait())
 struct TranslationPillTests {
 
     @Test(

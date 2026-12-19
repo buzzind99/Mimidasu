@@ -2,7 +2,7 @@ import CoreGraphics
 @testable import Mimidasu
 import Testing
 
-@Suite("Ruby flow packing")
+@Suite("Ruby flow packing", Tier2Trait())
 struct RubyFlowPackingTests {
 
     // MARK: - Helpers

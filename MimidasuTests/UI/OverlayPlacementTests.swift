@@ -5,7 +5,7 @@ import Testing
 /// Tests the pure `OverlayPlacement` math against hand-computed frames in
 /// AppKit's y-up coordinates. One screen starts at the origin; the other
 /// carries a non-zero origin so min-edge laziness cannot pass.
-@Suite("OverlayPlacement")
+@Suite("OverlayPlacement", Tier2Trait())
 struct OverlayPlacementTests {
 
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)

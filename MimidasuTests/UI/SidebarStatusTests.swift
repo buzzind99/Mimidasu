@@ -6,7 +6,7 @@ import Testing
 /// model-check gating that must not disable Stop), the ASR dot tone, the
 /// translation detail line with its fallback-latch override, and the
 /// ENGINES card's engine-name row.
-@Suite("Sidebar status mapping")
+@Suite("Sidebar status mapping", Tier2Trait())
 struct SidebarStatusTests {
 
     // MARK: - Session capsule

@@ -8,7 +8,7 @@ import Testing
 /// flag tables — the Settings row and the onboarding row differ in exactly
 /// those flags.
 @MainActor
-@Suite("ModelChoiceCard")
+@Suite("ModelChoiceCard", Tier2Trait())
 struct ModelChoiceCardTests {
 
     private let temporary: TemporaryDirectory

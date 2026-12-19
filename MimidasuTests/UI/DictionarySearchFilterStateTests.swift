@@ -7,7 +7,7 @@ import Testing
 /// entering Names. Split from the search-state suite so both types stay
 /// inside the body budget.
 @MainActor
-@Suite("DictionarySearchFilterState")
+@Suite("DictionarySearchFilterState", Tier2Trait())
 struct DictionarySearchFilterStateTests {
     private func makeState(
         tokenize: @escaping @Sendable (String) -> [DictionaryToken]? = { _ in nil }

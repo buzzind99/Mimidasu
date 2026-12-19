@@ -7,7 +7,7 @@ import Testing
 /// that keeps a superseded keystroke's results off the screen, and the fault the
 /// view has to name (a missing dictionary) rather than show as an empty result.
 @MainActor
-@Suite("DictionarySearchState")
+@Suite("DictionarySearchState", Tier2Trait())
 struct DictionarySearchStateTests {
     /// A state over the fixture database, so every landing in this suite is a
     /// real result set rather than a fault. Internal so the split-out pager

@@ -1,7 +1,7 @@
 @testable import Mimidasu
 import Testing
 
-@Suite("HUDHistory")
+@Suite("HUDHistory", Tier2Trait())
 struct HUDHistoryTests {
 
     // MARK: - Helpers

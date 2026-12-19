@@ -6,7 +6,7 @@ import Testing
 // refusal hint under the import lock, the banner pill gate, provider
 // option reasons, the HUD summary, and the second-import confirmation.
 
-@Suite("FileImportSurface run")
+@Suite("FileImportSurface run", Tier2Trait())
 struct FileImportSurfaceRunTests {
 
     private func progress(

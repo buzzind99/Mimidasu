@@ -3,7 +3,7 @@ import Testing
 
 /// Tests `UIScale` stepping/clamping and the stable storage contract the
 /// header stepper relies on.
-@Suite("UIScale")
+@Suite("UIScale", Tier2Trait())
 struct UIScaleTests {
 
     // MARK: - Decoding

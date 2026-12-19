@@ -11,7 +11,7 @@ import Testing
 /// filters resurrect the search. Split from `DictionarySearchStateTests` so
 /// neither suite exceeds the type-body budget.
 @MainActor
-@Suite("DictionarySearchStateFaults")
+@Suite("DictionarySearchStateFaults", Tier2Trait())
 struct DictionarySearchStateFaultTests {
     private func makeState() throws -> DictionarySearchStateFixture {
         try DictionarySearchStateFixture()
