@@ -384,6 +384,7 @@ extension SessionAction {
 }
 
 /// The machine honours the production-site spec table.
+@Suite(Tier2Trait())
 struct ProductionWriteSiteSpecTests {
 
     /// The repository root, from this file's compile-time path: the test

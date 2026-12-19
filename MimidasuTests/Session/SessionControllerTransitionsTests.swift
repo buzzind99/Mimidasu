@@ -10,7 +10,7 @@ import Testing
 /// restart is fenced. Parked scripted doubles pin the interleavings and
 /// concurrent stops are one-shot; nothing waits on a fixed delay.
 @MainActor
-@Suite("SessionController transitions")
+@Suite("SessionController transitions", Tier2Trait())
 struct SessionControllerTransitionsTests {
 
     private let flushTailSentence = "終わりです"
@@ -183,7 +183,7 @@ struct SessionControllerTransitionsTests {
 
     // MARK: - Concurrent stops
 
-    @Test("concurrent stops tear the session down once")
+    @Test("concurrent stops tear the session down once", Tier0Trait())
     func concurrentStopsTearDownOnce() async throws {
         let sut = makeSUT(
             flush: [.final(text: flushTailSentence, startSample: 0, endSample: 16000)],

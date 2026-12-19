@@ -11,7 +11,7 @@ import Testing
 /// records the calls; `SystemAudioCapture`'s own fence is pinned in the
 /// Audio suites.
 @MainActor
-@Suite("SessionController pause")
+@Suite("SessionController pause", Tier2Trait())
 struct SessionControllerPauseTests {
 
     // MARK: - Fixtures
@@ -222,7 +222,7 @@ struct SessionControllerPauseTests {
         #expect(!park.timedOut, "the flush park opened before its deadline")
     }
 
-    @Test("a pause after stop does not start another flush")
+    @Test("a pause after stop does not start another flush", Tier0Trait())
     func pauseAfterStopDoesNotFlush() async throws {
         let sut = makeSUT()
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")

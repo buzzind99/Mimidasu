@@ -8,7 +8,7 @@ import Testing
 /// during checkout, the engine-error wiring, the idle-drain timeout, the
 /// retirement latch passthrough, and the default-constructed controller.
 @MainActor
-@Suite("SessionController checkout edges")
+@Suite("SessionController checkout edges", Tier2Trait())
 struct SessionControllerCheckoutEdgeTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")

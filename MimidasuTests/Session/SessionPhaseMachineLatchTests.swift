@@ -6,6 +6,7 @@ import Testing
 /// The latches are the resume double-click guard and the quit-time teardown
 /// latch moved into the machine. They are machine state, never new session
 /// phases.
+@Suite(Tier2Trait())
 struct SessionPhaseMachineLatchTests {
 
     // MARK: - The resume latch
@@ -96,7 +97,7 @@ struct SessionPhaseMachineLatchTests {
 
     // MARK: - The termination latch
 
-    @Test("terminationStarted latches the terminating flag")
+    @Test("terminationStarted latches the terminating flag", Tier0Trait())
     func terminationLatches() {
         var machine = SessionPhaseMachine(phase: .running)
         _ = machine.reduce(.terminationStarted)

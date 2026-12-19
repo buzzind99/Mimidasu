@@ -13,7 +13,7 @@ import Testing
 /// setup and the real
 /// engine runtime — all are bypassed by injection here, not exercised.
 @MainActor
-@Suite("SessionController")
+@Suite("SessionController", Tier1Trait())
 struct SessionControllerTests {
 
     // MARK: - Fixtures
@@ -229,7 +229,7 @@ struct SessionControllerTests {
         #expect(metadata.chunkMS == 160)
     }
 
-    @Test("begin reports needsModel when no engine resolves")
+    @Test("begin reports needsModel when no engine resolves", Tier0Trait())
     func beginWithoutEngineReturnsFalse() async throws {
         let sut = makeSUT(resolveEngine: false)
 
@@ -382,7 +382,7 @@ struct SessionControllerTests {
 
     // MARK: - stop() teardown ordering
 
-    @Test("stop stops capture, drains the engine, then lands the flushed final")
+    @Test("stop stops capture, drains the engine, then lands the flushed final", Tier0Trait())
     func stopOrderingAndFlush() async throws {
         let sut = makeSUT(finish: [
             .final(

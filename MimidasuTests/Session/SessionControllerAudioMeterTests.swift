@@ -10,7 +10,7 @@ import Testing
 /// Standalone suite (folded out of `SessionControllerTests` to keep that file
 /// under its lint gates); the scripted doubles mirror its fixtures.
 @MainActor
-@Suite("SessionController audio meter feed")
+@Suite("SessionController audio meter feed", Tier2Trait())
 struct SessionControllerAudioMeterTests {
 
     private let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-meter.gguf")

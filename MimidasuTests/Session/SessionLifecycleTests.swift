@@ -5,7 +5,7 @@ import Testing
 /// single happy-path run pins the whole sequence, and the duration /
 /// finalize pair decides whether the archive toast follows.
 @MainActor
-@Suite("SessionLifecycle end sequence")
+@Suite("SessionLifecycle end sequence", Tier2Trait())
 struct SessionLifecycleTests {
 
     // MARK: - SUT

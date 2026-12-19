@@ -9,7 +9,7 @@ import Testing
 /// transcript reset). A no-op without a session; a rebuild failure rethrows
 /// after the dead stream was fenced.
 @MainActor
-@Suite("SessionController restartCapture")
+@Suite("SessionController restartCapture", Tier2Trait())
 struct SessionControllerRestartTests {
 
     // MARK: - Fixtures

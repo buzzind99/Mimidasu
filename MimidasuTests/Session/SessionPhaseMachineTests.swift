@@ -6,11 +6,12 @@ import Testing
 /// Every action × every phase is listed, with the expected category and the
 /// expected resulting phase. The table IS the specification: nothing else in
 /// the machine decides anything.
+@Suite(Tier1Trait())
 struct SessionPhaseMachineTests {
 
     // MARK: - Tests
 
-    @Test("the transition table is exhaustive: every action × every phase")
+    @Test("the transition table is exhaustive: every action × every phase", Tier0Trait())
     func tableIsExhaustive() {
         for row in SessionPhaseMachineTransitionTable.table {
             var machine = SessionPhaseMachine(phase: row.from)
@@ -139,7 +140,7 @@ enum SessionPhaseFixtures {
     ]
 }
 
-@Suite("Session phase fixtures")
+@Suite("Session phase fixtures", Tier2Trait())
 struct SessionPhaseFixturesTests {
     @Test("the fixture list matches the canonical phase order")
     func fixturesCoverCanonicalOrder() {

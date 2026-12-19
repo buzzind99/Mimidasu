@@ -8,7 +8,7 @@ import Testing
 /// the reset/started/markLive reopenings. The tasks are pinned by a parked
 /// scripted engine, never by sleeps.
 @MainActor
-@Suite("SessionEngineChannel")
+@Suite("SessionEngineChannel", Tier1Trait())
 struct SessionEngineChannelTests {
 
     // MARK: - Fixtures
@@ -47,7 +47,7 @@ struct SessionEngineChannelTests {
 
     // MARK: - Pause flush
 
-    @Test("a live pause flush delivers its events once")
+    @Test("a live pause flush delivers its events once", Tier0Trait())
     func pauseFlushDeliversOnceWhileLive() async {
         let engine = ScriptedASREngine(flush: [flushFinal])
         let channel = SessionEngineChannel()
@@ -59,7 +59,7 @@ struct SessionEngineChannelTests {
         #expect(engine.flushCount == 1)
     }
 
-    @Test("a stop before the flush starts suppresses the pause flush")
+    @Test("a stop before the flush starts suppresses the pause flush", Tier0Trait())
     func stopBeforeFlushStartsSuppressesFlush() async {
         let engine = ScriptedASREngine(finish: [finishFinal])
         let channel = SessionEngineChannel()
@@ -128,7 +128,7 @@ struct SessionEngineChannelTests {
         #expect(!park.timedOut, "the flush park opened before its deadline")
     }
 
-    @Test("a second finish waits out the one-shot and returns no events")
+    @Test("a second finish waits out the one-shot and returns no events", Tier0Trait())
     func doubleFinishIsOneShot() async throws {
         let engine = ScriptedASREngine(finish: [finishFinal])
         let park = SyncPark()

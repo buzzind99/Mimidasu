@@ -10,7 +10,7 @@ import Testing
 /// queued stop owns the teardown, and a rolled-back controller begins again
 /// cleanly.
 @MainActor
-@Suite("SessionController begin rollback")
+@Suite("SessionController begin rollback", Tier2Trait())
 struct SessionControllerBeginTests {
 
     // MARK: - Fixtures

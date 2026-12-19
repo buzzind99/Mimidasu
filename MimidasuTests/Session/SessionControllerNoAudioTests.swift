@@ -9,7 +9,7 @@ import Testing
 /// cancels a pending watchdog. The grace window is injected small so the
 /// tests never wait the production 8 s.
 @MainActor
-@Suite("SessionController no-audio watchdog")
+@Suite("SessionController no-audio watchdog", Tier2Trait())
 struct SessionControllerNoAudioTests {
 
     // MARK: - Fixtures

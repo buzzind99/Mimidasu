@@ -7,7 +7,7 @@ import Testing
 /// the mock and fails the start with the captured reason — and a build that
 /// produced neither an engine nor a failure still maps to `needsModel`.
 @MainActor
-@Suite("SessionController engine build")
+@Suite("SessionController engine build", Tier2Trait())
 struct SessionControllerEngineBuildTests {
 
     // MARK: - Fixtures

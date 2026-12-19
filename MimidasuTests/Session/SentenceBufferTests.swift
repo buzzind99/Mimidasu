@@ -5,7 +5,7 @@ import Testing
 /// becomes exactly one sentence with the final's own audio span; finals with
 /// no content (empty or symbol-only) emit nothing, and no text shape can split
 /// or merge an emitted sentence.
-@Suite("SentenceBuffer finalization")
+@Suite("SentenceBuffer finalization", Tier2Trait())
 struct SentenceBufferTests {
 
     // MARK: - Fixtures

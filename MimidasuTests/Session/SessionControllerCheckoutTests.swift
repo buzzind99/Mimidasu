@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 
 @MainActor
-@Suite("SessionController checkout")
+@Suite("SessionController checkout", Tier2Trait())
 struct SessionControllerCheckoutTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")

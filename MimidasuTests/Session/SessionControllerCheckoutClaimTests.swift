@@ -9,7 +9,7 @@ import Testing
 /// prepare; once the checkout returns, warm-ups spawn again. The symmetric
 /// begin claim and checkout refusal while a begin is in flight live here too.
 @MainActor
-@Suite("SessionController checkout claim")
+@Suite("SessionController checkout claim", Tier2Trait())
 struct SessionControllerCheckoutClaimTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")

@@ -8,7 +8,7 @@ import Testing
 /// the warmed-path clearing on a failed build, a mock fallback, or a
 /// failed acquisition in `begin`.
 @MainActor
-@Suite("SessionController warm-up scheduling")
+@Suite("SessionController warm-up scheduling", Tier2Trait())
 struct SessionControllerWarmUpTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")

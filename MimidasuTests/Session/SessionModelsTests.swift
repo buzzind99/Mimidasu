@@ -4,7 +4,7 @@ import Testing
 
 /// Tests `SessionClock` formatting/conversion and `SessionEntry`'s
 /// precomputed display strings.
-@Suite("Session models")
+@Suite("Session models", Tier2Trait())
 struct SessionModelsTests {
 
     // MARK: - Fixtures
