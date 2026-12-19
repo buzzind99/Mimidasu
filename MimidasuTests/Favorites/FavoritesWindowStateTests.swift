@@ -47,7 +47,7 @@ private let pendingRemovalCases: [PendingRemovalCase] = [
 /// different controls can remove a word now), and the close-time reset that
 /// must not respawn the debounce task it just cancelled.
 @MainActor
-@Suite("FavoritesWindowState")
+@Suite("FavoritesWindowState", Tier2Trait())
 struct FavoritesWindowStateTests {
     private static let miru = FavoriteWord(
         headword: "見る", reading: "みる", addedAt: 1000

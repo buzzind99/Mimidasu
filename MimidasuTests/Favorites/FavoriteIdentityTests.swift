@@ -20,7 +20,7 @@ private let headwordExpectations: [String?] = [
 /// Highlight and leads the Display. Star, Highlight, and Promotion read one
 /// value — this suite pins that value's three arms together, so a fix in one
 /// cannot silently unplug the others.
-@Suite("FavoriteIdentity")
+@Suite("FavoriteIdentity", Tier2Trait())
 struct FavoriteIdentityTests {
     private func segment(
         _ surface: String, lemma: String? = nil, isBound: Bool = false

@@ -7,7 +7,7 @@ import Testing
 /// private temp directory and removes it with `defer` — Swift Testing has no
 /// `tearDown`, and the store opens its file eagerly in `init`.
 @MainActor
-@Suite("FavoritesStore")
+@Suite("FavoritesStore", Tier2Trait())
 struct FavoritesStoreTests {
 
     private static let miru = FavoriteWord(

@@ -5,7 +5,7 @@ import Testing
 /// whether the store could read its file. Pure value semantics — no store and
 /// no database.
 @MainActor
-@Suite("FavoritesSnapshot")
+@Suite("FavoritesSnapshot", Tier2Trait())
 struct FavoritesSnapshotTests {
 
     private static let miru = FavoriteWord(

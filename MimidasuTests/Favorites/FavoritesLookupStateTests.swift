@@ -7,7 +7,7 @@ import Testing
 /// (`reset()`), the row collapsed, or the word left the list (`remove`) — and
 /// in each case a result landing afterwards is discarded rather than
 /// re-populating a row nobody is looking at.
-@Suite("FavoritesLookupState")
+@Suite("FavoritesLookupState", Tier2Trait())
 @MainActor
 struct FavoritesLookupStateTests {
 

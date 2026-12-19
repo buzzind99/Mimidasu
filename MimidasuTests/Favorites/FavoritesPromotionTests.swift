@@ -107,7 +107,7 @@ private let noOpPromotionCases: [PromotionCase] = [
 /// everything else — the display result's identity, the fallback set itself,
 /// the origin label, and the not-found state — must come through unchanged,
 /// or the popover starts answering a question nobody asked.
-@Suite("FavoritesPromotion")
+@Suite("FavoritesPromotion", Tier2Trait())
 struct FavoritesPromotionTests {
 
     private func entry(keb: String?, reb: String?, seq: Int = 1) -> JMDictEntry {

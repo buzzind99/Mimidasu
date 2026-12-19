@@ -7,7 +7,7 @@ import Testing
 /// insert, so the idempotent insert — the primary key doing the work — is only
 /// observable here. Each test owns a private temp directory and removes it with
 /// `defer`; the database creates its parent directories on open.
-@Suite("FavoritesDatabase")
+@Suite("FavoritesDatabase", Tier2Trait())
 struct FavoritesDatabaseTests {
 
     private static let ko = FavoriteWord(

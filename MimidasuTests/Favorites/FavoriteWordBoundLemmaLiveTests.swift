@@ -8,7 +8,7 @@ import Testing
 /// its starred dictionary form through the unwrap, and a kanji favorite
 /// lights its kana-written conjugate (もらって) through the kana-lemma
 /// reading bridge.
-@Suite("FavoriteWord bound-lemma corpus", .enabled(if: LiveDictionaryRuntime.isAvailable))
+@Suite("FavoriteWord bound-lemma corpus", .enabled(if: LiveDictionaryRuntime.isAvailable), Tier3Trait())
 struct FavoriteWordBoundLemmaLiveTests {
 
     private static let annotator = ReadingAnnotator(tokenize: { text in

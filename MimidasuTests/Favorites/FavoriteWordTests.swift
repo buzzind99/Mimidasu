@@ -96,7 +96,7 @@ private let readingKeyCases: [(reading: String?, expected: String?)] = [
 /// Pure matching rules for a stored headword: which rendered segments count
 /// as favorites. No store and no database — the rules live on `FavoriteIdentity`
 /// precisely so they can be pinned on their own.
-@Suite("FavoriteWord")
+@Suite("FavoriteWord", Tier2Trait())
 struct FavoriteWordTests {
 
     private func segment(
