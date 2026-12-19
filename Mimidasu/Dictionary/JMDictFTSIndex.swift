@@ -186,8 +186,7 @@ enum JMDictFTSIndex {
     /// query. Callers deciding whether gloss search works want `isUsable(in:)`.
     static func isPresent(in database: SQLiteDatabase) throws(SQLiteDatabase.Error) -> Bool {
         let stamp = try database.statement(schemaVersionSQL)
-        guard try stamp.step() else { return false }
-        guard stamp.requiredInt(0) == schemaVersion else { return false }
+        guard try stamp.step(), stamp.requiredInt(0) == schemaVersion else { return false }
         let presence = try database.statement(presenceSQL)
         return try presence.step()
     }
@@ -322,11 +321,10 @@ enum JMDictFTSIndex {
         guard let source = try? database.statement(probeSourceSQL),
               (try? source.step()) == true,
               let gloss = source.optionalText(0),
-              let probe = firstTrigram(of: gloss)
-        else { return false }
-        guard let match = try? database.statement(
-            "SELECT 1 FROM \(tableName) WHERE \(tableName) MATCH ?1 LIMIT 1"
-        ) else { return false }
+              let probe = firstTrigram(of: gloss),
+              let match = try? database.statement(
+                  "SELECT 1 FROM \(tableName) WHERE \(tableName) MATCH ?1 LIMIT 1"
+              ) else { return false }
         match.bind(phrase(probe), at: 1)
         return (try? match.step()) == true
     }
@@ -376,9 +374,8 @@ enum JMDictFTSIndex {
     static func guardMaxOrd(db: SQLiteDatabase) throws {
         guard let statement = try? db.statement("SELECT MAX(ord) FROM senses"),
               (try? statement.step()) == true,
-              let maxOrd = statement.optionalInt(0)
-        else { return }
-        guard maxOrd > maxEncodableOrd else { return }
+              let maxOrd = statement.optionalInt(0),
+              maxOrd > maxEncodableOrd else { return }
         throw IndexError.senseCountOverflow(maxOrd: maxOrd)
     }
 

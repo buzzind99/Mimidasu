@@ -386,7 +386,7 @@ final class DictionarySearchEngineTests {
     }
 
     @Test("reports a closed engine, and stays closed")
-    func closedEngine() throws {
+    func closedEngine() {
         let sut = DictionarySearchEngine(resolveDatabase: { [url = databaseURL] in url })
 
         sut.close()

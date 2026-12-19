@@ -29,8 +29,7 @@ extension RetranslateCoordinator {
         // The bulk job owns the archive's engines while a run is claimed
         // (resolution included): a session-backed Apple engine must never
         // see concurrent calls.
-        guard host?.archiveTranslationRunning != true else { return }
-        guard !pendingRetranslations.contains(sentence.index) else { return }
+        guard host?.archiveTranslationRunning != true, !pendingRetranslations.contains(sentence.index) else { return }
         // The queue's awaited-sentence check guards the queue route's
         // double-click case. In archive mode the queue has no bearing on
         // these rows (its ids restart at 0 in every session and can collide

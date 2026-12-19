@@ -19,9 +19,7 @@ extension AppModel {
         // would upsert live results into the opened archive's id, and closing
         // the archive would wipe the live transcript. The stop-confirmation's
         // confirm path closes the archive first.
-        guard pane.openArchive == nil else { return }
-        guard !isCheckingModel else { return }
-        guard !importLockActive else { return }
+        guard pane.openArchive == nil, !isCheckingModel, !importLockActive else { return }
         // A failed session restarts like an idle one (the sidebar offers
         // Start from `.failed`, and the failure card clears on the
         // next Start); every other active phase refuses. The quit-time latch
@@ -505,12 +503,10 @@ extension AppModel {
     /// and a stop in flight still own the session's engine, so re-resolving
     /// would close it under the live session.
     /// Persisting re-resolves (updating `modelURL` and `phase`) and re-warms
-    /// the new engine in the background (`warmUpIfNeeded` re-arms on the new
-    /// path).
+    /// the new engine in the background (`scheduleWarmUpIfNeeded` re-arms
+    /// on the new path, via the refresh tail).
     func selectModel(_ choice: ASRModelChoice) {
-        guard !SessionPhaseMachine.isLiveOrStopping(phase) else { return }
-        guard modelAvailability[choice] != nil else { return }
-        guard !importLockActive else { return }
+        guard !SessionPhaseMachine.isLiveOrStopping(phase), modelAvailability[choice] != nil, !importLockActive else { return }
         asrModelSettings.select(choice)
         modelSelectionRefresh = Task { await refreshModelAvailability() }
     }

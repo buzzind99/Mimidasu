@@ -350,8 +350,7 @@ extension DictionarySearchEngine {
     static func capSaturated(
         _ rows: [CandidateRow], filters: DictionarySearchFilters, limit: Int, remaining: [Int]
     ) -> Bool {
-        guard !filters.requiresExactCount else { return false }
-        guard let best = remaining.min() else { return false }
+        guard !filters.requiresExactCount, let best = remaining.min() else { return false }
         // The window is the *ranked* top `limit`, so its worst row is the
         // worst tier among the best `limit` tiers — not the worst tier in
         // arrival order, which is what a plain `prefix(limit)` would read
@@ -376,8 +375,7 @@ extension DictionarySearchEngine {
     static func acceptsGlossQuery(
         _ query: String, glossCapable: Bool
     ) -> Bool {
-        guard glossCapable else { return false }
-        guard !KanaClassification.containsJapanese(query) else { return false }
+        guard glossCapable, !KanaClassification.containsJapanese(query) else { return false }
         let latin = query.unicodeScalars.filter { scalar in
             scalar.isASCII && scalar.properties.isAlphabetic
         }.count

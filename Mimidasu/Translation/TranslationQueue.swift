@@ -159,8 +159,7 @@ final class TranslationQueue {
 
         // Sleep until signalled; buffered wakeups are harmless no-ops.
         for await _ in wakeStream {
-            guard token == generation else { return }
-            guard await pump(token: token) else { return }
+            guard token == generation, await pump(token: token) else { return }
         }
     }
 

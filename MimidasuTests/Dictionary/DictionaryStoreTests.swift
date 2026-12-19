@@ -471,7 +471,7 @@ final class DictionaryStoreTests {
 
     @Test("reports a decompression failure and leaves no partial artifact",
           arguments: PreparedArtifact.allCases)
-    func prepareFailureLeavesNoPartialFile(artifact: PreparedArtifact) async throws {
+    func prepareFailureLeavesNoPartialFile(artifact: PreparedArtifact) async {
         fakePrepareCalls = 0
         let store = makeStore(ffi: makeFakeFFI(prepare: fakePrepareFail))
 
@@ -490,7 +490,7 @@ final class DictionaryStoreTests {
 
     @Test("re-attempts the decompression on the next call after a failure",
           arguments: PreparedArtifact.allCases)
-    func failedPrepareRetries(artifact: PreparedArtifact) async throws {
+    func failedPrepareRetries(artifact: PreparedArtifact) async {
         fakePrepareCalls = 0
         let store = makeStore(ffi: makeFakeFFI(prepare: fakePrepareFail))
         _ = try? await artifact.prepare(store)
@@ -504,7 +504,7 @@ final class DictionaryStoreTests {
     }
 
     @Test("fails the smoke query when open returns null")
-    func smokeOpenFailure() async throws {
+    func smokeOpenFailure() async {
         let store = makeStore(ffi: makeFakeFFI(open: fakeOpenNil))
 
         let error = await #expect(throws: DictionaryStore.DictionaryStoreError.self) {
@@ -520,7 +520,7 @@ final class DictionaryStoreTests {
     }
 
     @Test("fails the smoke query when tokenize returns null")
-    func smokeTokenizeFailure() async throws {
+    func smokeTokenizeFailure() async {
         let store = makeStore(ffi: makeFakeFFI(tokenize: fakeTokenizeNil))
 
         let error = await #expect(throws: DictionaryStore.DictionaryStoreError.self) {
@@ -531,7 +531,7 @@ final class DictionaryStoreTests {
     }
 
     @Test("fails the smoke query when the smoke word carries no reading")
-    func smokeMissingReadingFailure() async throws {
+    func smokeMissingReadingFailure() async {
         let store = makeStore(ffi: makeFakeFFI(tokenize: fakeTokenizeNullReading))
 
         let error = await #expect(throws: DictionaryStore.DictionaryStoreError.self) {
@@ -542,7 +542,7 @@ final class DictionaryStoreTests {
     }
 
     @Test("fails when the bundled model is missing")
-    func bundledSourceMissing() async throws {
+    func bundledSourceMissing() async {
         let store = DictionaryStore(
             bundledSource: nil, destinationDirectory: destination, ffi: makeFakeFFI()
         )
@@ -556,7 +556,7 @@ final class DictionaryStoreTests {
     }
 
     @Test("fails when the runtime library is unavailable")
-    func libraryUnavailable() async throws {
+    func libraryUnavailable() async {
         let store = makeStore(ffi: nil)
 
         let error = await #expect(throws: DictionaryStore.DictionaryStoreError.self) {

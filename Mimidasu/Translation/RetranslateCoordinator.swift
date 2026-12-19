@@ -445,8 +445,7 @@ extension RetranslateCoordinator {
     /// landing. Below the strategy API the identity never depends on the
     /// probe.
     func liveSessionRunsKind(_ kind: TranslationEngineKind) -> Bool {
-        guard let live, live.activeTranslationEngine == .apple else { return false }
-        guard tierAvailability.identityKnown(for: settings.targetLanguage.code) else {
+        guard let live, live.activeTranslationEngine == .apple, tierAvailability.identityKnown(for: settings.targetLanguage.code) else {
             return false
         }
         return activeEngineKind == kind

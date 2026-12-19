@@ -34,7 +34,7 @@ struct ModelRemovalTests {
     }
 
     @Test("a failed unlink leaves the verdict in place")
-    func failedUnlinkKeepsVerdict() throws {
+    func failedUnlinkKeepsVerdict() {
         let missing = temporary.fileURL("missing.gguf")
         let store = makeVerdictStore(in: temporary)
         let key = ModelVerifier.CacheKey(path: missing.path, size: 1, modified: Date())

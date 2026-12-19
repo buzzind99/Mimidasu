@@ -99,15 +99,12 @@ extension DictionarySearchEngine {
         let fullPosTokens = tokens.pos
         let fullNameTokens = tokens.name
         let filtered = commonKept.filter { candidate in
-            guard let meta = fullMetadata[candidate.entryID] else { return false }
-            guard filters.admits(jlpt: candidate.row.jlpt ?? meta.jlpt) else { return false }
-            guard filters.admitsName(
+            guard let meta = fullMetadata[candidate.entryID], filters.admits(jlpt: candidate.row.jlpt ?? meta.jlpt), filters.admitsName(
                 isName: JMDictNameEntries.isName(entSeq: candidate.entryID),
                 badges: JMDictNameEntries.nameTypeBadges(
                     posTokens: fullNameTokens[candidate.entryID] ?? []
                 )
-            ) else { return false }
-            guard filters.admitsPOS(tokens: fullPosTokens[candidate.entryID] ?? []) else { return false }
+            ), filters.admitsPOS(tokens: fullPosTokens[candidate.entryID] ?? []) else { return false }
             return true
         }
         let kept = rank(dropSpuriousUnwrap(filtered))

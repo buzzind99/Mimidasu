@@ -411,8 +411,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     func handleAudioBufferList(
         _ abl: UnsafePointer<AudioBufferList>, format: AudioStreamBasicDescription
     ) {
-        guard isRunning, !isPaused else { return }
-        guard format.mFormatID == kAudioFormatLinearPCM else { return }
+        guard isRunning, !isPaused, format.mFormatID == kAudioFormatLinearPCM else { return }
 
         guard let mono = extractMono(from: abl, format: format) else {
             onIOError?(.formatUnavailable)

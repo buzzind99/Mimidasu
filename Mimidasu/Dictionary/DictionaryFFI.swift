@@ -70,9 +70,9 @@ struct DictionaryFFI {
         }
     ) -> DictionaryFFI? {
         guard let handle = DylibLoader.open(
-            candidates: dylibCandidates, open: openLibrary
-        ).handle else { return nil }
-        guard let open = symbol(handle, "dictionary_open"),
+                  candidates: dylibCandidates, open: openLibrary
+              ).handle,
+              let open = symbol(handle, "dictionary_open"),
               let free = symbol(handle, "dictionary_free"),
               let tokenizeJSON = symbol(handle, "dictionary_tokenize_json"),
               let freeString = symbol(handle, "dictionary_free_string"),

@@ -50,8 +50,8 @@ final class SQLiteDatabase: @unchecked Sendable {
         /// Advances the statement: true on a row, false once done.
         func step() throws(Error) -> Bool {
             switch sqlite3_step(handle) {
-            case SQLITE_ROW: return true
-            case SQLITE_DONE: return false
+            case SQLITE_ROW: true
+            case SQLITE_DONE: false
             default: throw SQLiteDatabase.error(database)
             }
         }

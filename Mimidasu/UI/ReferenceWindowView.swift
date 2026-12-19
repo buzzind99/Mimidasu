@@ -26,13 +26,13 @@ enum ReferenceWindow {
     static let searchDebounce = Duration.milliseconds(150)
 }
 
+@MainActor
 extension ReferenceWindow {
     /// Brings the window up showing `mode`. The mode is persisted
     /// (`ReferenceMode.storageKey`), so writing the key here retargets a window
     /// that is already open — `AppStorage` observes the defaults store — and
     /// seeds the default for one that is not. Skipping the write is how an
     /// opener lands on whichever mode the last visit left behind.
-    @MainActor
     static func open(_ mode: ReferenceMode, with openWindow: OpenWindowAction) {
         UserDefaults.standard.set(mode.rawValue, forKey: ReferenceMode.storageKey)
         openWindow(id: sceneID)

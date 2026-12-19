@@ -72,7 +72,7 @@ final class JMDictReadingFallbackTests {
     }
 
     @Test("reading throws on a missing database")
-    func readingThrowsOnMissingDatabase() throws {
+    func readingThrowsOnMissingDatabase() {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-jmdict-missing-\(UUID().uuidString).sqlite")
         let sut = JMDictLookup(resolveDatabase: { missing })

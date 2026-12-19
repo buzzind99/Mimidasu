@@ -488,7 +488,7 @@ final class DictionarySearchEngineInternalsTests {
     }
 
     @Test("the engine defaults to the prepared dictionary")
-    func defaultInit() throws {
+    func defaultInit() {
         let sut = DictionarySearchEngine()
         defer { sut.close() }
 

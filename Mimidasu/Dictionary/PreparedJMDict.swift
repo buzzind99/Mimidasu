@@ -70,8 +70,7 @@ struct PreparedJMDict: Sendable {
             if usable {
                 return true
             }
-            guard !available else { return false }
-            guard let baseSchema = try? database.statement(baseSchemaSQL) else { return false }
+            guard !available, let baseSchema = try? database.statement(baseSchemaSQL) else { return false }
             return (try? baseSchema.step()) == true
         }
     }

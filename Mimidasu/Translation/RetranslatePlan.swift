@@ -263,8 +263,8 @@ struct RetranslatePlan: Equatable, Sendable {
     }
 
     private func marker(for entry: SessionEntry) -> String? {
-        guard context.row.showsMarker else { return nil }
-        guard let translation = entry.translation(for: context.target.code),
+        guard context.row.showsMarker,
+              let translation = entry.translation(for: context.target.code),
               let engine = translation.engine
         else { return nil }
         if engine == .appleHighFidelity, context.tier.highFidelityKnownUnavailable {

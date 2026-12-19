@@ -120,7 +120,7 @@ struct AppModelDictionaryTests {
     }
 
     @Test("session-start gate rethrows a failed preparation so the start fails visibly")
-    func gateRethrowsFailedPreparation() async throws {
+    func gateRethrowsFailedPreparation() async {
         let model = makeModel()
         let failure = DictionaryStore.DictionaryStoreError.prepareFailed(returnCode: 1)
 
@@ -135,7 +135,7 @@ struct AppModelDictionaryTests {
     }
 
     @Test("session-start gate rethrows a failed JMDict preparation so the start fails visibly")
-    func gateRethrowsFailedJMDictPreparation() async throws {
+    func gateRethrowsFailedJMDictPreparation() async {
         let model = makeModel()
         let failure = DictionaryStore.DictionaryStoreError.bundledJMDictMissing
 

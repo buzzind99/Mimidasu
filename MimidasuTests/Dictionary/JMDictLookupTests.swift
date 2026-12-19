@@ -456,7 +456,7 @@ final class JMDictLookupTests {
     /// never bets on how fast the fixture database answers. The engine has
     /// no catch for it, so the error surfaces to the caller untouched.
     @Test("a cancelled lookup throws instead of finishing")
-    func cancellation() async throws {
+    func cancellation() async {
         let engine = engine
         let task = Task {
             _ = try engine.lookup(LookupCandidate(text: "食べる"))

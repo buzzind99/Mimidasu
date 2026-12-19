@@ -87,8 +87,7 @@ final class RetranslateAppleSessions {
     /// the wait that follows must be for this config's hand-over, never a
     /// stale engine an unknown path left behind.
     func arm(kind: TranslationEngineKind, target: String) {
-        guard var arm = arm(for: kind) else { return }
-        guard arm.config == nil || arm.target != target else { return }
+        guard var arm = arm(for: kind), arm.config == nil || arm.target != target else { return }
         if arm.config != nil {
             invalidateStoredConfig(for: kind)
         }

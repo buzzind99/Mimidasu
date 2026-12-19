@@ -113,8 +113,7 @@ final class FavoritesStore {
     /// transaction.
     @discardableResult
     func add(_ word: FavoriteWord) -> FavoriteToggle {
-        guard !word.headword.isEmpty else { return .failed }
-        guard snapshot.isAvailable else { return .failed }
+        guard !word.headword.isEmpty, snapshot.isAvailable else { return .failed }
         guard !snapshot.identity.isFavorite(headword: word.headword) else { return .unchanged }
         guard !isFull else { return .limitReached }
         do {

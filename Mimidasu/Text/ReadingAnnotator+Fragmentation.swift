@@ -23,9 +23,9 @@ extension ReadingAnnotator {
     /// is up, so callers must not cache them.
     func fragmented(_ segments: [ReadingSegment]) -> (segments: [ReadingSegment], gateDegraded: Bool) {
         var gateDegraded = false
-        /// The pass's probe: NFKC-composed gate text, and a `nil` answer
-        /// (infrastructure failure) reads as "has entry" while flagging the
-        /// pass degraded.
+        // The pass's probe: NFKC-composed gate text, and a `nil` answer
+        // (infrastructure failure) reads as "has entry" while flagging the
+        // pass degraded.
         func gate(_ surface: String) -> Bool {
             guard let answer = headwordGate(ReadingAlignment.compatibilityComposed(surface)) else {
                 gateDegraded = true
@@ -72,12 +72,12 @@ extension ReadingAnnotator {
     /// whole surface must miss the dictionary — a JMDict/JMnedict-covered
     /// name the tokenizer lexicon lacks stays whole.
     private func isFragmentable(_ segment: ReadingSegment, gate: (String) -> Bool) -> Bool {
-        guard segment.surface.unicodeScalars.count >= Self.fragmentLengthThreshold else {
-            return false
-        }
-        guard KanaClassification.containsJapanese(segment.surface) else { return false }
-        guard !Self.isNumeralRun(segment.surface) else { return false }
-        guard segment.lemma == nil, segment.furigana == nil else { return false }
+        let fragmentable = segment.surface.unicodeScalars.count >= Self.fragmentLengthThreshold
+            && KanaClassification.containsJapanese(segment.surface)
+            && !Self.isNumeralRun(segment.surface)
+            && segment.lemma == nil
+            && segment.furigana == nil
+        guard fragmentable else { return false }
         return !gate(segment.surface)
     }
 

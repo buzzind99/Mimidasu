@@ -69,7 +69,7 @@ final class JMDictHeadwordGateTests {
     /// `lookup`'s — asserted as strongly as the ones in `JMDictLookupTests`,
     /// which pin the exact case rather than merely the error type.
     @Test("throws databaseMissing when no database resolves")
-    func missingDatabaseThrows() throws {
+    func missingDatabaseThrows() {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-jmdict-missing-\(UUID().uuidString).sqlite")
         let sut = JMDictLookup(resolveDatabase: { missing })

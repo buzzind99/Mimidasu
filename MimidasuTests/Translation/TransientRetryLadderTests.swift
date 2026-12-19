@@ -68,7 +68,7 @@ struct TransientRetryLadderTests {
     }
 
     @Test("non-transient errors throw immediately without retries")
-    func nonTransientFailsFast() async throws {
+    func nonTransientFailsFast() async {
         let log = Log()
         let ladder = makeLadder(log: log)
 
@@ -122,7 +122,7 @@ struct TransientRetryLadderTests {
     }
 
     @Test("badResponse is non-transient by default")
-    func badResponseNotRetriedByDefault() async throws {
+    func badResponseNotRetriedByDefault() async {
         let log = Log()
         let ladder = makeLadder(log: log)
 
@@ -160,7 +160,7 @@ struct TransientRetryLadderTests {
     }
 
     @Test("an opted-in ladder still fails invalidKey immediately")
-    func optedInLadderKeepsInvalidKeyNonTransient() async throws {
+    func optedInLadderKeepsInvalidKeyNonTransient() async {
         let log = Log()
         let ladder = TransientRetryLadder(
             retriesBadResponse: true,

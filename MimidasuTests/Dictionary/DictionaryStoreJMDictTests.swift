@@ -267,7 +267,7 @@ extension DictionaryStoreTests {
     }
 
     @Test("fails the JMDict prepare when the artifact is not a database")
-    func jmDictSmokeRejectsNonDatabase() async throws {
+    func jmDictSmokeRejectsNonDatabase() async {
         // The default fake prepare writes the plain placeholder payload —
         // not SQLite — so the derived index cannot be built on it, and the
         // prepare must fail rather than promote a file no engine can read.
@@ -561,7 +561,7 @@ extension DictionaryStoreTests {
     }
 
     @Test("fails when the bundled JMDict artifact is missing")
-    func jmDictBundledSourceMissing() async throws {
+    func jmDictBundledSourceMissing() async {
         let store = DictionaryStore(
             bundledSource: fixtureZst, bundledJMDictSource: nil,
             destinationDirectory: destination, ffi: makeFakeFFI()

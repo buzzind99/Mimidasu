@@ -67,8 +67,7 @@ enum ReadingAlignment {
     static func runs(surface: String, reading: String) -> [Run]? {
         let surfaceScalars = Array(compatibilityComposed(surface).unicodeScalars)
         let readingScalars = Array(compatibilityComposed(reading).unicodeScalars)
-        guard !surfaceScalars.isEmpty, !readingScalars.isEmpty else { return nil }
-        guard let chunks = walk(surfaceScalars, from: 0, over: readingScalars[...]) else {
+        guard !surfaceScalars.isEmpty, !readingScalars.isEmpty, let chunks = walk(surfaceScalars, from: 0, over: readingScalars[...]) else {
             return nil
         }
         return chunks.map { chunk in Run(surface: chunk.surface, kana: chunk.kana) }
