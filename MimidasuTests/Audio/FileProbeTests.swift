@@ -1,6 +1,7 @@
 import CoreMedia
 import Foundation
 @testable import Mimidasu
+import Synchronization
 import Testing
 
 /// Direct assertions for `FileProbe`: the pure duration-cap verdict and
@@ -220,12 +221,305 @@ struct FileProbeTests {
 
         #expect(outcome == .failed(.corruptAfterHeader))
     }
+
+    @Test("random bytes in a .wav name are refused as corrupt, not unsupported")
+    func corruptWAVIsRefusedAsCorrupt() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("broken.wav")
+        try Data((0 ..< 512).map { index in UInt8((index * 73 + 19) & 0xFF) }).write(to: url)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+
+        #expect(outcome == .failed(.corruptAfterHeader))
+    }
+
+    @Test("random bytes in an .mp3 name are refused as corrupt, not unsupported")
+    func corruptMP3IsRefusedAsCorrupt() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("broken.mp3")
+        try Data((0 ..< 512).map { index in UInt8((index * 101 + 7) & 0xFF) }).write(to: url)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+
+        #expect(outcome == .failed(.corruptAfterHeader))
+    }
+
+    @Test("audio-file fallback separates supported, unsupported, and unknown names")
+    func audioFileFallbackClassification() throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let garbage = Data("not media".utf8)
+        let wav = directory.appendingPathComponent("broken.wav")
+        let mkv = directory.appendingPathComponent("clip.mkv")
+        let unknown = directory.appendingPathComponent("mystery.xyz")
+        for url in [wav, mkv, unknown] {
+            try garbage.write(to: url)
+        }
+
+        #expect(
+            FileProbe.probeAudioFile(url: wav, fileSize: 9, assetOpened: false)
+                == .failed(.corruptAfterHeader)
+        )
+        #expect(
+            FileProbe.probeAudioFile(url: wav, fileSize: 9, assetOpened: true)
+                == .failed(.undecodableCodec)
+        )
+        #expect(
+            FileProbe.probeAudioFile(url: mkv, fileSize: 9, assetOpened: false)
+                == .failed(.unsupportedContainer(ext: "mkv"))
+        )
+        #expect(
+            FileProbe.probeAudioFile(url: unknown, fileSize: 9, assetOpened: false)
+                == .failed(.unsupportedContainer(ext: "xyz"))
+        )
+        #expect(
+            FileProbe.probeAudioFile(url: unknown, fileSize: 9, assetOpened: true)
+                == .failed(.undecodableCodec)
+        )
+    }
 }
 
-/// `ScopedFileAccess` pairing rules: non-scoped grants never activate,
-/// and stopping twice is harmless.
+/// Pure track-selection helpers: ISO 639-2/T and BCP-47 language
+/// normalization, readout naming, and enabled-first candidate order.
+@Suite("FileProbeTracks")
+struct FileProbeTracksTests {
+
+    @Test("ISO 639-2/T and BCP-47 Japanese tags are recognized", arguments: [
+        "jpn", "ja", "JA", "ja-JP", "ja_JP", "jpn-JP", "jpn_JP"
+    ])
+    func japaneseTagsAreRecognized(tag: String) {
+        #expect(FileProbe.isJapanese(tag: tag))
+        #expect(FileProbe.languageName(code: tag) == "Japanese")
+    }
+
+    @Test("ISO 639-2/T and BCP-47 English tags are named English", arguments: [
+        "eng", "en", "EN", "en-US", "en_GB"
+    ])
+    func englishTagsAreNamedEnglish(tag: String) {
+        #expect(!FileProbe.isJapanese(tag: tag))
+        #expect(FileProbe.languageName(code: tag) == "English")
+    }
+
+    @Test("unmapped and undetermined tags fall back to base code or Audio")
+    func unmappedTagsUseBaseOrAudio() {
+        #expect(!FileProbe.isJapanese(tag: "und"))
+        #expect(!FileProbe.isJapanese(tag: nil))
+        #expect(!FileProbe.isJapanese(tag: ""))
+        #expect(FileProbe.languageName(code: "und") == "Audio")
+        #expect(FileProbe.languageName(code: nil) == "Audio")
+        #expect(FileProbe.languageName(code: "") == "Audio")
+        #expect(FileProbe.languageName(code: "fra") == "fra")
+        #expect(FileProbe.languageName(code: "de-DE") == "de")
+    }
+
+    @Test("a Japanese track is recognized from either language field")
+    func japaneseTrackUsesEitherLanguageField() {
+        #expect(FileProbe.isJapanese(languageCode: "jpn", extendedLanguageTag: nil))
+        #expect(FileProbe.isJapanese(languageCode: "und", extendedLanguageTag: "ja"))
+        #expect(FileProbe.isJapanese(languageCode: "und", extendedLanguageTag: "ja-JP"))
+        #expect(FileProbe.isJapanese(languageCode: nil, extendedLanguageTag: "jpn"))
+        #expect(!FileProbe.isJapanese(languageCode: "eng", extendedLanguageTag: nil))
+        #expect(!FileProbe.isJapanese(languageCode: "und", extendedLanguageTag: nil))
+        #expect(!FileProbe.isJapanese(languageCode: nil, extendedLanguageTag: nil))
+    }
+
+    @Test("track readout prefers the extended tag and names the language")
+    func trackReadoutPrefersExtendedTag() {
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: "jpn", extendedLanguageTag: nil, codec: "AAC"
+            ) == "Japanese · AAC"
+        )
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: "eng", extendedLanguageTag: "ja-JP", codec: "AAC"
+            ) == "Japanese · AAC"
+        )
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: "und", extendedLanguageTag: "ja", codec: "AAC"
+            ) == "Japanese · AAC"
+        )
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: "jpn", extendedLanguageTag: "en-US", codec: "AAC"
+            ) == "English · AAC"
+        )
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: "eng", extendedLanguageTag: nil, codec: "AAC"
+            ) == "English · AAC"
+        )
+        #expect(
+            FileProbe.trackReadout(
+                languageCode: nil, extendedLanguageTag: nil, codec: "Linear PCM"
+            ) == "Audio · Linear PCM"
+        )
+    }
+
+    struct CandidateRow: Sendable {
+        let summary: String
+        let indices: [Int]
+        let enabled: [Bool]
+        let expected: [Int]
+    }
+
+    @Test("candidate ordering puts enabled tracks first while preserving order", arguments: [
+        CandidateRow(
+            summary: "a disabled first track moves behind the enabled one",
+            indices: [0, 1], enabled: [false, true], expected: [1, 0]
+        ),
+        CandidateRow(
+            summary: "all enabled keeps file order",
+            indices: [0, 1, 2], enabled: [true, true, true], expected: [0, 1, 2]
+        ),
+        CandidateRow(
+            summary: "all disabled keeps file order",
+            indices: [0, 1, 2], enabled: [false, false, false], expected: [0, 1, 2]
+        ),
+        CandidateRow(
+            summary: "a mixed subset groups enabled candidates first",
+            indices: [2, 0, 3, 1], enabled: [true, false, false, true], expected: [0, 3, 2, 1]
+        ),
+        CandidateRow(
+            summary: "a missing flag counts as disabled",
+            indices: [1, 0], enabled: [], expected: [1, 0]
+        ),
+        CandidateRow(
+            summary: "an empty candidate list stays empty",
+            indices: [], enabled: [true], expected: []
+        )
+    ])
+    func orderedCandidatesPrefersEnabled(row: CandidateRow) {
+        #expect(
+            FileProbe.orderedCandidates(row.indices, enabled: row.enabled) == row.expected,
+            "\(row.summary)"
+        )
+    }
+}
+
+/// `ScopedFileAccess` pairing rules: an active grant reports active and
+/// stops exactly once across copies and concurrent stops; deallocation
+/// releases an unstopped grant; non-scoped grants never activate.
 @Suite("ScopedFileAccess")
 struct ScopedFileAccessTests {
+
+    private final class GrantRecorder: Sendable {
+        private let startTally = Mutex(0)
+        private let stopTally = Mutex(0)
+
+        var starts: Int {
+            startTally.withLock { current in current }
+        }
+
+        var stops: Int {
+            stopTally.withLock { current in current }
+        }
+
+        func makeAccess(started: Bool = true) -> ScopedFileAccess {
+            let recorder = self
+            return ScopedFileAccess(
+                start: {
+                    recorder.recordStart()
+                    return started
+                },
+                stop: {
+                    recorder.recordStop()
+                }
+            )
+        }
+
+        private func recordStart() {
+            startTally.withLock { current in current += 1 }
+        }
+
+        private func recordStop() {
+            stopTally.withLock { current in current += 1 }
+        }
+    }
+
+    @Test("an active grant reports active and repeated stop releases it once")
+    func activeGrantReportsActiveAndStopsOnce() {
+        let recorder = GrantRecorder()
+        let access = recorder.makeAccess()
+        #expect(recorder.starts == 1)
+        #expect(access.isActive)
+
+        access.stop()
+        #expect(!access.isActive)
+        #expect(recorder.stops == 1)
+
+        access.stop()
+        access.stop()
+        #expect(!access.isActive)
+        #expect(recorder.stops == 1)
+    }
+
+    @Test("concurrent stops release an active grant exactly once")
+    func concurrentStopsReleaseOnce() async {
+        let recorder = GrantRecorder()
+        let access = recorder.makeAccess()
+        #expect(access.isActive)
+
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0 ..< 16 {
+                group.addTask { access.stop() }
+            }
+            await group.waitForAll()
+        }
+
+        #expect(recorder.starts == 1)
+        #expect(recorder.stops == 1)
+        #expect(!access.isActive)
+    }
+
+    @Test("copies share one grant and one stop")
+    func copiesShareOneGrant() {
+        let recorder = GrantRecorder()
+        let original = recorder.makeAccess()
+        let copy = original
+        #expect(original.isActive)
+        #expect(copy.isActive)
+
+        original.stop()
+        #expect(!original.isActive)
+        #expect(!copy.isActive)
+
+        copy.stop()
+        #expect(recorder.starts == 1)
+        #expect(recorder.stops == 1)
+    }
+
+    @Test("deallocation releases an active grant exactly once")
+    func deinitReleasesActiveGrant() {
+        let recorder = GrantRecorder()
+        var access: ScopedFileAccess? = recorder.makeAccess()
+        #expect(access?.isActive == true)
+        #expect(recorder.starts == 1)
+        withExtendedLifetime(access) {
+            #expect(recorder.stops == 0)
+        }
+
+        access = nil
+
+        #expect(access == nil)
+        #expect(recorder.stops == 1)
+    }
+
+    @Test("a grant whose start declines never activates or stops")
+    func declinedStartStaysInactive() {
+        let recorder = GrantRecorder()
+        let access = recorder.makeAccess(started: false)
+        #expect(recorder.starts == 1)
+        #expect(!access.isActive)
+
+        access.stop()
+        access.stop()
+        #expect(!access.isActive)
+        #expect(recorder.stops == 0)
+    }
 
     @Test("a non-scoped grant never activates and stops idempotently")
     func nonScopedGrantStaysInactive() throws {

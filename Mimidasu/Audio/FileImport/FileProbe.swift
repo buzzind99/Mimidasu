@@ -117,6 +117,14 @@ public enum FileProbe {
         "rm", "rmvb", "divx", "swf"
     ]
 
+    /// Containers and payloads the platform stack reads when the file is
+    /// intact, including common extension equivalents. A failure to open
+    /// one of these names a corrupt file, not an unsupported format.
+    static let knownSupportedExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "m4a", "m4b", "mp3", "wav", "wave",
+        "aiff", "aif", "aifc", "caf", "caff", "flac", "aac"
+    ]
+
     // MARK: - Lookup tables (consumed by the policy extension)
 
     static let utiExtensions: [String: String] = [
@@ -316,8 +324,10 @@ public enum FileProbe {
         let audioTracks = basics.tracks.filter { track in track.mediaType == .audio }
         if audioTracks.isEmpty {
             // The asset opened and carries media, just none of it audio:
-            // a definitive refusal, not a fallback candidate.
-            if basics.isPlayable {
+            // a definitive refusal, not a fallback candidate. Only a
+            // trackless asset that is not playable falls through to the
+            // audio-file header route.
+            if basics.isPlayable || !basics.tracks.isEmpty {
                 return .decided(.failed(.noAudioTrack))
             }
             return .fallBack(assetOpened: basics.opened)

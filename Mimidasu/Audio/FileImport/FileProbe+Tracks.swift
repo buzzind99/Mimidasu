@@ -15,11 +15,14 @@ extension FileProbe {
     /// (transcribing a different dub for hours is worse than refusing),
     /// so a Japanese-tagged file never falls through to another dub;
     /// otherwise every decodable track; a refusal when nothing decodes.
-    /// The caller legibility-pulls each candidate in order and only
-    /// refuses once every candidate has failed that pull.
+    /// Enabled tracks rank ahead of disabled ones within the applicable
+    /// class, preserving file order inside each group. The caller
+    /// legibility-pulls each candidate in order and only refuses once
+    /// every candidate has failed that pull.
     ///
-    /// Tagging is read from the tracks themselves (`languageCode` /
-    /// `extendedLanguageTag`). At this deployment floor the audible
+    /// Tagging is read from the tracks themselves (`languageCode` as
+    /// ISO 639-2/T and `extendedLanguageTag` as BCP-47; either one can
+    /// mark a track Japanese). At this deployment floor the audible
     /// media selection group exposes no public option-to-track mapping,
     /// so an untagged track set falls through to the first decodable
     /// track below.
@@ -27,6 +30,7 @@ extension FileProbe {
         asset: AVURLAsset, audioTracks: [AVAssetTrack]
     ) async -> TrackChoice {
         let decodable = audioTracks.map(\.isDecodable)
+        let enabled = audioTracks.map(\.isEnabled)
         let japaneseIndices = audioTracks.indices.filter { index in
             isJapanese(track: audioTracks[index])
         }
@@ -36,13 +40,29 @@ extension FileProbe {
             guard !japaneseCandidates.isEmpty else {
                 return .refused(.japaneseTrackUndecodable)
             }
-            return .candidates(japaneseCandidates)
+            return .candidates(orderedCandidates(japaneseCandidates, enabled: enabled))
         }
         let decodableIndices = audioTracks.indices.filter { index in decodable[index] }
         guard !decodableIndices.isEmpty else {
             return .refused(.undecodableCodec)
         }
-        return .candidates(decodableIndices)
+        return .candidates(orderedCandidates(decodableIndices, enabled: enabled))
+    }
+
+    /// Stable partition that moves enabled candidates ahead of disabled
+    /// ones without reordering either group. Indices with no matching
+    /// enabled flag count as disabled so no candidate is dropped.
+    static func orderedCandidates(_ indices: [Int], enabled: [Bool]) -> [Int] {
+        var enabledIndices: [Int] = []
+        var disabledIndices: [Int] = []
+        for index in indices {
+            if enabled.indices.contains(index), enabled[index] {
+                enabledIndices.append(index)
+            } else {
+                disabledIndices.append(index)
+            }
+        }
+        return enabledIndices + disabledIndices
     }
 
     /// One-buffer legibility pull: starts a reader on the chosen track,
@@ -68,33 +88,51 @@ extension FileProbe {
     // MARK: - Readout helpers
 
     static func trackReadout(for track: AVAssetTrack) -> String {
-        let language = languageName(
-            code: languageTag(of: track) ?? track.extendedLanguageTag
-        )
         let codec: String = subtypes(of: track).first.map { subtype in
             codecName(subtype: subtype)
         } ?? "Unknown"
-        return "\(language) · \(codec)"
+        return trackReadout(
+            languageCode: track.languageCode,
+            extendedLanguageTag: track.extendedLanguageTag,
+            codec: codec
+        )
     }
 
-    private static func languageTag(of track: AVAssetTrack) -> String? {
-        if let code = track.languageCode, !code.isEmpty {
-            return code
-        }
-        if let tag = track.extendedLanguageTag, !tag.isEmpty {
+    /// Readout for one track from its raw language fields and codec
+    /// display name. A non-empty extended BCP-47 tag is preferred for
+    /// display; the ISO 639-2/T language code is the fallback.
+    static func trackReadout(
+        languageCode: String?, extendedLanguageTag: String?, codec: String
+    ) -> String {
+        let tag = displayLanguageTag(
+            languageCode: languageCode, extendedLanguageTag: extendedLanguageTag
+        )
+        return "\(languageName(code: tag)) · \(codec)"
+    }
+
+    /// Tag shown for a track: a non-empty extended BCP-47 tag first,
+    /// then the ISO 639-2/T language code.
+    static func displayLanguageTag(
+        languageCode: String?, extendedLanguageTag: String?
+    ) -> String? {
+        if let tag = extendedLanguageTag, !tag.isEmpty {
             return tag
+        }
+        if let code = languageCode, !code.isEmpty {
+            return code
         }
         return nil
     }
 
     /// Minimal display map; unmapped languages show their base code.
-    private static func languageName(code: String?) -> String {
-        guard let code, !code.isEmpty else { return "Audio" }
-        let base = code.split(separator: "-").first.map(String.init)?.lowercased() ?? ""
+    /// ISO 639-2/T (`jpn`, `eng`) and BCP-47 (`ja`, `en`, with optional
+    /// region or script subtags) name the same languages.
+    static func languageName(code: String?) -> String {
+        let base = languageBase(code)
         switch base {
-        case "ja":
+        case "ja", "jpn":
             return "Japanese"
-        case "en":
+        case "en", "eng":
             return "English"
         case "und", "":
             return "Audio"
@@ -103,14 +141,37 @@ extension FileProbe {
         }
     }
 
-    private static func isJapanese(track: AVAssetTrack) -> Bool {
-        isJapanese(tag: track.languageCode) || isJapanese(tag: track.extendedLanguageTag)
+    static func isJapanese(track: AVAssetTrack) -> Bool {
+        isJapanese(
+            languageCode: track.languageCode,
+            extendedLanguageTag: track.extendedLanguageTag
+        )
     }
 
-    private static func isJapanese(tag: String?) -> Bool {
-        guard let tag, !tag.isEmpty else { return false }
-        let base = tag.split(separator: "-").first.map(String.init)?.lowercased() ?? ""
-        return base == "ja"
+    static func isJapanese(
+        languageCode: String?, extendedLanguageTag: String?
+    ) -> Bool {
+        isJapanese(tag: languageCode) || isJapanese(tag: extendedLanguageTag)
+    }
+
+    static func isJapanese(tag: String?) -> Bool {
+        let base = languageBase(tag)
+        return base == "ja" || base == "jpn"
+    }
+
+    /// Lowercased primary language subtag, accepting either `-` or `_`
+    /// as the separator.
+    private static func languageBase(_ tag: String?) -> String {
+        guard let tag else { return "" }
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let base = trimmed
+            .split(whereSeparator: { character in
+                character == "-" || character == "_"
+            })
+            .first
+            .map { component in String(component).lowercased() }
+        return base ?? ""
     }
 
     private static func subtypes(of track: AVAssetTrack) -> [UInt32] {

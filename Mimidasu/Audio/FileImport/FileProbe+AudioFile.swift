@@ -8,8 +8,9 @@ extension FileProbe {
     /// Refusals are classified by what is known: a container family the
     /// platform cannot demux at all is unsupported; when the asset
     /// layer did open the file, the container parsed and the codec is
-    /// at fault; when neither layer opened it, the container itself is
-    /// unsupported.
+    /// at fault; when neither layer opened a file whose extension names
+    /// a supported format, the file is corrupt; anything else is an
+    /// unsupported container.
     static func probeAudioFile(
         url: URL, fileSize: Int64, assetOpened: Bool
     ) -> FileProbeOutcome {
@@ -20,6 +21,9 @@ extension FileProbe {
         } catch {
             if knownUnsupportedExtensions.contains(pathExt) {
                 return .failed(.unsupportedContainer(ext: pathExt))
+            }
+            if knownSupportedExtensions.contains(pathExt) {
+                return .failed(assetOpened ? .undecodableCodec : .corruptAfterHeader)
             }
             if assetOpened {
                 return .failed(.undecodableCodec)
