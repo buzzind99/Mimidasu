@@ -158,6 +158,12 @@ struct FileImportSurfaceTests {
             translateAfter: true, provider: .appleFast, targetName: "German"
         ) == "Add a German translation once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
+            translateAfter: true, provider: .appleFast, targetName: "Ukrainian"
+        ) == "Add a Ukrainian translation once the transcript is saved.")
+        #expect(FileImportUICopy.toggleHelper(
+            translateAfter: true, provider: .deepl, targetName: "Ukrainian"
+        ) == "Add a Ukrainian translation with DeepL once the transcript is saved.")
+        #expect(FileImportUICopy.toggleHelper(
             translateAfter: false, provider: .deepl, targetName: "English"
         ) == "This transcript will be saved in Japanese only. "
             + "You can add a translation later from the archive.")
@@ -243,7 +249,7 @@ struct FileImportSurfaceTests {
         #expect(FileImportUICopy.runTag(for: .preparing) == "PREPARING AUDIO")
         #expect(FileImportUICopy.runTag(for: .transcribing) == "TRANSCRIBING")
         #expect(FileImportUICopy.runTag(for: .cancelling) == "CANCELLING")
-        #expect(FileImportUICopy.runTag(for: .finalizing) == "SAVING")
+        #expect(FileImportUICopy.runTag(for: .finalizing) == "FINISHING")
         #expect(FileImportUICopy.runTag(for: .prompting) == "TRANSCRIPTION STOPPED")
     }
 
@@ -280,8 +286,8 @@ struct FileImportSurfaceTests {
         )
         #expect(stopping.title == "Stopping transcription")
         #expect(stopping.body == "Mimidasu will stop as soon as the current window "
-            + "finishes. Nothing has been saved yet, so the transcription will be "
-            + "discarded without a prompt.")
+            + "finishes. If any sentences have been saved by then, you will choose "
+            + "whether to keep them.")
 
         let stoppingZero = FileImportUICopy.runBrief(
             jobState: .cancelling, fileName: "ep05.m4a",

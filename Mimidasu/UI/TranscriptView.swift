@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// The empty-pane staging entry gate: the pane holds no entries, no open
+/// archive, and no import, and the model's staging entry would not
+/// refuse a live, checking, modelless, or disclosure-pending state.
+/// Pure so the gate stays testable without rendering.
+struct EmptyPaneStagingGate: Equatable {
+    var paneIsEmpty: Bool
+    var hasOpenArchive: Bool
+    var isStaging: Bool
+    var isLiveOrStopping: Bool
+    var isCheckingModel: Bool
+    var hasAvailableModel: Bool
+    var awaitsProviderDisclosure: Bool
+
+    /// Whether a drop or pick on the empty pane can stage a file.
+    var isOpen: Bool {
+        paneIsEmpty && !hasOpenArchive && !isStaging && !isLiveOrStopping
+            && !isCheckingModel && hasAvailableModel && !awaitsProviderDisclosure
+    }
+}
+
 /// Chronological transcript, oldest first, newest appended at the bottom.
 ///
 /// Scroll behavior is a thin manual pin. The `ScrollView`-only role-scoped
@@ -81,15 +101,22 @@ struct TranscriptView: View {
         // override itself is read once here rather than per row.
         let displayLanguage = pane.openSessionID == nil ? nil : model.archiveViewingCode
         let favorites = model.favoriteSegmentMatcher
-        // The pane-wide import entry gate: the empty pane's tile
-        // conditions plus the entry refusals staging would post, read
-        // once for the List-root drop target below so a drop anywhere on
-        // the empty pane stages a file — and the wash never promises
-        // acceptance the staging entry would refuse.
-        let canDropOnEmptyPane = entries.isEmpty
-            && pane.openArchive == nil && model.importStaging == nil
-            && !SessionPhaseMachine.isLiveOrStopping(model.phase)
-            && !model.isCheckingModel
+        // The pane-wide staging-entry gate, folded from the empty-pane
+        // conditions and every refusal the model's staging entry applies.
+        // It drives the tile, the drop wash, and the drop target so all
+        // three agree on when a drop stages a file; a drop refused only
+        // by live, checking, or missing-model state still reaches the
+        // model for its refusal toast.
+        let stagingGate = EmptyPaneStagingGate(
+            paneIsEmpty: entries.isEmpty,
+            hasOpenArchive: pane.openArchive != nil,
+            isStaging: model.importStaging != nil,
+            isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(model.phase),
+            isCheckingModel: model.isCheckingModel,
+            hasAvailableModel: !model.modelAvailability.isEmpty,
+            awaitsProviderDisclosure: model.translationSession.providerAwaitingDisclosure != nil
+        )
+        let canStage = stagingGate.isOpen
         let plan = model.retranslate.plan(
             surface: retranslateSurface,
             target: retranslateTarget
@@ -98,7 +125,7 @@ struct TranscriptView: View {
             List {
                 PinnedListAnchorRow(id: Self.topAnchorID, topPadding: 16)
                 if entries.isEmpty {
-                    emptyState
+                    emptyState(canStage: canStage)
                         .pinnedListRow(
                             insets: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
                         )
@@ -148,6 +175,11 @@ struct TranscriptView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .background(
+                isEmptyDropTargeted && canStage
+                    ? Theme.accentPink.opacity(0.06)
+                    : Color.clear
+            )
             // Circular jump buttons, stacked bottom-trailing (clears the
             // toast zone at the top-trailing corner where the toast stack
             // mounts).
@@ -207,10 +239,13 @@ struct TranscriptView: View {
                 scroll.reAnchor(proxy)
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard canDropOnEmptyPane, let first = urls.first else { return false }
+                let currentPane = model.pane
+                guard currentPane.entries.isEmpty, currentPane.openArchive == nil,
+                      model.importStaging == nil, let first = urls.first
+                else { return false }
                 return model.stageImportedFile(url: first, securityScoped: true)
             } isTargeted: { targeted in
-                isEmptyDropTargeted = targeted && canDropOnEmptyPane
+                isEmptyDropTargeted = targeted && canStage
             }
         }
     }
@@ -269,13 +304,12 @@ struct TranscriptView: View {
     }
 
     /// The empty pane: the live-session invitation, then the one import
-    /// entry — a divider and the drop tile. The tile exists only here:
-    /// no open archive record, no staged import. The pane-wide drop
-    /// target lives on the List root under the same gate. The first
-    /// dropped file stages.
-    private var emptyState: some View {
-        let showsTile = model.pane.openArchive == nil && model.importStaging == nil
-        return VStack(spacing: 8) {
+    /// entry — a divider and the drop tile while staging can engage. The
+    /// tile exists only here while the pane is empty and no import is
+    /// under way; the List-root drop target covers the whole pane under
+    /// the same gate. The first dropped file stages.
+    private func emptyState(canStage: Bool) -> some View {
+        VStack(spacing: 8) {
             Text("No transcript yet")
                 .font(ScaledFont.title3(uiScale.factor))
                 .foregroundStyle(Theme.secondaryText)
@@ -283,7 +317,7 @@ struct TranscriptView: View {
                 .font(ScaledFont.callout(uiScale.factor))
                 .foregroundStyle(Theme.secondaryText.opacity(0.7))
                 .multilineTextAlignment(.center)
-            if showsTile {
+            if canStage {
                 HStack(spacing: 12) {
                     Rectangle().fill(Theme.divider).frame(height: 1)
                     Text("OR")
@@ -308,6 +342,5 @@ struct TranscriptView: View {
         .padding(.horizontal, 16)
         .padding(.top, 80)
         .padding(.bottom, 24)
-        .background(isEmptyDropTargeted && showsTile ? Theme.accentPink.opacity(0.06) : .clear)
     }
 }

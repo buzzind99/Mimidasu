@@ -140,6 +140,17 @@ struct ArchiveSessionRow: View {
         model.canOpenArchivedSession
     }
 
+    /// The Open button's help text: the import lock reason while an
+    /// import holds the pane, else the live-session instruction.
+    static func openHelp(canOpen: Bool, importLocked: Bool) -> String {
+        if canOpen {
+            return "Open this transcript"
+        }
+        return importLocked
+            ? FileImportUICopy.importLockReason
+            : "Stop the session to open transcripts"
+    }
+
     /// Whether the bulk job holds this session's slot, claimed or running.
     private var isBusy: Bool {
         activity.isBusy
@@ -162,7 +173,7 @@ struct ArchiveSessionRow: View {
             .buttonStyle(.plain)
             .disabled(!canOpen)
             .opacity(canOpen ? 1 : 0.45)
-            .help(canOpen ? "Open this transcript" : "Stop the session to open transcripts")
+            .help(Self.openHelp(canOpen: canOpen, importLocked: model.importLockActive))
             .onHover { _ in }
             .pointerStyle(canOpen ? .link : nil)
         }
