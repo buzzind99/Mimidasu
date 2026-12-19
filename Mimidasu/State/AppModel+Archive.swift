@@ -266,6 +266,7 @@ extension AppModel {
             )
             return
         }
+        dismissTranslationRevokedCard(sessionID: id)
     }
 }
 

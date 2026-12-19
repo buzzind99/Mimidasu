@@ -38,8 +38,8 @@ final class ArchiveTranslationJob {
     /// built with, captured at resolution: the revocation check compares
     /// the currently stored credential against this value per sentence.
     /// Nil for on-device engines (and for test doubles that build no real
-    /// credential — the walk then falls back to capturing at its first
-    /// sentence through the injected closure).
+    /// credential — the walk then uses a baseline captured through the
+    /// injected closure, before resolution when possible).
     enum EngineResolution: Sendable {
         case ready(
             engine: any TranslationEngine,
@@ -58,10 +58,11 @@ final class ArchiveTranslationJob {
     enum Event: Equatable, Sendable {
         case started(total: Int)
         case progress(processed: Int, total: Int)
-        /// `sessionID` is the finishing run's own: the empty-scope path
-        /// posts this without a begin, so it cannot ride `lastRun` (which
-        /// still names the previous run, possibly another session's).
-        case finished(sessionID: Int64, translated: Int, failedIndexes: [Int])
+        /// `sessionID` and `lang` are the finishing run's own: the
+        /// empty-scope path posts this without a begin, so it cannot ride
+        /// `lastRun` (which still names the previous run, possibly another
+        /// session's or language's).
+        case finished(sessionID: Int64, lang: String, translated: Int, failedIndexes: [Int])
         case cancelled(translated: Int)
         case unavailable(reason: String)
         /// The run's external credential changed under it: sending stopped
@@ -134,13 +135,15 @@ final class ArchiveTranslationJob {
     @ObservationIgnored var onEvent: (@MainActor (Event) -> Void)?
 
     /// Reads the provider's currently stored credential. Wired by the app
-    /// model alongside `credentialStillValid`; nil on either closure leaves
-    /// the walk unrevoked, which is the pre-wiring behavior tests drive.
+    /// model alongside `credentialStillValid`. Nil only drops the fallback
+    /// baseline (pre-resolution or lazy); a credential carried by the
+    /// resolution still drives revocation when `credentialStillValid` is
+    /// wired.
     @ObservationIgnored var captureCredential: (@MainActor (TranslationProvider) -> String?)?
 
     /// Compares the credential captured at resolution — or, for
-    /// resolutions that carry none, at the walk's first sentence —
-    /// against the currently stored one. A rotation stops the run exactly
+    /// resolutions that carry none, the fallback captured before resolution
+    /// — against the currently stored one. A rotation stops the run exactly
     /// like a deletion. The walk calls this once per sentence, so the
     /// comparison costs one secure-store read per sentence — accepted
     /// until a measurement says otherwise.
@@ -148,8 +151,9 @@ final class ArchiveTranslationJob {
         (@MainActor (TranslationProvider, String?) -> Bool)?
 
     /// The credential the walk compares against: captured at resolution
-    /// when the resolution carries one, else at the first sentence through
-    /// the injected closure. Outer nil means not yet captured; inner nil
+    /// when the resolution carries one, else the baseline captured before
+    /// resolution through the injected closure (or, with no baseline, read
+    /// once after the begin). Outer nil means not yet captured; inner nil
     /// means captured while unreadable (nothing to revoke against).
     @ObservationIgnored private var capturedCredential: String??
     /// The external provider this run sends through, when it has one.
@@ -185,9 +189,17 @@ final class ArchiveTranslationJob {
         let indexes = Self.indexes(for: request)
         guard !indexes.isEmpty else {
             endActivity()
-            onEvent?(.finished(sessionID: request.sessionID, translated: 0, failedIndexes: []))
+            onEvent?(.finished(
+                sessionID: request.sessionID, lang: request.lang,
+                translated: 0, failedIndexes: []
+            ))
             return
         }
+        // Capture the fallback credential before resolution: a resolution
+        // that reports no credential still gets a baseline from before the
+        // engine was built, so a rotation landing during resolution or
+        // before the first sentence revokes before anything is sent.
+        let fallbackCredential = captureFallbackCredential(request)
         let resolutionTask = Task { @MainActor [weak self] in
             guard let self else { return EngineResolution.cancelled }
             return await resolveEngine(request.engine, TargetLanguage(code: request.lang))
@@ -216,12 +228,9 @@ final class ArchiveTranslationJob {
             return
         }
         beginRun(request, kind: resolvedKind, total: indexes.count)
-        // Capture at resolution, before the walk's first check: a rotation
-        // landing between resolution and the first sentence then revokes
-        // before anything is sent on the replaced credential.
-        if let resolutionCredential {
-            capturedCredential = .some(resolutionCredential)
-        }
+        installCapturedCredential(
+            resolutionCredential: resolutionCredential, fallbackCredential: fallbackCredential
+        )
         await translateAll(indexes, of: request, through: engine, kind: resolvedKind)
         finishRun()
     }
@@ -321,31 +330,60 @@ final class ArchiveTranslationJob {
         }
     }
 
-    /// The per-sentence credential recheck (external runs only, both
-    /// closures wired): compares the currently stored credential against
-    /// the one captured at resolution (see `EngineResolution`), falling
-    /// back to a first-sentence capture through the injected closure for
-    /// resolutions that carry none. A captured-but-unreadable credential
-    /// never revokes — there is nothing to compare against.
+    /// The per-sentence credential recheck (external runs only): compares
+    /// the currently stored credential against the one captured at
+    /// resolution (see `EngineResolution`) — or the baseline captured before
+    /// resolution, lazily through the injected closure only when nothing was
+    /// captured yet. A captured-but-unreadable credential never revokes —
+    /// there is nothing to compare against.
     private func credentialRevoked() -> Bool {
-        guard let provider = runProvider,
-              let captureCredential, let credentialStillValid
-        else { return false }
-        if capturedCredential == nil {
+        guard let provider = runProvider, let credentialStillValid else { return false }
+        if capturedCredential == nil, let captureCredential {
             capturedCredential = .some(captureCredential(provider))
         }
-        guard let captured = capturedCredential ?? nil, !credentialStillValid(provider, captured) else { return false }
+        guard let captured = capturedCredential ?? nil,
+              !credentialStillValid(provider, captured)
+        else { return false }
         isRevoked = true
         return true
+    }
+
+    /// The baseline credential captured before resolution for an external
+    /// request when the capture closure is wired. Outer nil means no
+    /// baseline was taken; inner nil means the read came back empty
+    /// (unreadable), which never revokes.
+    private func captureFallbackCredential(_ request: Request) -> String?? {
+        guard let provider = request.engine.provider, let captureCredential else { return nil }
+        return .some(captureCredential(provider))
+    }
+
+    /// Installs the credential the walk compares against, before its first
+    /// check: a rotation landing between resolution and the first sentence
+    /// then revokes before anything is sent on the replaced credential. The
+    /// resolution's own capture wins; a resolution carrying none uses the
+    /// pre-resolution baseline, and only an unwired capture falls back to
+    /// reading once after the begin.
+    private func installCapturedCredential(
+        resolutionCredential: String?, fallbackCredential: String??
+    ) {
+        if let resolutionCredential {
+            capturedCredential = .some(resolutionCredential)
+        } else if let fallbackCredential {
+            capturedCredential = .some(fallbackCredential)
+        } else if let runProvider, let captureCredential {
+            capturedCredential = .some(captureCredential(runProvider))
+        }
     }
 
     private func finishRun() {
         if let progress = runProgress {
             lastRun?.processed = progress.processed
         }
-        // The finishing run's session, captured before the activity winds
-        // down: the claim and `lastRun` (set by `beginRun`) agree here.
+        // The finishing run's session and language, captured before the
+        // activity winds down: the claim and `lastRun` (set by `beginRun`)
+        // agree here.
         let sessionID = claimedRequest?.sessionID ?? lastRun?.request.sessionID
+        let lang = claimedRequest?.lang ?? lastRun?.request.lang ?? ""
         endActivity()
         // Revocation dispatches first: exactly one terminal event posts,
         // and a credential trip is never reported as a finish or a cancel.
@@ -355,7 +393,7 @@ final class ArchiveTranslationJob {
             onEvent?(.cancelled(translated: translatedCount))
         } else if let sessionID {
             onEvent?(.finished(
-                sessionID: sessionID, translated: translatedCount,
+                sessionID: sessionID, lang: lang, translated: translatedCount,
                 failedIndexes: failureIndexes
             ))
         }

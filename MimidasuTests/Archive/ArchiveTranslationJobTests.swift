@@ -83,7 +83,7 @@ struct ArchiveTranslationJobTests {
             .progress(processed: 1, total: 3),
             .progress(processed: 2, total: 3),
             .progress(processed: 3, total: 3),
-            .finished(sessionID: 42, translated: 3, failedIndexes: [])
+            .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
         ])
         #expect(job.lastRun?.kind == .google)
         #expect(job.lastRun?.request == request)
@@ -115,7 +115,10 @@ struct ArchiveTranslationJobTests {
         #expect(job.translatedCount == 2)
         #expect(job.failureIndexes == [1, 2])
         #expect(job.lastRun?.processed == 4, "the progress count includes the failures")
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1, 2]))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [1, 2])
+        )
         #expect(job.activity == .idle)
     }
 
@@ -136,7 +139,10 @@ struct ArchiveTranslationJobTests {
         #expect(job.translatedCount == 2, "the lost write is not counted as a success")
         #expect(job.failureIndexes == [1], "the lost write becomes a retryable failure")
         #expect(job.lastRun?.processed == 3)
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1]))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [1])
+        )
     }
 
     @Test("an engine-reported CancellationError fails that sentence and the walk continues")
@@ -158,7 +164,10 @@ struct ArchiveTranslationJobTests {
         )
         #expect(recorder.landedIndexes == [0, 2])
         #expect(job.failureIndexes == [1])
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1]))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 2, failedIndexes: [1])
+        )
     }
 
     // MARK: - Cancel
@@ -297,7 +306,10 @@ struct ArchiveTranslationJobTests {
             engine.recordedBatches == [["s0"], ["s1"], ["s2"], ["s3"], ["s4"]],
             "only the sentences still missing ran"
         )
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+        )
     }
 
     @Test("an all-scope rerun after a cancel re-translates from the first sentence")
@@ -483,7 +495,10 @@ extension ArchiveTranslationJobTests {
         await job.run()
 
         #expect(recorder.landedIndexes == [0, 1, 2])
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+        )
         #expect(!recorder.events.contains { event in
             if case .revoked = event {
                 return true
@@ -512,7 +527,10 @@ extension ArchiveTranslationJobTests {
 
         #expect(recorder.landedIndexes == [0, 1, 2])
         #expect(captures.withLock { current in current } == 0)
-        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+        )
     }
 
     @Test("a key rotated between resolution and the first sentence revokes before any send")
@@ -526,8 +544,8 @@ extension ArchiveTranslationJobTests {
             currentKey.withLock { current in current = "key-two" }
             return .ready(engine: engine, kind: .google, capturedCredential: "key-one")
         }
-        // The first-sentence fallback would capture key-two here and never
-        // revoke; the resolution capture must win instead.
+        // The fallback baseline was captured before resolution as key-one;
+        // the rotation to key-two still trips the check before any send.
         job.captureCredential = { _ in
             currentKey.withLock { current in current }
         }
@@ -587,5 +605,85 @@ extension ArchiveTranslationJobTests {
             }
             return false
         }, "a deletion revocation never also posts finished")
+    }
+
+    @Test("a resolution with no captured credential revokes a rotation during resolution")
+    func fallbackCaptureRevokesResolutionRotation() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let currentKey = Mutex("key-one")
+        let captures = Mutex(0)
+        job.resolveEngine = { _, _ in
+            // The rotation lands after the engine was built with key-one
+            // but before the walk's first send; the resolution carries no
+            // credential of its own.
+            currentKey.withLock { current in current = "key-two" }
+            return .ready(engine: engine, kind: .google, capturedCredential: nil)
+        }
+        job.captureCredential = { _ in
+            captures.withLock { count in count += 1 }
+            return currentKey.withLock { current in current }
+        }
+        job.credentialStillValid = { _, captured in
+            captured == currentKey.withLock { current in current }
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(captures.withLock { count in count } == 1, "the baseline is captured before resolution")
+        #expect(engine.recordedBatches.isEmpty, "nothing sends on the replaced credential")
+        #expect(recorder.landedIndexes.isEmpty)
+        #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
+    }
+
+    @Test("a resolution credential revokes with only the comparison closure wired")
+    func resolutionCredentialRevokesWithoutCaptureClosure() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let currentKey = Mutex("key-two")
+        job.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .google, capturedCredential: "key-one")
+        }
+        job.credentialStillValid = { _, captured in
+            captured == currentKey.withLock { current in current }
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(job.captureCredential == nil, "only the comparison closure is wired")
+        #expect(engine.recordedBatches.isEmpty, "nothing sends on the changed credential")
+        #expect(recorder.landedIndexes.isEmpty)
+        #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
+    }
+
+    @Test("a captured unreadable credential never revokes")
+    func unreadableCapturedCredentialNeverRevokes() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        job.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .google, capturedCredential: nil)
+        }
+        job.captureCredential = { _ in nil }
+        job.credentialStillValid = { _, captured in captured == "key-one" }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(recorder.landedIndexes == [0, 1, 2])
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+        )
     }
 }

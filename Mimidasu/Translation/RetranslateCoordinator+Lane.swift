@@ -134,7 +134,7 @@ extension RetranslateCoordinator {
     /// job's resolution captures this exact key for its per-sentence
     /// revocation comparison. The test-factory path reports the currently
     /// stored key (the factory builds its own engine); a nil credential
-    /// there falls back to the job's first-sentence capture.
+    /// there lets the job use the baseline it captured before resolution.
     func laneExternalEngineCapturingCredential(
         for provider: TranslationProvider, target: TargetLanguage
     ) -> (engine: any TranslationEngine, capturedCredential: String?)? {

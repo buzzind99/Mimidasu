@@ -73,6 +73,7 @@ struct ArchiveTranslationRevokedCardTests {
         let card = model.toasts.toasts.first { toast in toast.key == revokedKey }
         #expect(card?.title == "DeepL translation stopped")
         #expect(card?.style == .yellowPersistent)
+        #expect(card?.isStanding == true)
     }
 
     /// The key is restored and the same session re-runs to completion.
@@ -91,13 +92,13 @@ struct ArchiveTranslationRevokedCardTests {
         await model.archiveTranslationJob.run()
     }
 
-    /// An empty-scope run: every sentence already translated, so the job
-    /// finishes without beginning (no `.started`, no resolver call).
+    /// An empty-scope run in `lang`: every sentence already translated, so
+    /// the job finishes without beginning (no `.started`, no resolver call).
     private func runEmptyPass(
-        model: AppModel, sessionID: Int64, sentences: [Sentence]
+        model: AppModel, sessionID: Int64, sentences: [Sentence], lang: String
     ) async {
         #expect(model.archiveTranslationJob.claim(ArchiveTranslationJob.Request(
-            sessionID: sessionID, lang: "en", engine: .deepl,
+            sessionID: sessionID, lang: lang, engine: .deepl,
             sentences: sentences, translated: [0, 1, 2], scope: .missing
         )))
         await model.archiveTranslationJob.run()
@@ -144,7 +145,7 @@ struct ArchiveTranslationRevokedCardTests {
         #expect(landed.count == 3, "the re-run lands the remaining sentences")
     }
 
-    @Test("an empty finish for another session leaves the revoked card standing")
+    @Test("an empty finish names its own language and only its own session's card dismissal")
     func emptyFinishForAnotherSessionLeavesCardStanding() async throws {
         let seeded = try makeSeededModel()
         let revokedKey = "translationRevoked-\(seeded.sessionID)"
@@ -152,24 +153,37 @@ struct ArchiveTranslationRevokedCardTests {
             model: seeded.model, settings: seeded.settings,
             sessionID: seeded.sessionID, sentences: seeded.sentences, revokedKey: revokedKey
         )
+        let priorRun = seeded.model.archiveTranslationJob.lastRun
 
         // Another session's empty finish carries that session's id, so it
-        // must not clear this session's card via the stale last run.
+        // must not clear this session's card via the stale last run — and
+        // its summary names the finishing request's own German, not the
+        // predecessor's English.
         await runEmptyPass(
-            model: seeded.model, sessionID: seeded.sessionID + 1, sentences: seeded.sentences
+            model: seeded.model, sessionID: seeded.sessionID + 1,
+            sentences: seeded.sentences, lang: "de"
         )
         #expect(
             seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } != nil,
             "another session's empty finish leaves the card standing"
         )
+        let otherSummary = try #require(archiveToast(seeded.model))
+        #expect(otherSummary.body == "Translated 0 sentences to Deutsch")
+        #expect(otherSummary.action == nil)
+        #expect(seeded.model.archiveTranslationJob.lastRun == priorRun)
 
         await runEmptyPass(
-            model: seeded.model, sessionID: seeded.sessionID, sentences: seeded.sentences
+            model: seeded.model, sessionID: seeded.sessionID,
+            sentences: seeded.sentences, lang: "fr"
         )
         #expect(
             seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil,
             "its own empty finish dismisses the card"
         )
+        let ownSummary = try #require(archiveToast(seeded.model))
+        #expect(ownSummary.body == "Translated 0 sentences to Français")
+        #expect(ownSummary.action == nil)
+        #expect(seeded.model.archiveTranslationJob.lastRun == priorRun)
     }
 
     @Test("a re-run's start dismisses the revoked card before its first landing")
@@ -229,12 +243,242 @@ struct ArchiveTranslationRevokedCardTests {
         let card = seeded.model.toasts.toasts.first { toast in toast.key == revokedKey }
         #expect(card?.title == "DeepL translation stopped")
         #expect(card?.style == .yellowPersistent)
+        #expect(card?.isStanding == true)
         #expect(card?.body.contains("after 1 of 3 sentences") == true)
         let stored = try #require(
             seeded.model.archive.sessionResult(id: seeded.sessionID).successValue ?? nil
         )
         let landed = stored.entries.filter { entry in entry.translation(for: "en") != nil }
         #expect(landed.count == 1, "the landing before the deletion stands")
+    }
+}
+
+/// The standing revocation card's lifecycle: it survives the session-scoped
+/// sweep, a newly claimed run supersedes it before resolution (whether that
+/// run resolves unavailable or is cancelled), a claimed run clears the
+/// import kick card, and deleting the session dismisses the card.
+extension ArchiveTranslationRevokedCardTests {
+
+    @Test("the revocation card is standing and survives the session-scoped sweep")
+    func revokedCardIsStandingAndSurvivesClearAll() async throws {
+        let seeded = try makeSeededModel()
+        let revokedKey = "translationRevoked-\(seeded.sessionID)"
+        await runRotatingPass(
+            model: seeded.model, settings: seeded.settings,
+            sessionID: seeded.sessionID, sentences: seeded.sentences, revokedKey: revokedKey
+        )
+        seeded.model.toasts.post(
+            key: "test.transient", style: .yellowAuto, title: "Transient", body: "Outcome"
+        )
+
+        let card = seeded.model.toasts.toasts.first { toast in toast.key == revokedKey }
+        #expect(card?.isStanding == true, "the card states a standing condition")
+        #expect(card?.style == .yellowPersistent)
+        #expect(card?.isClosable == true)
+
+        seeded.model.toasts.clearAll()
+
+        #expect(
+            seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } != nil,
+            "the sweep keeps the standing revocation card"
+        )
+        #expect(
+            seeded.model.toasts.toasts.first { toast in toast.key == "test.transient" } == nil,
+            "the sweep still drops session-scoped cards"
+        )
+    }
+
+    @Test("a claimed run resolving unavailable dismisses the revoked card")
+    func claimedRunResolvingUnavailableDismissesRevokedCard() async throws {
+        let seeded = try makeSeededModel()
+        let revokedKey = "translationRevoked-\(seeded.sessionID)"
+        await runRotatingPass(
+            model: seeded.model, settings: seeded.settings,
+            sessionID: seeded.sessionID, sentences: seeded.sentences, revokedKey: revokedKey
+        )
+        try seeded.settings.saveKey("key-one", for: .deepl)
+        seeded.model.archiveTranslationJob.resolveEngine = { _, _ in
+            .unavailable(reason: "no engine for this test")
+        }
+
+        seeded.model.beginArchiveTranslation(
+            engine: .deepl, lang: "fr", sessionID: seeded.sessionID
+        )
+
+        #expect(
+            seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil,
+            "the claim dismisses the stale revocation card before resolution"
+        )
+        #expect(
+            await pollUntil(timeout: resultTimeout) { !seeded.model.archiveTranslationRunning },
+            "the unavailable resolution releases the claim"
+        )
+        #expect(seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil)
+        #expect(archiveToast(seeded.model)?.title == "Archive translation unavailable")
+    }
+
+    @Test("a claimed run cancelled during resolution dismisses the revoked card")
+    func claimedRunCancelledDuringResolutionDismissesRevokedCard() async throws {
+        let seeded = try makeSeededModel()
+        let revokedKey = "translationRevoked-\(seeded.sessionID)"
+        await runRotatingPass(
+            model: seeded.model, settings: seeded.settings,
+            sessionID: seeded.sessionID, sentences: seeded.sentences, revokedKey: revokedKey
+        )
+        try seeded.settings.saveKey("key-one", for: .deepl)
+        let resolutionGate = AsyncGate()
+        seeded.model.archiveTranslationJob.resolveEngine = { _, _ in
+            await resolutionGate.wait()
+            return .cancelled
+        }
+
+        seeded.model.beginArchiveTranslation(
+            engine: .deepl, lang: "fr", sessionID: seeded.sessionID
+        )
+        #expect(seeded.model.archiveTranslationRunning, "the run is claimed synchronously")
+        #expect(
+            seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil,
+            "the claim already dismisses the stale revocation card"
+        )
+        #expect(
+            await pollUntil(timeout: resultTimeout) { resolutionGate.enteredCount == 1 },
+            "the run parks in resolution"
+        )
+
+        seeded.model.cancelArchiveTranslation()
+        resolutionGate.open()
+        #expect(
+            await pollUntil(timeout: resultTimeout) { !seeded.model.archiveTranslationRunning },
+            "the cancelled resolution releases the claim"
+        )
+        #expect(seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil)
+    }
+
+    @Test("a claimed run dismisses an import kick card")
+    func claimedRunDismissesImportKickCard() async throws {
+        let seeded = try makeSeededModel()
+        seeded.model.toasts.post(
+            key: ToastKey.fileImportKick, style: .yellowPersistent,
+            title: "English translation did not start", body: "Restore the key.",
+            isClosable: true
+        )
+        let engine = EchoTranslationEngine()
+        seeded.model.archiveTranslationJob.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .deepl, capturedCredential: nil)
+        }
+
+        seeded.model.beginArchiveTranslation(
+            engine: .deepl, lang: "fr", sessionID: seeded.sessionID
+        )
+
+        #expect(
+            seeded.model.toasts.toasts.first { toast in
+                toast.key == ToastKey.fileImportKick
+            } == nil,
+            "the claim supersedes the import kick card"
+        )
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                archiveToast(seeded.model)?.title == "Archive translation finished"
+                    && !seeded.model.archiveTranslationRunning
+            },
+            "the claimed run completes"
+        )
+        #expect(
+            seeded.model.toasts.toasts.first { toast in
+                toast.key == ToastKey.fileImportKick
+            } == nil
+        )
+    }
+
+    @Test("deleting a session dismisses its revoked card")
+    func deleteSessionDismissesRevokedCard() async throws {
+        let seeded = try makeSeededModel()
+        let revokedKey = "translationRevoked-\(seeded.sessionID)"
+        await runRotatingPass(
+            model: seeded.model, settings: seeded.settings,
+            sessionID: seeded.sessionID, sentences: seeded.sentences, revokedKey: revokedKey
+        )
+        #expect(seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } != nil)
+
+        seeded.model.deleteArchive(id: seeded.sessionID)
+
+        #expect(
+            seeded.model.toasts.toasts.first { toast in toast.key == revokedKey } == nil,
+            "deleting the session clears its revocation card"
+        )
+        let deleted: ArchivedSession? =
+            seeded.model.archive.sessionResult(id: seeded.sessionID).successValue ?? nil
+        #expect(deleted == nil, "the session row is gone")
+    }
+}
+
+/// Empty-scope finishes after a failed run: the summary names the finishing
+/// request's own language, never the predecessor's, and leaves the prior
+/// run's retry record intact.
+extension ArchiveTranslationRevokedCardTests {
+
+    /// A prior run for the seeded session in English that lands two
+    /// sentences and fails one, leaving its retry summary on the card.
+    private func runFailingEnglishPass(
+        model: AppModel, sessionID: Int64, sentences: [Sentence]
+    ) async {
+        let engine = ScriptedArchiveEngine()
+        engine.fail(on: ["文1"])
+        model.archiveTranslationJob.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .deepl, capturedCredential: nil)
+        }
+        #expect(model.archiveTranslationJob.claim(ArchiveTranslationJob.Request(
+            sessionID: sessionID, lang: "en", engine: .deepl,
+            sentences: sentences, translated: [], scope: .missing
+        )))
+        await model.archiveTranslationJob.run()
+    }
+
+    @Test("an empty finish after a failed run names its own language and keeps the retry record")
+    func emptyFinishAfterFailedRunKeepsRetryRecord() async throws {
+        let seeded = try makeSeededModel()
+        await runFailingEnglishPass(
+            model: seeded.model, sessionID: seeded.sessionID, sentences: seeded.sentences
+        )
+        let failedRun = try #require(seeded.model.archiveTranslationJob.lastRun)
+        #expect(seeded.model.archiveTranslationJob.failureIndexes == [1])
+        let retryCard = try #require(archiveToast(seeded.model))
+        #expect(retryCard.body == "2/3 translated to English · 1 failed")
+        #expect(retryCard.action?.label == "Retry failed sentences")
+
+        await runEmptyPass(
+            model: seeded.model, sessionID: seeded.sessionID + 1,
+            sentences: seeded.sentences, lang: "de"
+        )
+
+        let otherSummary = try #require(archiveToast(seeded.model))
+        #expect(otherSummary.body == "Translated 0 sentences to Deutsch")
+        #expect(otherSummary.action == nil, "the empty finish never inherits the prior retry action")
+        #expect(seeded.model.archiveTranslationJob.lastRun == failedRun)
+        #expect(seeded.model.archiveTranslationJob.failureIndexes == [1])
+
+        await runEmptyPass(
+            model: seeded.model, sessionID: seeded.sessionID,
+            sentences: seeded.sentences, lang: "fr"
+        )
+        #expect(archiveToast(seeded.model)?.body == "Translated 0 sentences to Français")
+        #expect(seeded.model.archiveTranslationJob.lastRun == failedRun)
+        #expect(seeded.model.archiveTranslationJob.failureIndexes == [1])
+
+        let retrying = EchoTranslationEngine()
+        seeded.model.archiveTranslationJob.resolveEngine = { _, _ in
+            .ready(engine: retrying, kind: .deepl, capturedCredential: nil)
+        }
+        seeded.model.retryFailedArchiveTranslation()
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                archiveToast(seeded.model)?.body == "Translated 1 sentence to English"
+                    && !seeded.model.archiveTranslationRunning
+            },
+            "the prior run's failed sentence still retries"
+        )
+        #expect(retrying.recordedBatches == [["文1"]], "only the prior run's failed index retries")
     }
 }
 
@@ -291,5 +535,54 @@ struct ArchiveCredentialCaptureTests {
         }
         #expect(kind == .deepl)
         #expect(capturedCredential == "sk-live-deepl-1234")
+    }
+}
+
+/// The bulk-start preflight against a healthy store whose reads fault: the
+/// session read surfaces as retryable rather than deleted or open-failed.
+@MainActor
+@Suite("AppModel archive translation read failure")
+struct AppModelArchiveReadFailureTests {
+
+    @Test("a faulted session read at bulk start posts the retryable unavailable card")
+    func faultedReadAtBulkStartPostsRetryableCard() async throws {
+        let (location, cleanup) = makeStoreLocation(
+            prefix: "mimidasu-archive-translation-read-failure", filename: "archives.sqlite"
+        )
+        defer { cleanup() }
+        let store = ArchiveStore(location: location)
+        let metadata = SessionMetadata(
+            startedAt: Date(), sourceLang: "ja", targetLang: "en",
+            model: "Haas-ja-v1.0-GGUF", chunkMS: 160
+        )
+        let sessionID = try #require(store.append(
+            sentence: makeSentence(index: 0, text: "一文目"), sessionID: nil, metadata: metadata
+        ))
+        let model = makeIdleModel(
+            suite: "test.AppModelArchiveTranslationReadFailure.read",
+            translationSettings: isolatedTranslationSettings(
+                suite: "test.AppModelArchiveTranslationReadFailure.settings"
+            ),
+            archive: store
+        )
+        await model.initialModelCheck?.value
+
+        let faulting = try SQLiteDatabase.writable(path: location.path)
+        try faulting.execute("DROP TABLE sentences")
+        faulting.close()
+        #expect(!store.isDegraded, "the open handle stays healthy after the schema fault")
+        guard case .failure(.readFailed) = store.sessionResult(id: sessionID) else {
+            Issue.record("the dropped sentences table should surface as a read failure")
+            return
+        }
+
+        model.beginArchiveTranslation(engine: .deepl, lang: "fr", sessionID: sessionID)
+
+        let toast = try #require(archiveToast(model))
+        #expect(toast.title == "Archive translation unavailable")
+        #expect(toast.body == "This session couldn't be read. Try again in a moment.")
+        #expect(toast.style == .yellowAuto)
+        #expect(model.archiveTranslationJob.activity == .idle, "the faulted preflight claims nothing")
+        #expect(model.archiveTranslationJob.lastRun == nil)
     }
 }

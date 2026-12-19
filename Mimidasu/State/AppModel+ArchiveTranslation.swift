@@ -33,10 +33,10 @@ extension AppModel {
         }
         // Credential-equality revocation: the credential the engine was
         // built with is captured at resolution — this closure only
-        // supplies the fallback first-sentence capture for resolutions
-        // that carry none — and the stored key is re-read before each
-        // send, so a rotation or deletion stops the run instead of
-        // sending on a credential the user already replaced.
+        // supplies the pre-resolution baseline for resolutions that carry
+        // none — and the stored key is re-read before each send, so a
+        // rotation or deletion stops the run instead of sending on a
+        // credential the user already replaced.
         archiveTranslationJob.captureCredential = { [weak self] provider in
             self?.translationSettings.key(for: provider)
         }
@@ -199,6 +199,11 @@ extension AppModel {
     @discardableResult
     func claimAndRunArchiveTranslation(_ request: ArchiveTranslationJob.Request) -> Bool {
         guard canOpenArchivedSession, archiveTranslationJob.claim(request) else { return false }
+        // A claimed run supersedes this session's stale revocation card and
+        // the import kick card, even when resolution ends it before a start
+        // (unavailable or cancelled).
+        dismissTranslationRevokedCard(sessionID: request.sessionID)
+        toasts.dismiss(key: ToastKey.fileImportKick)
         Task { [archiveTranslationJob] in
             await archiveTranslationJob.run()
         }
@@ -292,9 +297,12 @@ extension AppModel {
             postArchiveTranslationProgress(processed: 0, total: total)
         case let .progress(processed, total):
             postArchiveTranslationProgress(processed: processed, total: total)
-        case let .finished(sessionID, translated, failedIndexes):
+        case let .finished(sessionID, lang, translated, failedIndexes):
             dismissTranslationRevokedCard(sessionID: sessionID)
-            postArchiveTranslationSummary(translated: translated, failedIndexes: failedIndexes)
+            postArchiveTranslationSummary(
+                sessionID: sessionID, lang: lang,
+                translated: translated, failedIndexes: failedIndexes
+            )
         case .cancelled:
             toasts.dismiss(key: ToastKey.archiveTranslation)
         case let .unavailable(reason):
@@ -326,12 +334,13 @@ extension AppModel {
             style: .yellowPersistent,
             title: notice.title,
             body: notice.body,
-            isClosable: true
+            isClosable: true,
+            isStanding: true
         )
     }
 
     /// The revocation card's key, scoped to the session its run served.
-    private func translationRevokedKey(sessionID: Int64) -> String {
+    func translationRevokedKey(sessionID: Int64) -> String {
         "translationRevoked-\(sessionID)"
     }
 
@@ -346,7 +355,7 @@ extension AppModel {
     /// Dismisses the revocation card for `sessionID`: the finishing run's
     /// own session rides the `.finished` event, because an empty-scope
     /// finish never begins a run and `lastRun` still names its predecessor.
-    private func dismissTranslationRevokedCard(sessionID: Int64) {
+    func dismissTranslationRevokedCard(sessionID: Int64) {
         toasts.dismiss(key: translationRevokedKey(sessionID: sessionID))
     }
 
@@ -371,10 +380,20 @@ extension AppModel {
 
     /// The same card, morphed into the run's summary: the all-success
     /// variant auto-dismisses; a failure summary carries the retry action
-    /// over exactly the failed sentences.
-    private func postArchiveTranslationSummary(translated: Int, failedIndexes: [Int]) {
-        guard let run = archiveTranslationJob.lastRun else { return }
-        let language = TargetLanguage(code: run.request.lang)
+    /// over exactly the failed sentences. The finishing run's session and
+    /// language ride the event's `.finished`, because an empty-scope finish
+    /// never begins a run and `lastRun` may still name a predecessor; the
+    /// total comes from `lastRun` only when it belongs to this session.
+    private func postArchiveTranslationSummary(
+        sessionID: Int64, lang: String, translated: Int, failedIndexes: [Int]
+    ) {
+        let language = TargetLanguage(code: lang)
+        let lastRun = archiveTranslationJob.lastRun
+        let total = if let lastRun, lastRun.request.sessionID == sessionID {
+            lastRun.total
+        } else {
+            translated + failedIndexes.count
+        }
         if failedIndexes.isEmpty {
             toasts.post(
                 key: ToastKey.archiveTranslation, style: .info,
@@ -386,7 +405,7 @@ extension AppModel {
             toasts.post(
                 key: ToastKey.archiveTranslation, style: .info,
                 title: "Archive translation finished",
-                body: "\(translated)/\(run.total) translated to "
+                body: "\(translated)/\(total) translated to "
                     + "\(language.nativeName) · \(failedIndexes.count) failed",
                 action: ToastCenter.Action(label: "Retry failed sentences") { [weak self] in
                     self?.retryFailedArchiveTranslation()

@@ -259,7 +259,7 @@ struct ArchiveTranslationJobActivityTests {
         #expect(engine.recordedBatches.isEmpty, "no engine call starts after the cancel")
     }
 
-    @Test("an empty scope finishes at zero, skips the resolver, and keeps lastRun")
+    @Test("an empty scope finishes at zero in its own language, skips the resolver, and keeps lastRun")
     func emptyScopeKeepsPreviousLastRunAndSkipsResolver() async throws {
         let job = makeJob()
         let seeded = try await seedSuccessfulRun(on: job)
@@ -271,12 +271,19 @@ struct ArchiveTranslationJobActivityTests {
         }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
-        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(translated: [0, 1, 2])))
+        let emptyRequest = ArchiveTranslationJobFixtures.makeRequest(
+            translated: [0, 1, 2], lang: "de"
+        )
+        #expect(job.claim(emptyRequest))
         await job.run()
 
         #expect(job.activity == .idle)
         #expect(job.lastRun == seeded, "the empty scope leaves the record untouched")
-        #expect(recorder.events == [.finished(sessionID: 42, translated: 0, failedIndexes: [])])
+        #expect(
+            recorder.events
+                == [.finished(sessionID: 42, lang: "de", translated: 0, failedIndexes: [])],
+            "the finish carries the empty request's own language, not the predecessor's English"
+        )
         #expect(resolutions.withLock { count in count } == 0, "the resolver is never consulted")
     }
 
@@ -320,6 +327,78 @@ struct ArchiveTranslationJobActivityTests {
 
         #expect(
             job.lastRun == ArchiveTranslationJob.LastRun(request: second, kind: .deepl, total: 1, processed: 1)
+        )
+    }
+}
+
+/// The credential baseline installed before the walk: a resolution that
+/// adds an external provider captures through the resolved provider when
+/// the request named none, and a capture closure wired mid-walk supplies
+/// the baseline lazily at the next per-sentence check.
+extension ArchiveTranslationJobTests {
+
+    @Test("a resolution adding an external provider captures the baseline after beginRun")
+    func resolvedExternalProviderCapturesAfterBegin() async {
+        let job = ArchiveTranslationJob()
+        let engine = ScriptedEngine()
+        let captures = Mutex<[String]>([])
+        job.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .google, capturedCredential: nil)
+        }
+        job.captureCredential = { provider in
+            captures.withLock { providers in providers.append(provider.rawValue) }
+            return "key-one"
+        }
+        job.credentialStillValid = { provider, captured in
+            provider == .google && captured == "key-one"
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+        let request = ArchiveTranslationJobFixtures.makeRequest(engine: .session)
+
+        #expect(job.claim(request))
+        await job.run()
+
+        #expect(captures.withLock { providers in providers } == ["google"])
+        #expect(recorder.landedIndexes == [0, 1, 2])
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
+        )
+    }
+
+    @Test("a capture closure wired mid-walk lazily captures the baseline at the next check")
+    func lateWiredCaptureLazilyCapturesAtNextCheck() async {
+        let job = ArchiveTranslationJob()
+        let engine = ScriptedEngine()
+        let captures = Mutex(0)
+        job.resolveEngine = { _, _ in
+            .ready(engine: engine, kind: .google, capturedCredential: nil)
+        }
+        job.credentialStillValid = { _, captured in
+            captured == "key-one"
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = { [weak job] sessionID, index, translation in
+            if index == 0, let strongJob = job {
+                strongJob.captureCredential = { _ in
+                    captures.withLock { count in count += 1 }
+                    return "key-one"
+                }
+            }
+            return recorder.recordLanding(sessionID, index, translation)
+        }
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(captures.withLock { count in count } == 1)
+        #expect(engine.recordedBatches == [["s0"], ["s1"], ["s2"]])
+        #expect(
+            recorder.events.last
+                == .finished(sessionID: 42, lang: "en", translated: 3, failedIndexes: [])
         )
     }
 }
