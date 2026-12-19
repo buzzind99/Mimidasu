@@ -81,6 +81,15 @@ struct TranscriptView: View {
         // override itself is read once here rather than per row.
         let displayLanguage = pane.openSessionID == nil ? nil : model.archiveViewingCode
         let favorites = model.favoriteSegmentMatcher
+        // The pane-wide import entry gate: the empty pane's tile
+        // conditions plus the entry refusals staging would post, read
+        // once for the List-root drop target below so a drop anywhere on
+        // the empty pane stages a file — and the wash never promises
+        // acceptance the staging entry would refuse.
+        let canDropOnEmptyPane = entries.isEmpty
+            && pane.openArchive == nil && model.importStaging == nil
+            && !SessionPhaseMachine.isLiveOrStopping(model.phase)
+            && !model.isCheckingModel
         let plan = model.retranslate.plan(
             surface: retranslateSurface,
             target: retranslateTarget
@@ -197,6 +206,12 @@ struct TranscriptView: View {
                 // heights; re-anchor if pinned.
                 scroll.reAnchor(proxy)
             }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard canDropOnEmptyPane, let first = urls.first else { return false }
+                return model.stageImportedFile(url: first, securityScoped: true)
+            } isTargeted: { targeted in
+                isEmptyDropTargeted = targeted && canDropOnEmptyPane
+            }
         }
     }
 
@@ -254,9 +269,10 @@ struct TranscriptView: View {
     }
 
     /// The empty pane: the live-session invitation, then the one import
-    /// entry — a divider and the drop tile. The tile and the pane-wide
-    /// drop target exist only here: no open archive record, no staged
-    /// import. The first dropped file stages.
+    /// entry — a divider and the drop tile. The tile exists only here:
+    /// no open archive record, no staged import. The pane-wide drop
+    /// target lives on the List root under the same gate. The first
+    /// dropped file stages.
     private var emptyState: some View {
         let showsTile = model.pane.openArchive == nil && model.importStaging == nil
         return VStack(spacing: 8) {
@@ -293,12 +309,5 @@ struct TranscriptView: View {
         .padding(.top, 80)
         .padding(.bottom, 24)
         .background(isEmptyDropTargeted && showsTile ? Theme.accentPink.opacity(0.06) : .clear)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard showsTile, let first = urls.first else { return false }
-            model.stageImportedFile(url: first, securityScoped: true)
-            return true
-        } isTargeted: { targeted in
-            isEmptyDropTargeted = targeted
-        }
     }
 }

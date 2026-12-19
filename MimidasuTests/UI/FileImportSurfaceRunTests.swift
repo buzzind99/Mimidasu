@@ -61,9 +61,16 @@ struct FileImportSurfaceRunTests {
             jobState: .preparing,
             progress: progress(processedMS: 5, totalMS: 100, saved: nil, eta: nil, elapsed: 4)
         ) == "PREPARING AUDIO")
-        #expect(FileImportUICopy.hudSummary(jobState: .staged, progress: nil) == nil)
-        #expect(FileImportUICopy.hudSummary(jobState: .preflight, progress: nil) == nil)
-        #expect(FileImportUICopy.hudSummary(jobState: .done, progress: nil) == nil)
+        #expect(FileImportUICopy.hudSummary(jobState: .staged, progress: nil)
+            == "Audio file · ready to review")
+        #expect(FileImportUICopy.hudSummary(jobState: .preflight, progress: nil)
+            == "Checking the file")
+
+        let zeroSaved = progress(
+            processedMS: 728_000, totalMS: 1_720_000, saved: 0, eta: nil, elapsed: 168
+        )
+        #expect(FileImportUICopy.hudSummary(jobState: .transcribing, progress: zeroSaved)
+            == "TRANSCRIBING · 42%")
     }
 
     @Test("the second-import confirmation names the staged file")
@@ -75,5 +82,76 @@ struct FileImportSurfaceRunTests {
             + "translations already finished; the sentence being translated may "
             + "still finish and be saved. You can translate the remaining "
             + "sentences later from the archive.")
+    }
+
+    @Test("cancelling and finalizing with nothing saved promise no keep-on-quit")
+    func zeroSavedReadouts() {
+        let zero = progress(processedMS: 0, totalMS: 0, saved: 0, eta: nil, elapsed: 12)
+        let cancelling = FileImportUICopy.runReadouts(
+            jobState: .cancelling, progress: zero, modelName: "Haas-ja-v1.0"
+        )
+        #expect(cancelling.left == "Elapsed 0:12")
+        #expect(cancelling.right == "Sentences saved —")
+
+        let finalizing = FileImportUICopy.runReadouts(
+            jobState: .finalizing, progress: zero, modelName: "Haas-ja-v1.0"
+        )
+        #expect(finalizing.left == "Elapsed 0:12")
+        #expect(finalizing.right == "Sentences saved —")
+
+        let kept = progress(processedMS: 0, totalMS: 0, saved: 312, eta: nil, elapsed: 171)
+        let finalizingKept = FileImportUICopy.runReadouts(
+            jobState: .finalizing, progress: kept, modelName: "Haas-ja-v1.0"
+        )
+        #expect(finalizingKept.left == "312 sentences saved")
+        #expect(finalizingKept.right == "Quitting now keeps these sentences.")
+    }
+
+    private func staging(
+        failureReason: FileProbeFailure?,
+        probeFailure: FileProbeFailure?,
+        swapRejection: FileProbeFailure?
+    ) -> FileImportStaging {
+        FileImportStaging(
+            probeOutcome: probeFailure.map { failure in FileProbeOutcome.failed(failure) },
+            isProbing: false,
+            picks: FileImportPicks(
+                modelChoice: .haas, translateAfter: true,
+                targetLang: "en", provider: .appleFast
+            ),
+            jobState: .staged,
+            progress: nil,
+            noticeTitle: nil,
+            noticeBody: nil,
+            phase2Running: false,
+            failureReason: failureReason,
+            fileName: "ep05.m4a",
+            trackReadout: nil,
+            formatReadout: nil,
+            durationMS: nil,
+            fileSizeBytes: nil,
+            swapRejection: swapRejection
+        )
+    }
+
+    @Test("a swap rejection outranks the recorded and probe failures")
+    func failurePreference() {
+        let swapWins = staging(
+            failureReason: .unreadable, probeFailure: .emptyFile, swapRejection: .noAudioTrack
+        )
+        #expect(FileImportProbeErrorView.failure(for: swapWins) == .noAudioTrack)
+
+        let recordedWins = staging(
+            failureReason: .unreadable, probeFailure: .emptyFile, swapRejection: nil
+        )
+        #expect(FileImportProbeErrorView.failure(for: recordedWins) == .unreadable)
+
+        let probeOnly = staging(
+            failureReason: nil, probeFailure: .emptyFile, swapRejection: nil
+        )
+        #expect(FileImportProbeErrorView.failure(for: probeOnly) == .emptyFile)
+
+        let none = staging(failureReason: nil, probeFailure: nil, swapRejection: nil)
+        #expect(FileImportProbeErrorView.failure(for: none) == nil)
     }
 }

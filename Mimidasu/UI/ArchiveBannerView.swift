@@ -130,9 +130,9 @@ struct ArchiveBannerView: View {
         HStack(alignment: .top, spacing: 0) {
             stat("DURATION", archive.summary.durationText ?? "—")
             statDivider
-            stat("SENTENCES", archive.summary.sentenceCount.formatted())
+            stat("SENTENCES", FileImportUICopy.countText(archive.summary.sentenceCount))
             statDivider
-            stat("CHARACTERS", archive.characterCount.formatted())
+            stat("CHARACTERS", FileImportUICopy.countText(archive.characterCount))
             if archive.summary.isFileImport,
                let source = FileImportUICopy.sourceText(
                    ext: archive.summary.sourceExt,

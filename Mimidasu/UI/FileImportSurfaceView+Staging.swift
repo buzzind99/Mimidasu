@@ -179,6 +179,13 @@ extension FileImportStagingView {
             : model.translationSettings.targetLanguage.displayName
     }
 
+    /// The provider the row shows: the pick while translating, the live
+    /// Settings re-translate selection while the toggle is off. Display
+    /// only — the picks never change here.
+    var shownProvider: RetranslateEngine {
+        picks.translateAfter ? picks.provider : model.translationSettings.retranslateEngine
+    }
+
     var providerPlan: RetranslatePlan {
         model.retranslate.plan(
             surface: .archive,
@@ -196,7 +203,7 @@ extension FileImportStagingView {
                     }
                 } label: {
                     pillLabel(
-                        title: FileImportUICopy.providerName(picks.provider),
+                        title: FileImportUICopy.providerName(shownProvider),
                         subtitle: nil
                     )
                 }
@@ -204,9 +211,9 @@ extension FileImportStagingView {
                 .menuIndicator(.hidden)
                 .disabled(!picks.translateAfter || picksDisabled)
                 .accessibilityLabel(
-                    "Provider: \(FileImportUICopy.providerName(picks.provider))"
+                    "Provider: \(FileImportUICopy.providerName(shownProvider))"
                 )
-                FileImportTagChip(text: FileImportUICopy.natureTag(for: picks.provider))
+                FileImportTagChip(text: FileImportUICopy.natureTag(for: shownProvider))
                 if !picks.translateAfter {
                     FileImportTagChip(text: "From Settings")
                 }

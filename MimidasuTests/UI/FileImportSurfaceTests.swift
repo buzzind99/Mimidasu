@@ -233,8 +233,6 @@ struct FileImportSurfaceTests {
             == [.done, .active, .pending])
         #expect(FileImportStepsView.states(jobState: .prompting, translateAfter: true)
             == [.done, .pending, .pending])
-        #expect(FileImportStepsView.states(jobState: .done, translateAfter: true)
-            == [.done, .done, .pending])
     }
 
     // MARK: - Run rail

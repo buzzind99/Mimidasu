@@ -36,8 +36,6 @@ struct FileImportStepsView: View {
             return [.done, .active, translate]
         case .prompting:
             return [.done, .pending, translate]
-        case .done:
-            return [.done, .done, translate]
         }
     }
 
@@ -48,9 +46,28 @@ struct FileImportStepsView: View {
             }
         }
         .onAppear {
-            guard !reduceMotion else { return }
-            isPulsed = true
+            restartPulse()
         }
+        .onChange(of: activeStepIndex) { _, _ in
+            restartPulse()
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            restartPulse()
+        }
+    }
+
+    /// The running step's index, when one step is active.
+    private var activeStepIndex: Int? {
+        states.firstIndex(of: .active)
+    }
+
+    /// Restarts the pulse for the currently active step: clearing the
+    /// flag first re-arms the animation for a step that just became
+    /// active, and the reduced-motion read keeps toggling live.
+    private func restartPulse() {
+        isPulsed = false
+        guard !reduceMotion, activeStepIndex != nil else { return }
+        Task { @MainActor in isPulsed = true }
     }
 
     private func step(_ state: FileImportStepState, index: Int, isLast: Bool) -> some View {

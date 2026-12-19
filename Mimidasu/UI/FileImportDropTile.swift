@@ -64,15 +64,15 @@ struct FileImportBriefHeader: View {
 }
 
 /// The shared drop-to-choose tile: a dashed card whose click opens the
-/// file picker and which accepts a file drop; the first dropped file
-/// wins. Used by the empty pane's entry and by the probe-error variant.
+/// file picker. Used by the empty pane's entry and by the probe-error
+/// variant; in both trees an ancestor registers the surface's drop, so
+/// the tile itself is click-to-pick only.
 struct FileImportDropTile: View {
     let title: String
     let detail: String
     let onPick: (URL) -> Void
 
     @State private var isImporterPresented = false
-    @State private var isDropTargeted = false
 
     var body: some View {
         Button {
@@ -99,12 +99,12 @@ struct FileImportDropTile: View {
         .buttonStyle(.plain)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Theme.accentPink.opacity(0.08) : Theme.cardFill)
+                .fill(Theme.cardFill)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
-                    isDropTargeted ? Theme.accentPink : Theme.dividerStrong,
+                    Theme.dividerStrong,
                     style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
                 )
         }
@@ -115,13 +115,6 @@ struct FileImportDropTile: View {
             if case let .success(url) = result {
                 onPick(url)
             }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let first = urls.first else { return false }
-            onPick(first)
-            return true
-        } isTargeted: { targeted in
-            isDropTargeted = targeted
         }
         .accessibilityLabel("\(title). \(detail)")
     }

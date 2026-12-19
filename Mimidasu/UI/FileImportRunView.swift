@@ -193,7 +193,7 @@ struct FileImportRunView: View {
             .accessibilityLabel("Cancel transcription")
         case .cancelling:
             spinner(label: "Cancelling transcription")
-        case .finalizing, .done:
+        case .finalizing:
             spinner(label: "Saving the transcript")
         case .prompting, .staged, .preflight:
             EmptyView()

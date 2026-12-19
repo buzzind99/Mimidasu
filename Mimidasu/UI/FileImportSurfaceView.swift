@@ -50,7 +50,7 @@ struct FileImportSurfaceView: View {
             model.cancelStaging()
         case .checkingOut, .preparing, .transcribing, .cancelling:
             model.cancelImportRun()
-        case .prompting, .finalizing, .done:
+        case .prompting, .finalizing:
             break
         }
     }
@@ -95,9 +95,13 @@ struct FileImportProbeErrorView: View {
         .background(Theme.window)
     }
 
-    /// The refusal to show: the staging failure when the job recorded
-    /// one, else the probe outcome's own failure.
+    /// The refusal to show: a swap rejection when the latest swap was
+    /// refused, else the failure the job recorded, else the probe
+    /// outcome's own failure.
     static func failure(for staging: FileImportStaging) -> FileProbeFailure? {
+        if let failure = staging.swapRejection {
+            return failure
+        }
         if let failure = staging.failureReason {
             return failure
         }
@@ -239,10 +243,12 @@ struct FileImportStagingView: View {
             if staging.phase2Running, model.archiveTranslationRunning {
                 FileImportNoticeCard(title: "", message: FileImportUICopy.phase2RunningNotice)
             }
-            if let noticeTitle = staging.noticeTitle, let noticeBody = staging.noticeBody {
+            if staging.swapRejection == nil,
+               let noticeTitle = staging.noticeTitle, let noticeBody = staging.noticeBody
+            {
                 FileImportNoticeCard(title: noticeTitle, message: noticeBody)
             }
-            if staging.noticeTitle == nil, let rejection = staging.swapRejection {
+            if let rejection = staging.swapRejection {
                 let copy = FileImportUICopy.failureCopy(for: rejection)
                 FileImportNoticeCard(title: copy.title, message: copy.body)
             }

@@ -15,7 +15,7 @@ extension FileImportUICopy {
         case .cancelling: "CANCELLING"
         case .finalizing: "SAVING"
         case .prompting: "TRANSCRIPTION STOPPED"
-        case .staged, .preflight, .done: "TRANSCRIBING"
+        case .staged, .preflight: "TRANSCRIBING"
         }
     }
 
@@ -62,7 +62,7 @@ extension FileImportUICopy {
                     + "has been saved yet, so the transcription will be discarded "
                     + "without a prompt."
             )
-        case .finalizing, .done:
+        case .finalizing:
             return (
                 "Saving the transcript",
                 "The transcript will open here as soon as saving finishes."
@@ -93,13 +93,8 @@ extension FileImportUICopy {
         case .prompting:
             let count = progress?.sentencesSaved ?? 0
             return (sentencesSavedText(count: count), "Keep or Discard")
-        case .finalizing, .done:
-            return (
-                sentencesSavedText(count: progress?.sentencesSaved),
-                "Quitting now keeps these sentences."
-            )
-        case .cancelling:
-            if let saved = progress?.sentencesSaved {
+        case .cancelling, .finalizing:
+            if let saved = progress?.sentencesSaved, saved > 0 {
                 return (
                     sentencesSavedText(count: saved),
                     "Quitting now keeps these sentences."
@@ -164,16 +159,19 @@ extension FileImportUICopy {
 
     /// The HUD's one-line import summary while a run is in flight: the
     /// state tag, the clamped percent when the bar is determinate, and
-    /// the saved count once harvesting starts. Nil outside the running
-    /// states, where the HUD keeps its live-session surfaces.
+    /// the saved count once harvesting starts. While staged the file is
+    /// ready to review, and in preflight it is being checked, so the HUD
+    /// keeps its import line instead of falling back to the live surfaces.
     static func hudSummary(
         jobState: FileImportJobState, progress: FileImportProgress?
     ) -> String? {
         switch jobState {
+        case .staged:
+            return "Audio file · ready to review"
+        case .preflight:
+            return "Checking the file"
         case .checkingOut, .preparing, .transcribing, .cancelling, .finalizing, .prompting:
             break
-        case .staged, .preflight, .done:
-            return nil
         }
         var parts = [runTag(for: jobState)]
         if !showsIndeterminate(jobState: jobState, progress: progress),
@@ -184,7 +182,7 @@ extension FileImportUICopy {
             ) * 100)
             parts.append("\(percent)%")
         }
-        if let saved = progress?.sentencesSaved {
+        if let saved = progress?.sentencesSaved, saved > 0 {
             parts.append(sentencesSavedText(count: saved))
         }
         return parts.joined(separator: " · ")
