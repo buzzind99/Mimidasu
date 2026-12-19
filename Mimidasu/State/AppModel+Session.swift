@@ -488,9 +488,12 @@ extension AppModel {
         let url = live[selected]
         modelURL = url
         // The machine owns the idle↔needsModel move; the warm-up runs either
-        // way — it is not gated on the phase.
+        // way — it is not gated on the phase. It is only scheduled here,
+        // never awaited: publication (and every caller parked on this
+        // pass — adopt, delete) must not wait out the multi-second load.
+        // The retained task still lets a checkout join it.
         reducePhase(.modelResolved(resolved: url != nil))
-        await sessionController.warmUpIfNeeded(modelURL: url)
+        sessionController.scheduleWarmUpIfNeeded(modelURL: url)
     }
 
     // MARK: - Selection
@@ -533,7 +536,8 @@ extension AppModel {
         selectModel(choice)
         // `selectModel` re-resolves in a tracked task; awaiting it here (one
         // extra pass, never overlapping `refreshModelAvailability`) means the
-        // new model is live (modelURL + warm-up) before we return.
+        // new model is published (`modelURL` updated) before we return; the
+        // warm-up is spawned by the refresh tail, not joined here.
         await modelSelectionRefresh?.value
     }
 

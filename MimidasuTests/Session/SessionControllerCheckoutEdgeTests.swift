@@ -88,6 +88,10 @@ struct SessionControllerCheckoutEdgeTests {
         let controller = makeController(log: log) { _, _ in
             ASREngineBuild(engine: crispEngine)
         }
+        var unavailable: [ASREngineError] = []
+        var resolvedFired = false
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        controller.onCheckoutResolved = { _, _ in resolvedFired = true }
 
         await #expect(throws: CancellationError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) {
@@ -95,8 +99,17 @@ struct SessionControllerCheckoutEdgeTests {
             }
         }
 
-        #expect(checkpoints.withLock { count in count } == 5, "the aborting checkpoint is the post-idle one")
+        // The checkpoint count pins WHICH checkpoint aborted (the fifth,
+        // post-idle one): without it, a post-prepare abort would satisfy
+        // every state assertion below.
+        #expect(checkpoints.withLock { count in count } == 5)
         #expect(library.openSessionCount == 1, "prepare ran before the aborting checkpoint")
+        #expect(
+            controller.warmedModelPath == modelFileURL.path,
+            "prepare landed, so the warmed path stays recorded"
+        )
+        #expect(!resolvedFired, "resolution fires only on delivery, after the final checkpoint")
+        #expect(unavailable.isEmpty, "an abort is not an engine failure")
         #expect(
             !crispEngineState(crispEngine) { current in current.finishing },
             "finishing is not latched when the checkpoint aborts"
@@ -140,6 +153,65 @@ struct SessionControllerCheckoutEdgeTests {
         // loads again (a third factory call) instead of trusting the path.
         await controller.warmUpIfNeeded(modelURL: modelFileURL)
         #expect(factoryCalls.withLock { count in count } == 3)
+    }
+
+    /// The checkout build is the swap point: building for a different
+    /// path closes the previously warmed engine even when the checkout
+    /// then aborts at the post-build checkpoint or its build fails, so
+    /// the warmed path is forgotten at the build and the next warm-up
+    /// for the old path reloads instead of trusting it.
+    @Test("a checkout build for another path clears the warmed path on abort and on failure")
+    func checkoutBuildForOtherPathClearsWarmedPath() async throws {
+        let log = CallLog()
+        let good = ScriptedASREngine(log: log)
+        let other = ScriptedASREngine(log: log)
+        let factoryCalls = Mutex(0)
+        let controller = makeController(log: log) { _, _ in
+            let call = factoryCalls.withLock { count in count += 1; return count }
+            log.record("factory")
+            if call == 4 {
+                return ASREngineBuild(failure: .createFailed("no session"))
+            }
+            return ASREngineBuild(engine: call == 2 ? other : good)
+        }
+        let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
+
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(controller.warmedModelPath == warmUpModelURL.path)
+
+        let abortCheckpoints = Mutex(0)
+        await #expect(throws: CancellationError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: otherURL) {
+                abortCheckpoints.withLock { count in count += 1; return count < 2 }
+            }
+        }
+        #expect(
+            controller.warmedModelPath == nil,
+            "the other-path build closed the warmed engine before the abort"
+        )
+
+        let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(reload != nil, "the forgotten path schedules a fresh load")
+        await reload?.value
+        #expect(factoryCalls.withLock { count in count } == 3, "the warmed path reloaded")
+        #expect(controller.warmedModelPath == warmUpModelURL.path)
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
+        }
+        let error = try #require(thrown)
+        guard case .createFailed = error else {
+            Issue.record("expected .createFailed, got \(error)")
+            return
+        }
+        #expect(
+            controller.warmedModelPath == nil,
+            "the failed other-path build warmed nothing"
+        )
+
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(factoryCalls.withLock { count in count } == 5, "the warmed path reloaded again")
+        #expect(controller.warmedModelPath == warmUpModelURL.path)
     }
 
     @Test("a checked-out engine's error callback reaches the controller channel")
@@ -189,6 +261,8 @@ struct SessionControllerCheckoutEdgeTests {
         let controller = makeController(log: log) { _, _ in
             ASREngineBuild(engine: crispEngine)
         }
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
         let thrown = await #expect(throws: ASREngineError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
         }
@@ -197,6 +271,11 @@ struct SessionControllerCheckoutEdgeTests {
             Issue.record("expected .createFailed, got \(error)")
             return
         }
+        #expect(unavailable == [error], "the idle timeout surfaces on the unavailable channel")
+        #expect(
+            controller.warmedModelPath == nil,
+            "the idle timeout clears the recorded warmed path"
+        )
 
         library.transcribeHoldSemaphore?.signal()
         library.transcribeHoldSemaphore = nil
@@ -224,7 +303,7 @@ struct SessionControllerCheckoutEdgeTests {
     }
 
     @Test("a default-constructed controller resolves its engine through the factory default")
-    func defaultControllerCheckoutUsesFactoryDefault() async throws {
+    func defaultControllerCheckoutUsesFactoryDefault() async {
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue()
         )

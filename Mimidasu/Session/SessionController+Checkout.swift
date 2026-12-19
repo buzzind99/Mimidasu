@@ -16,19 +16,44 @@ extension SessionController {
     /// second opener reuses the already-open session.
     ///
     /// `warmedModelPath` is recorded only on prepare success (in the task's
-    /// completion hop, before the task completes, so joiners observe it)
-    /// and cleared again for the path on failure.
+    /// completion hop, before the task completes, so joiners observe it).
+    /// Any failure clears it unconditionally, whichever path was recorded:
+    /// a failed swap to a new path closes the previously warmed engine, so
+    /// the old path must not be trusted (or short-circuited) afterwards.
+    /// Repeat calls with the warmed path are no-ops.
     func warmUpIfNeeded(modelURL: URL?) async {
-        guard warmUpEnabled(), let url = modelURL else { return }
+        guard let task = scheduleWarmUpIfNeeded(modelURL: modelURL) else { return }
+        await task.value
+    }
+
+    /// Claims the warm-up task slot and spawns the background load without
+    /// awaiting it: returns as soon as the task is retained, so a caller
+    /// that only publishes state (the model-refresh tail) never parks on
+    /// the multi-second load. The retained task still lets a later caller
+    /// — `warmUpIfNeeded` or a checkout — join it, and the task clears its
+    /// own retained slot on completion while its token is current.
+    /// Returns nil when no load was spawned: warm-up disabled, no URL, a
+    /// checkout owns the factory engine, or the path is already warmed
+    /// with no load queued.
+    @discardableResult
+    func scheduleWarmUpIfNeeded(modelURL: URL?) -> Task<Void, Never>? {
+        guard warmUpEnabled(), let url = modelURL else { return nil }
         if checkoutInProgress {
             sessionDebugLog("[warmup] skipped: a checkout owns the factory engine")
-            return
+            return nil
         }
-        // Claim the task slot in this call's first synchronous turn, before
-        // any suspension: a checkout arriving while this call is suspended
-        // on its predecessor still sees (and joins) this task, so the load
-        // below can never run beside a checkout build for another path.
-        // The predecessor join happens inside the task instead.
+        // Already warmed and nothing queued: a repeat call is a no-op
+        // here in the synchronous entry, instead of spawning a task whose
+        // first act is to notice. A queued task falls through — its
+        // predecessor semantics (join, then re-check) still apply.
+        if warmUpTask == nil, warmedModelPath == url.path {
+            return nil
+        }
+        // Claim the task slot in this synchronous turn, before any
+        // suspension: a checkout arriving while the spawned task is
+        // suspended on its predecessor still sees (and joins) this task,
+        // so the load below can never run beside a checkout build for
+        // another path. The predecessor join happens inside the task.
         let predecessor = warmUpTask
         let token = UUID()
         let makeEngine = makeEngine
@@ -39,29 +64,44 @@ extension SessionController {
             }
             let alreadyWarmed = await MainActor.run { self.warmedModelPath == url.path }
             if alreadyWarmed {
+                await MainActor.run { self.clearWarmUpTaskIfCurrent(token) }
                 return
             }
             sessionDebugLog("[warmup] preparing ASR engine in background")
-            let prepared: Bool = {
-                guard let engine = makeEngine(url, false).engine else { return false }
-                do {
-                    try engine.prepare()
-                    return true
-                } catch {
-                    return false
-                }
-            }()
-            await MainActor.run {
-                if prepared {
-                    self.warmedModelPath = url.path
-                } else if self.warmedModelPath == url.path {
+            let build = makeEngine(url, false)
+            guard let engine = build.engine else {
+                sessionDebugLog(
+                    "[warmup] no engine built: "
+                        + "\(build.failure?.localizedDescription ?? "unknown failure")"
+                )
+                await MainActor.run {
                     self.warmedModelPath = nil
+                    self.clearWarmUpTaskIfCurrent(token)
+                }
+                return
+            }
+            do {
+                try engine.prepare()
+                await MainActor.run {
+                    self.warmedModelPath = url.path
+                    self.clearWarmUpTaskIfCurrent(token)
+                }
+            } catch {
+                sessionDebugLog("[warmup] prepare failed: \(error.localizedDescription)")
+                await MainActor.run {
+                    self.warmedModelPath = nil
+                    self.clearWarmUpTaskIfCurrent(token)
                 }
             }
         }
         warmUpTask = task
         warmUpTaskToken = token
-        await task.value
+        return task
+    }
+
+    /// Clears the retained warm-up slot when `token` still names it: a
+    /// task finishing late must never drop a successor's task.
+    private func clearWarmUpTaskIfCurrent(_ token: UUID) {
         if warmUpTaskToken == token {
             warmUpTask = nil
             warmUpTaskToken = nil
