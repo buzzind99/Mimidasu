@@ -29,6 +29,16 @@ struct ASREngineErrorTests {
             summary: "createFailed includes the detail",
             error: .createFailed("crispasr_session_open_explicit failed (backend parakeet)"),
             expected: "Failed to create ASR recognizer: crispasr_session_open_explicit failed (backend parakeet)"
+        ),
+        Row(
+            summary: "engineClosed names the closed latch",
+            error: .engineClosed,
+            expected: "ASR engine is closed and cannot be reopened."
+        ),
+        Row(
+            summary: "vadUnavailable includes the detail",
+            error: .vadUnavailable("VAD model could not be loaded (-3)"),
+            expected: "Voice activity detection unavailable: VAD model could not be loaded (-3)"
         )
     ])
     func descriptions(row: Row) {
@@ -50,6 +60,16 @@ struct ASREngineErrorTests {
             summary: "createFailed reads as a failed start",
             error: .createFailed("crispasr_session_open_explicit failed (backend parakeet)"),
             expected: "ASR runtime failed to start"
+        ),
+        Row(
+            summary: "engineClosed reads as a closed engine",
+            error: .engineClosed,
+            expected: "ASR engine closed"
+        ),
+        Row(
+            summary: "vadUnavailable reads without the captured detail",
+            error: .vadUnavailable("VAD model could not be loaded (-3)"),
+            expected: "Voice activity detection unavailable"
         )
     ])
     func shortDescriptions(row: Row) {

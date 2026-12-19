@@ -373,4 +373,58 @@ struct ASREngineFactoryTests {
             "the fresh engine closed cleanly, but the poisoned runtime must not be shut down"
         )
     }
+
+    @Test("latchRetiredWithoutClose retires the cache without closing the warm engine")
+    func latchRetiredWithoutCloseSkipsClose() throws {
+        defer { ASREngineFactory.rearmWarmCacheForTesting() }
+        let library = FakeCrispASRLibrary()
+        let tmp = try TemporaryDirectory(prefix: "mimidasu-factory-latch")
+        let modelURL = try tmp.write(Data("gguf".utf8), named: "latched.gguf")
+        let engine = try CrispASREngine(modelPath: modelURL, library: library)
+        try engine.prepare()
+
+        #expect(
+            ASREngineFactory.makeEngine(
+                modelURL: modelURL,
+                allowMock: false,
+                makeNative: { _ in engine }
+            ).engine != nil,
+            "the prepared engine is installed as the warm engine"
+        )
+
+        ASREngineFactory.latchRetiredWithoutClose()
+
+        #expect(library.closeSessionCount == 0, "the latch never closes the abandoned engine")
+        let after = ASREngineFactory.makeEngine(
+            modelURL: uniqueModelURL(),
+            allowMock: false,
+            makeNative: { url in try CrispASREngine(modelPath: url, library: library) }
+        )
+        #expect(after.engine == nil && after.failure == nil, "a retired factory hands out nothing")
+    }
+
+    @Test("retireWarmEngine runs the runtime shutdown by default after a clean close")
+    func retireWarmEngineRunsDefaultShutdown() throws {
+        defer { ASREngineFactory.rearmWarmCacheForTesting() }
+        let library = FakeCrispASRLibrary()
+        let tmp = try TemporaryDirectory(prefix: "mimidasu-factory-shutdown")
+        let modelURL = try tmp.write(Data("gguf".utf8), named: "shutdown.gguf")
+        let engine = try CrispASREngine(modelPath: modelURL, library: library)
+        try engine.prepare()
+
+        #expect(
+            ASREngineFactory.makeEngine(
+                modelURL: modelURL,
+                allowMock: false,
+                makeNative: { _ in engine }
+            ).engine != nil,
+            "the prepared engine is installed as the warm engine"
+        )
+
+        // No injected shutdown: the default branch opens the real library
+        // (no-op when it cannot be loaded) and runs its shutdown.
+        ASREngineFactory.retireWarmEngine()
+
+        #expect(library.closeSessionCount == 1, "the clean close released the fake session")
+    }
 }

@@ -9,6 +9,13 @@ struct CrispASRVADParameters {
     let padMS: Int
 }
 
+/// One decoded segment with its timing in centiseconds.
+struct DecodedSegment: Equatable, Sendable {
+    let text: String
+    let t0cs: Int32
+    let t1cs: Int32
+}
+
 /// The library surface `CrispASREngine` drives. Exposed as a protocol so
 /// tests can inject a scripted fake without dlopen — the real class keeps
 /// the process-global dlopen cache behind `open()`, which stays the engine
@@ -22,6 +29,15 @@ protocol CrispASRLibraryAPI: AnyObject {
     func transcribeText(
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> String?
+    /// Decodes `pcm` like `transcribeText`, but returns each result segment
+    /// with its timing in centiseconds. Nil when the C call failed or the
+    /// segment-timing symbols are unbound — a failed decode is never
+    /// conflated with a successful decode that produced zero segments.
+    /// Segment text is copied verbatim (unsanitized); sanitizing is the
+    /// engine's job, matching the `transcribeText` path.
+    func transcribeSegments(
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+    ) -> [DecodedSegment]?
     func vadSlices(
         modelPath: String,
         pcm: borrowing Span<Float>,
@@ -29,8 +45,8 @@ protocol CrispASRLibraryAPI: AnyObject {
     ) -> (count: Int32, spans: UnsafeMutablePointer<Float>?)?
     func vadFree(_ spans: UnsafeMutablePointer<Float>?)
     /// Detects the CrispASR backend name from a GGUF's `general.architecture`
-    /// header. Nil when the runtime lacks the symbol or the file can't be
-    /// parsed — callers fall back to a known-good backend name.
+    /// header. Nil when the file can't be parsed — callers fall back to a
+    /// known-good backend name.
     func detectBackend(modelPath: String) -> String?
     /// Frees the runtime's process-cached models (FireRedVAD) at quit.
     /// Default no-op: runtimes without the symbol degrade to OS reclaim.
@@ -38,6 +54,12 @@ protocol CrispASRLibraryAPI: AnyObject {
 }
 
 extension CrispASRLibraryAPI {
+    func transcribeSegments(
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+    ) -> [DecodedSegment]? {
+        nil
+    }
+
     func detectBackend(modelPath: String) -> String? {
         nil
     }
@@ -63,6 +85,9 @@ final class CrispASRLibrary {
     ) -> OpaquePointer?
     private typealias FnResultNSegments = @convention(c) (OpaquePointer?) -> Int32
     private typealias FnResultSegmentText = @convention(c) (OpaquePointer?, Int32) -> UnsafePointer<CChar>?
+    /// `crispasr_session_result_segment_t0` / `_t1`: segment start/end in
+    /// centiseconds (the header's `int64_t` return; negative = unavailable).
+    private typealias FnResultSegmentTime = @convention(c) (OpaquePointer?, Int32) -> Int64
     private typealias FnResultFree = @convention(c) (OpaquePointer?) -> Void
     /// `crispasr_vad_slices`: returns the slice count (≥ 0), or negative on
     /// error (-1 bad args, -2 alloc failed, -3 model could not be loaded).
@@ -99,10 +124,12 @@ final class CrispASRLibrary {
     private var fnTranscribeLang: FnTranscribeLang!
     private var fnResultNSegments: FnResultNSegments!
     private var fnResultSegmentText: FnResultSegmentText!
+    private var fnResultSegmentT0: FnResultSegmentTime?
+    private var fnResultSegmentT1: FnResultSegmentTime?
     private var fnResultFree: FnResultFree!
     private var fnVadSlices: FnVadSlices?
     private var fnVadFree: FnVadFree?
-    private var fnDetectBackend: FnDetectBackend?
+    private var fnDetectBackend: FnDetectBackend!
     private var fnShutdown: FnShutdown?
     /// Buffer for `crispasr_detect_backend_from_gguf` output — backend names
     /// ("whisper", "parakeet", "qwen3", …) are far below 64 bytes.
@@ -217,6 +244,55 @@ final class CrispASRLibrary {
         return text
     }
 
+    /// Decodes `pcm` on the session and returns per-segment text with
+    /// centisecond timings (untrimmed text), or nil when the C call failed
+    /// or the timing symbols are unbound. Inputs shorter than the encoder
+    /// floor are zero-padded first, mirroring the engine's `decode()`.
+    func transcribeSegments(
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+    ) -> [DecodedSegment]? {
+        let floor = CrispASREngine.minDecodeSamples
+        guard pcm.count < floor else {
+            return harvestSegments(session: session, pcm: pcm, languageCode: languageCode)
+        }
+        var padded = pcm.withUnsafeBufferPointer { buffer in Array(buffer) }
+        padded.append(contentsOf: [Float](repeating: 0, count: floor - padded.count))
+        return padded.withUnsafeBufferPointer { buffer in
+            harvestSegments(
+                session: session, pcm: Span(_unsafeElements: buffer), languageCode: languageCode
+            )
+        }
+    }
+
+    /// One `transcribe_lang` pass harvested into segments. The timing
+    /// bindings are checked before the C call runs, so a runtime without
+    /// them fails without spending a decode; the result is freed on every
+    /// exit and each segment's text is copied out before that free.
+    private func harvestSegments(
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+    ) -> [DecodedSegment]? {
+        guard let fnResultSegmentT0, let fnResultSegmentT1 else { return nil }
+        let result = pcm.withUnsafeBufferPointer { buf -> OpaquePointer? in
+            languageCode.withCString { lang in
+                fnTranscribeLang(session, buf.baseAddress, Int32(buf.count), lang)
+            }
+        }
+        guard let result else { return nil }
+        defer { fnResultFree(result) }
+        let n = fnResultNSegments(result)
+        var segments: [DecodedSegment] = []
+        segments.reserveCapacity(max(0, Int(n)))
+        for i in 0 ..< max(0, n) {
+            let text = fnResultSegmentText(result, i).map { segment in String(cString: segment) } ?? ""
+            segments.append(DecodedSegment(
+                text: text,
+                t0cs: Int32(clamping: fnResultSegmentT0(result, i)),
+                t1cs: Int32(clamping: fnResultSegmentT1(result, i))
+            ))
+        }
+        return segments
+    }
+
     /// Runs `crispasr_vad_slices` over `pcm`; returns the slice count and the
     /// malloc'd span pairs (free with `vadFree`), or nil on C failure.
     func vadSlices(
@@ -250,7 +326,6 @@ final class CrispASRLibrary {
     }
 
     func detectBackend(modelPath: String) -> String? {
-        guard let fnDetectBackend else { return nil }
         let pathStorage = modelPath.utf8CString
         var name = [CChar](repeating: 0, count: Self.detectBackendBufferCap)
         let rc = pathStorage.withUnsafeBufferPointer { path in
@@ -289,12 +364,17 @@ final class CrispASRLibrary {
         fnResultNSegments = fn("crispasr_session_result_n_segments", FnResultNSegments.self)
         fnResultSegmentText = fn("crispasr_session_result_segment_text", FnResultSegmentText.self)
         fnResultFree = fn("crispasr_session_result_free", FnResultFree.self)
+        // Optional: a runtime without segment timings cannot harvest
+        // per-segment results; `transcribeSegments` then fails cleanly
+        // instead of launching without them.
+        fnResultSegmentT0 = fn("crispasr_session_result_segment_t0", FnResultSegmentTime.self)
+        fnResultSegmentT1 = fn("crispasr_session_result_segment_t1", FnResultSegmentTime.self)
         // Optional: a runtime older than the VAD dispatcher degrades to
         // cap-only finalization instead of failing to launch.
         fnVadSlices = fn("crispasr_vad_slices", FnVadSlices.self)
         fnVadFree = fn("crispasr_vad_free", FnVadFree.self)
-        // Optional: absent on pre-detection runtimes; the engine then opens
-        // the session with its fallback backend name.
+        // Required: backend detection decides the session backend, and a
+        // runtime without it is refused below rather than guessed at.
         fnDetectBackend = fn("crispasr_detect_backend_from_gguf", FnDetectBackend.self)
         // Optional: quit-time release of process-cached models. Prefer the
         // C ABI name; fall back to the C++-mangled `crispasr_vad_free_cache()`
@@ -304,7 +384,7 @@ final class CrispASRLibrary {
 
         guard fnSetGpuBackend != nil, fnOpenExplicit != nil, fnSessionClose != nil,
               fnTranscribeLang != nil, fnResultNSegments != nil, fnResultSegmentText != nil,
-              fnResultFree != nil
+              fnResultFree != nil, fnDetectBackend != nil
         else {
             preconditionFailure("libcrispasr: missing required symbols")
         }

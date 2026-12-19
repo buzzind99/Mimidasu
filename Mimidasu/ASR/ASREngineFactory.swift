@@ -156,7 +156,7 @@ enum ASREngineFactory {
     /// — after the session teardown has drained — so the runtime's contexts
     /// are released before process exit instead of being reported alive at
     /// Metal device teardown. No-op when nothing is cached; closing an engine
-    /// that never prepared only flips its finishing flag (no open session).
+    /// that never prepared only flips its finishing/closed flags (no open session).
     ///
     /// The runtime's optional shutdown is called as well, freeing whichever
     /// process-cached VAD models it exposes — not the FireRedVAD model, whose
@@ -198,6 +198,21 @@ enum ASREngineFactory {
             } else {
                 (try? CrispASRLibrary.open())?.shutdown()
             }
+        }
+    }
+
+    /// Latches retirement without closing the warm engine: the cache refs
+    /// are dropped and the runtime is poisoned, but `close()` never runs —
+    /// a caller that cannot drain first (work may still be inside a C call
+    /// in the runtime) must never free underneath it. The abandoned engine
+    /// and its session leak to process exit, where the OS reclaims them.
+    /// Like `retireWarmEngine`, the latch holds for the rest of the process.
+    static func latchRetiredWithoutClose() {
+        warm.withLock { state in
+            state.retired = true
+            runtimePoisoned.withLock { poisoned in poisoned = true }
+            state.engine = nil
+            state.path = nil
         }
     }
 

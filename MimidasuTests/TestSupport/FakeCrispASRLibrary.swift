@@ -26,6 +26,11 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
         case spans([(start: Float, end: Float)])
         case speechless
         case failure(Int32)
+        /// A failure code returned together with an allocated span buffer
+        /// (the buffer is the caller's to free even on the error path).
+        case failureWithSpans(Int32)
+        /// A positive count with no span buffer behind it.
+        case spansWithoutData(Int32)
         /// The dispatcher ABI is unavailable — `vadSlices` returns nil.
         case unavailable
     }
@@ -41,6 +46,11 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
     var vadModelPathValue: String? = "/tmp/fake-firered-vad.gguf"
     var vadReplies: [VADReply] = [.speechless]
     var transcribeReplies: [String?] = [""]
+    /// Ordered `transcribeSegments` replies; the last repeats. An empty
+    /// array falls back to mapping `transcribeReplies` strings to a single
+    /// zero-timed segment (nil string → nil result), so suites scripting
+    /// only `transcribeText` keep working unchanged.
+    var transcribeSegmentReplies: [[DecodedSegment]?] = []
     var recordTranscribePcm = true
     /// Return value for `openSession` — nil fails the engine's `prepare`.
     var openSessionResult: OpaquePointer? = OpaquePointer(bitPattern: 0x1A55_1E55)
@@ -70,14 +80,16 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
     private(set) var vadEntered = false
     private(set) var transcribeCalls: [TranscribeCall] = []
     private(set) var transcribeEntered = false
+    private(set) var transcribeSegmentCalls: [TranscribeCall] = []
     private(set) var vadFreeCount = 0
     private(set) var gpuBackends: [String] = []
     private(set) var openSessionCount = 0
     private(set) var openSessionBackends: [String] = []
     private(set) var closeSessionCount = 0
-    /// Set when `closeSession` ran while a `transcribeText` call was still
-    /// inside the fake — the use-after-free shape the teardown drain must
-    /// never produce (a plain call count cannot distinguish it).
+    /// Set when `closeSession` ran while a `transcribeText` /
+    /// `transcribeSegments` call was still inside the fake — the
+    /// use-after-free shape the teardown drain must never produce (a plain
+    /// call count cannot distinguish it).
     private(set) var freedUnderTranscribe = false
     private var transcribeInside = false
 
@@ -127,6 +139,36 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
         return transcribeReplies[index]
     }
 
+    func transcribeSegments(
+        session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
+    ) -> [DecodedSegment]? {
+        let pcmCopy = pcm.withUnsafeBufferPointer { buffer in Array(buffer) }
+        // The shared inside flag is what `closeSession` watches, so a free
+        // under a segment decode trips `freedUnderTranscribe` exactly like
+        // a free under `transcribeText` does.
+        lock.withLock { transcribeInside = true }
+        defer { lock.withLock { transcribeInside = false } }
+        if let hold = transcribeHoldSemaphore {
+            lock.withLock { transcribeEntered = true }
+            hold.wait()
+        }
+        lock.withLock {
+            transcribeSegmentCalls.append(TranscribeCall(
+                pcmCount: pcmCopy.count,
+                pcm: recordTranscribePcm ? pcmCopy : [],
+                languageCode: languageCode
+            ))
+        }
+        let segmentIndex = transcribeSegmentCalls.count - 1
+        if !transcribeSegmentReplies.isEmpty {
+            let index = min(segmentIndex, transcribeSegmentReplies.count - 1)
+            return transcribeSegmentReplies[index]
+        }
+        let index = min(segmentIndex, transcribeReplies.count - 1)
+        guard let text = transcribeReplies[index] else { return nil }
+        return [DecodedSegment(text: text, t0cs: 0, t1cs: 0)]
+    }
+
     func vadSlices(
         modelPath: String,
         pcm: borrowing Span<Float>,
@@ -143,6 +185,13 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
             return nil
         case let .failure(code):
             return (code, nil)
+        case let .failureWithSpans(code):
+            let spans = UnsafeMutablePointer<Float>.allocate(capacity: 2)
+            spans[0] = 0
+            spans[1] = 1
+            return (code, spans)
+        case let .spansWithoutData(count):
+            return (count, nil)
         case .speechless:
             return (0, nil)
         case let .spans(pairs):

@@ -179,6 +179,11 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     nonisolated(unsafe) static let nonSpeechTag =
         #/(?:<\|?|</|/)(?:sil|noise|music|bar|unk|laugh|breath)\|?>?/#.ignoresCase()
 
+    /// Whitespace runs collapsed to one space by `sanitizeDecodeText`.
+    /// Hoisted like `nonSpeechTag`: `Regex` is a value type with `let`
+    /// internals, safe to share across threads.
+    nonisolated(unsafe) static let whitespaceRun = #/\s+/#
+
     /// Removes non-speech tags from a decode result, collapses whitespace,
     /// and joins the ASR's space-separated CJK tokens; "" when nothing spoken
     /// remains.
@@ -186,7 +191,7 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         droppingInterCJKWhitespace(
             raw
                 .replacing(nonSpeechTag, with: " ")
-                .replacing(#/\s+/#, with: " ")
+                .replacing(whitespaceRun, with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
@@ -287,7 +292,16 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         var processedCount = 0
         var decodeInFlight = false
         var vadInFlight = false
+        /// Span decodes currently inside a C call (`decodeSpan`). A counter,
+        /// not a flag: any number of span decodes (plus the streaming decode)
+        /// may overlap, and one completion must never clear another's
+        /// in-flight marker. Counted into `awaitIdleJobs` so `close()` can
+        /// never free the session under a running span decode.
+        var spanInFlight = 0
         var finishing = false
+        /// Latched at `close()` entry, in the same lock scope as `finishing`.
+        /// Never reset anywhere — a closed engine never reopens a session.
+        var closed = false
         var inbox: [ASREvent] = []
         var consecutiveDecodeFailures = 0
 
@@ -330,11 +344,17 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         }
 
         /// Zeroes every per-stream field for a fresh stream, preserving the
-        /// open C session, the VAD model path, and the unavailable-VAD
-        /// report latch. The utterance generation advances (rather than
-        /// restarting) so a job snapshot from a previous stream can never
-        /// match this one.
+        /// open C session, the VAD model path, the unavailable-VAD report
+        /// latch, and the closed latch. The utterance generation advances
+        /// (rather than restarting) so a job snapshot from a previous stream
+        /// can never match this one. A span decode still in flight at this
+        /// point is a programming error: the counter is deliberately not
+        /// cleared here, because dropping it would blind `awaitIdleJobs`
+        /// to a C call still running on the session.
         mutating func resetForStream() {
+            if spanInFlight != 0 {
+                preconditionFailure("resetForStream while a span decode is in flight")
+            }
             totalSamples = 0
             window = []
             utterance = []
@@ -394,10 +414,18 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         let failure: ASREngineError? = prepareMutex.withLock { _ in
             // Warm restart: the C session from a previous run is still open —
             // reuse it and skip the multi-second GGUF load + Metal compile.
-            let alreadyOpen = state.withLock { current in current.session != nil }
+            // Read both flags in one snapshot: warm reuse of a still-open
+            // session stays legal, but a closed engine whose session was
+            // released (or leaked) must never open a new one.
+            let (alreadyOpen, closed) = state.withLock { current -> (Bool, Bool) in
+                (current.session != nil, current.closed)
+            }
             if alreadyOpen {
                 debugLog("[asr] prepare: reusing warm session (model already loaded)")
                 return nil
+            }
+            if closed {
+                return ASREngineError.engineClosed
             }
             // TLS-backed GPU preference: must be set on the same thread that
             // opens the session (prepare runs once, before any decode starts).

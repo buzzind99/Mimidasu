@@ -313,6 +313,118 @@ extension CrispASREngine {
         }
     }
 
+    /// One `transcribeSegments` pass over `pcm`, zero-padded first when
+    /// shorter than the encoder floor (as `decode` does). Nil on library
+    /// failure.
+    private func decodeSegments(
+        pcm: [Float], session: OpaquePointer?, languageCode: String
+    ) -> [DecodedSegment]? {
+        var pcm = pcm
+        if pcm.count < Self.minDecodeSamples {
+            pcm.append(contentsOf: [Float](repeating: 0, count: Self.minDecodeSamples - pcm.count))
+        }
+        return pcm.withUnsafeBufferPointer { buf in
+            lib.transcribeSegments(
+                session: session, pcm: Span(_unsafeElements: buf),
+                languageCode: languageCode
+            )
+        }
+    }
+
+    /// Decodes one span of PCM on the open session and returns its segments
+    /// with centisecond timings, text sanitized exactly like a streaming
+    /// decode (segments that sanitize to empty are kept; the caller decides
+    /// what counts as speech). Value-returning only: the streaming inbox
+    /// and utterance state are untouched, and no work is scheduled from
+    /// here.
+    ///
+    /// Entry is atomic under one state-lock scope — closed check, session
+    /// snapshot, and the `spanInFlight` increment cannot interleave with
+    /// `close()`'s latch (the same lock), so the session can never be freed
+    /// under this call: `close()` drains the counter before freeing.
+    /// `finishing` is deliberately not checked — a caller that latched it
+    /// for exclusive session use still decodes spans through here. Throws
+    /// `.engineClosed` on a closed engine and `.createFailed` when no
+    /// session is open or the C call fails, so a failed decode is never
+    /// read as a zero-segment (no-speech) result.
+    func decodeSpan(
+        pcm: [Float], languageCode: String
+    ) throws(ASREngineError) -> [DecodedSegment] {
+        enum Entry {
+            case open(OpaquePointer)
+            case closed
+            case noSession
+        }
+        let entry = state.withLock { current -> Entry in
+            if current.closed {
+                return .closed
+            }
+            guard let session = current.session else { return .noSession }
+            current.spanInFlight += 1
+            return .open(session)
+        }
+        let sessionHandle: OpaquePointer
+        switch entry {
+        case .closed:
+            throw ASREngineError.engineClosed
+        case .noSession:
+            throw ASREngineError.createFailed("ASR session is not open")
+        case let .open(handle):
+            sessionHandle = handle
+        }
+        defer {
+            state.withLock { current in current.spanInFlight -= 1 }
+            // Signal after the decrement — see runVADJob.
+            jobFinished.signal()
+        }
+        guard let segments = decodeSegments(
+            pcm: pcm, session: sessionHandle, languageCode: languageCode
+        ) else {
+            throw ASREngineError.createFailed("crispasr transcribe failed for span decode")
+        }
+        return segments.map { segment in
+            DecodedSegment(
+                text: Self.sanitizeDecodeText(segment.text),
+                t0cs: segment.t0cs, t1cs: segment.t1cs
+            )
+        }
+    }
+
+    /// Runs VAD over `pcm` with the engine's live tuning and returns the
+    /// speech spans as `[start_s, end_s]` seconds relative to `pcm` — the
+    /// float pairs `runVADJob` consumes, in seconds (not centiseconds).
+    /// Throws `.vadUnavailable` when the VAD model or dispatcher is
+    /// unavailable or the runtime reports an error code, so callers can
+    /// degrade explicitly instead of reading a failure as "no speech".
+    func vadSpans(pcm: [Float]) throws(ASREngineError) -> [(startS: Double, endS: Double)] {
+        guard let modelPath = state.withLock({ current in current.vadModelPath }) else {
+            throw ASREngineError.vadUnavailable("VAD model is not available")
+        }
+        guard let result = runVADPass(pcm: pcm, modelPath: modelPath) else {
+            throw ASREngineError.vadUnavailable("VAD dispatcher is unavailable")
+        }
+        guard result.count >= 0 else {
+            if let spansPtr = result.spans {
+                lib.vadFree(spansPtr)
+            }
+            throw ASREngineError.vadUnavailable("crispasr_vad_slices failed (\(result.count))")
+        }
+        defer { lib.vadFree(result.spans) }
+        guard result.count > 0 else { return [] }
+        guard let spansPtr = result.spans else {
+            throw ASREngineError.vadUnavailable("VAD returned \(result.count) spans without data")
+        }
+        var spans: [(startS: Double, endS: Double)] = []
+        spans.reserveCapacity(Int(result.count))
+        for index in 0 ..< Int(result.count) {
+            spans.append((
+                startS: Double(spansPtr[2 * index]),
+                endS: Double(spansPtr[2 * index + 1])
+            ))
+        }
+        return spans
+    }
+
     /// Logs a decode/VAD failure message; `notify` forwards it to the
     /// `onEngineError` consumer.
     private func reportEngineError(_ message: String, notify: Bool) {

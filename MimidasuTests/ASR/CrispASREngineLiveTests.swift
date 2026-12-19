@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 @testable import Mimidasu
 import Testing
@@ -42,6 +43,35 @@ struct CrispASREngineLiveTests {
         }
     }
 
+    /// The first seconds of the checkout's Japanese test clip (16 kHz mono)
+    /// when present; nil when the clip or a decodable buffer is unavailable,
+    /// so callers can fall back to synthesized audio.
+    private func jaTestSpeechPcm(maxSeconds: Double = 3) throws -> [Float]? {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = root.appendingPathComponent(
+            "build/asr-bench/crispasr-0850/tools/kaggle/whisper-ja-760M-convert/ja_test.wav"
+        )
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let file = try AVAudioFile(forReading: url)
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: file.fileFormat.sampleRate,
+            channels: 1, interleaved: false
+        ) else { return nil }
+        let frames = AVAudioFrameCount(
+            min(Double(file.length), maxSeconds * file.fileFormat.sampleRate)
+        )
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)
+        else { return nil }
+        try file.read(into: buffer, frameCount: frames)
+        guard let channelData = buffer.floatChannelData else { return nil }
+        return (0 ..< Int(buffer.frameLength)).map { frame in channelData[0][frame] }
+    }
+
     // MARK: - Library binding
 
     @Test("the real library binds the C symbols and resolves the VAD model when present")
@@ -52,6 +82,31 @@ struct CrispASREngineLiveTests {
         if let vadPath = library.vadModelPath {
             #expect(FileManager.default.fileExists(atPath: vadPath))
         }
+    }
+
+    @Test("the real library shutdown runs")
+    func libraryShutdownRuns() throws {
+        let library = try CrispASRLibrary.open()
+
+        library.shutdown()
+    }
+
+    @Test("the environment VAD model override resolves when the named file exists")
+    func vadModelPathEnvOverride() throws {
+        let library = try CrispASRLibrary.open()
+        guard library.hasVADSymbols else {
+            try Test.cancel("VAD dispatcher symbols are unavailable")
+        }
+        let probeURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-vad-env-\(UUID().uuidString).gguf")
+        _ = FileManager.default.createFile(atPath: probeURL.path, contents: Data("vad".utf8))
+        defer {
+            try? FileManager.default.removeItem(at: probeURL)
+            unsetenv("MIMIDASU_VAD_MODEL")
+        }
+        setenv("MIMIDASU_VAD_MODEL", probeURL.path, 1)
+
+        #expect(library.vadModelPath == probeURL.path)
     }
 
     @Test("vadSlices round-trips the ABI on the real VAD model")
@@ -111,6 +166,32 @@ struct CrispASREngineLiveTests {
         }
 
         #expect(text != nil, "the FFI call must round-trip; empty text is a valid result")
+    }
+
+    @Test("decodeSpan harvests real segments with centisecond timings")
+    func decodeSpanHarvestsSegments() throws {
+        let engine = try makePreparedEngine()
+        defer { engine.close() }
+
+        // Real speech when the test clip is present; synthesized bursts
+        // otherwise. Both spans must harvest with ordered timings.
+        let clipPcm = try jaTestSpeechPcm()
+        let pcm = clipPcm ?? speechCycles(samples: 3 * CrispASREngine.sampleRate)
+        let segments = try engine.decodeSpan(pcm: pcm, languageCode: "ja")
+        for segment in segments {
+            #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+        }
+        if clipPcm != nil {
+            #expect(!segments.isEmpty, "real speech harvests at least one segment")
+        }
+        #expect(engine.poll() == nil, "span decodes never post streaming events")
+
+        // A sub-floor span exercises the zero-padding harvest path.
+        let short = Array(pcm.prefix(CrispASREngine.sampleRate))
+        let shortSegments = try engine.decodeSpan(pcm: short, languageCode: "ja")
+        for segment in shortSegments {
+            #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+        }
     }
 
     // MARK: - End-to-end

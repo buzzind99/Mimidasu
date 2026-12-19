@@ -34,6 +34,12 @@ enum ASREngineError: LocalizedError, Equatable, Sendable {
     case runtimeNotFound(String)
     case modelNotFound(String)
     case createFailed(String)
+    /// The engine was closed (its C session released or leaked); a closed
+    /// native engine never reopens, so `prepare` on it always fails.
+    case engineClosed
+    /// Voice-activity analysis could not run (dispatcher unavailable, the
+    /// VAD model missing, or the runtime reporting an error code).
+    case vadUnavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -43,6 +49,10 @@ enum ASREngineError: LocalizedError, Equatable, Sendable {
             "ASR model not found at \(path)."
         case let .createFailed(detail):
             "Failed to create ASR recognizer: \(detail)"
+        case .engineClosed:
+            "ASR engine is closed and cannot be reopened."
+        case let .vadUnavailable(detail):
+            "Voice activity detection unavailable: \(detail)"
         }
     }
 
@@ -57,6 +67,10 @@ enum ASREngineError: LocalizedError, Equatable, Sendable {
             "ASR model missing"
         case .createFailed:
             "ASR runtime failed to start"
+        case .engineClosed:
+            "ASR engine closed"
+        case .vadUnavailable:
+            "Voice activity detection unavailable"
         }
     }
 }

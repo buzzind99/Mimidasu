@@ -21,12 +21,12 @@ extension CrispASREngine {
         }
     }
 
-    /// Waits (bounded) for in-flight decode/VAD jobs to finish. Returns true
-    /// when the engine was idle (or became idle within `timeout`); false when
-    /// a job was still in flight at the deadline — that job may still be
-    /// running a C call in the runtime (a decode also holds a snapshot of
-    /// the session handle past the state mutex), so callers must then
-    /// neither decode on the session again nor free it.
+    /// Waits (bounded) for in-flight decode/VAD jobs and span decodes to
+    /// finish. Returns true when the engine was idle (or became idle within
+    /// `timeout`); false when work was still in flight at the deadline —
+    /// that work may still be running a C call in the runtime (a decode
+    /// also holds a snapshot of the session handle past the state mutex),
+    /// so callers must then neither decode on the session again nor free it.
     ///
     /// The deadline caps the TOTAL wait: each semaphore wait is at most
     /// the remaining budget, so a hung decode/VAD call (its flag never
@@ -38,11 +38,11 @@ extension CrispASREngine {
     /// signal count only observes idleness when its bounded wait expires;
     /// the flag re-check then returns immediately — a one-off budget
     /// burn, never a hang.
-    private func awaitIdleJobs(timeout: TimeInterval) -> Bool {
+    func awaitIdleJobs(timeout: TimeInterval) -> Bool {
         let deadline = ContinuousClock.now + Duration.seconds(timeout)
         while true {
             let inFlight = state.withLock { current in
-                current.decodeInFlight || current.vadInFlight
+                current.decodeInFlight || current.vadInFlight || current.spanInFlight > 0
             }
             if !inFlight {
                 return true
@@ -62,6 +62,16 @@ extension CrispASREngine {
         state.withLock { current in current.finishing = true }
         flushOpenUtterance()
         return drainInbox()
+    }
+
+    /// Latches `finishing` without draining or flushing: the caller has
+    /// already waited out in-flight work (`awaitIdleJobs`) and owns the
+    /// session exclusively from here. The latch fences new streaming jobs
+    /// (pushes and scheduled work) while span decodes — which guard on the
+    /// closed latch, not this one — keep running. The next `openStream`
+    /// clears it.
+    func latchFinishingForImport() {
+        state.withLock { current in current.finishing = true }
     }
 
     /// Flushes the open utterance without ending the stream (pause). The
@@ -187,10 +197,16 @@ extension CrispASREngine {
     @discardableResult
     func close() -> Bool {
         prepareMutex.withLock { _ in
-            // Latch `finishing` before the drain (as `finish()` does) so no
-            // new job can be scheduled behind it; the drain then waits out
-            // only jobs already in flight.
-            state.withLock { current in current.finishing = true }
+            // Latch `finishing` and `closed` before the drain (as `finish()`
+            // does for `finishing`) so no new job can be scheduled behind
+            // it and no span decode can enter after this scope; the drain
+            // then waits out only work already in flight. One lock scope
+            // for both latches keeps the span guard's check-and-increment
+            // atomic against this entry.
+            state.withLock { current in
+                current.finishing = true
+                current.closed = true
+            }
             let drained = awaitIdleJobs(timeout: closeDrainTimeout)
             let sessionHandle = state.withLock { current -> OpaquePointer? in
                 let handle = current.session
