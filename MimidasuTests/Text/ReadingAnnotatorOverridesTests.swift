@@ -258,7 +258,7 @@ struct ReadingAnnotatorOverridesTests {
         #expect(describe(segments) == [[text, romaji, furigana]])
     }
 
-    // MARK: - Dataset-divergent single-kanji readings
+    // MARK: - Dataset-divergent readings
 
     /// The lexicon's only bare-改 row reads アラタメ, but the dictionary lists
     /// the writing only under かい — the reading the lookup popup shows. The
@@ -295,6 +295,34 @@ struct ReadingAnnotatorOverridesTests {
 
         #expect(describe(segments) == [
             ["改", "kai", "かい"], [" ", " ", nil], ["賊", "zoku", "ぞく"]
+        ])
+    }
+
+    /// The lexicon's only 明後日 row reads みょうごにち, but the dictionary
+    /// lists the writing first under あさって — the reading the lookup popup
+    /// shows. The override keeps the ruby on the dictionary's side of the
+    /// disagreement.
+    @Test("reads 明後日 the way the dictionary popup does, not the lexicon's formal row (明後日 → asatte, not myougonichi)")
+    func bareAsatteReadsTheDictionaryWriting() throws {
+        let annotator = makeAnnotator(tokens(["明後日"], readings: ["みょうごにち"]))
+
+        let segments = try #require(annotator.segments(for: "明後日"))
+
+        #expect(describe(segments) == [["明後日", "asatte", "あさって"]])
+    }
+
+    /// In a sentence the same override applies per segment, so the
+    /// neighboring particles keep their own readings.
+    @Test("reads 明後日 as asatte inside a sentence (明後日からの → asatte + kara + no)")
+    func asatteInSentenceReadsTheDictionaryWriting() throws {
+        let annotator = makeAnnotator(tokens(
+            ["明後日", "から", "の"], readings: ["みょうごにち", "から", "の"]
+        ))
+
+        let segments = try #require(annotator.segments(for: "明後日からの"))
+
+        #expect(describe(segments) == [
+            ["明後日", "asatte", "あさって"], ["から", "kara", nil], ["の", "no", nil]
         ])
     }
 }

@@ -28,6 +28,12 @@ extension ReadingAnnotator {
         // transcript reads かい so the ruby and the romaji agree with it;
         // 改め keeps its own reading because the key is the whole surface.
         "改": "かい",
+        // The lexicon's only 明後日 row reads みょうごにち (the formal
+        // on'yomi compound), while the dictionary lists the writing first
+        // under あさって — the reading the lookup popup shows. A lone 明後日
+        // in a transcript reads あさって so the ruby and the romaji agree
+        // with it.
+        "明後日": "あさって",
         // Bound-form numerals: the number takes a ひと/ふた/よん stem instead
         // of its cardinal. The tokenizer always splits these into numeral +
         // counter, so mechanical fusion can only ever produce the cardinal
