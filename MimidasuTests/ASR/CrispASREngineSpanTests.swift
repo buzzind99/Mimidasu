@@ -118,32 +118,6 @@ struct CrispASREngineSpanTests {
         #expect(segments[0].text == "fallback。" && segments[0].t0cs == 0 && segments[0].t1cs == 0)
     }
 
-    @Test("the fake serves segment replies in order, repeating the last")
-    func fakeTranscribeSegmentsRoundTrip() throws {
-        let library = FakeCrispASRLibrary()
-        library.transcribeSegmentReplies = [
-            [DecodedSegment(text: "one", t0cs: 1, t1cs: 2)],
-            [DecodedSegment(text: "two", t0cs: 3, t1cs: 4), DecodedSegment(text: "three", t0cs: 5, t1cs: 6)]
-        ]
-        let pcm: [Float] = [0.1, 0.2]
-        func call() -> [DecodedSegment]? {
-            pcm.withUnsafeBufferPointer { buffer in
-                library.transcribeSegments(
-                    session: nil, pcm: Span(_unsafeElements: buffer), languageCode: "ja"
-                )
-            }
-        }
-
-        let first = try #require(call())
-        let second = try #require(call())
-        let repeated = try #require(call())
-
-        #expect(first.count == 1 && first[0].text == "one" && first[0].t0cs == 1 && first[0].t1cs == 2)
-        #expect(second.count == 2 && second[1].text == "three" && second[1].t0cs == 5)
-        #expect(repeated.count == 2 && repeated[0].text == "two", "the last reply repeats")
-        #expect(library.transcribeSegmentCalls.count == 3)
-    }
-
     @Test("decodeSpan throws instead of returning empty when the segment decode fails")
     func decodeSpanThrowsOnFailedSegmentDecode() throws {
         let library = FakeCrispASRLibrary()

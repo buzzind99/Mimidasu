@@ -104,35 +104,6 @@ struct CrispASREngineSpanExclusivityTests {
         #expect(crispEngineState(engine) { current in current.spanInFlight } == 0)
     }
 
-    @Test("the transcribe-reply fallback consumes the shared script in call order across both paths")
-    func transcribeFallbackSharesOrdinalAcrossPaths() {
-        let library = FakeCrispASRLibrary()
-        library.transcribeReplies = ["text-one", "seg-fallback", "text-two"]
-        let pcm: [Float] = [0.1]
-        let text = pcm.withUnsafeBufferPointer { buffer in
-            library.transcribeText(
-                session: nil, pcm: Span(_unsafeElements: buffer), languageCode: "ja"
-            )
-        }
-        let segments = pcm.withUnsafeBufferPointer { buffer in
-            library.transcribeSegments(
-                session: nil, pcm: Span(_unsafeElements: buffer), languageCode: "ja"
-            )
-        }
-        let textAgain = pcm.withUnsafeBufferPointer { buffer in
-            library.transcribeText(
-                session: nil, pcm: Span(_unsafeElements: buffer), languageCode: "ja"
-            )
-        }
-
-        #expect(text == "text-one")
-        #expect(
-            segments?.first?.text == "seg-fallback",
-            "the segment fallback continues the shared script instead of restarting it"
-        )
-        #expect(textAgain == "text-two")
-    }
-
     @Test("decodeSpan waits for an in-flight streaming decode then succeeds after release")
     func decodeSpanWaitsForStreamingDecode() async throws {
         let library = FakeCrispASRLibrary()

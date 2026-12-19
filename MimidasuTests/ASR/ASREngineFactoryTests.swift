@@ -264,27 +264,6 @@ struct ASREngineFactoryTests {
         )
     }
 
-    @Test(
-        "retireWarmEngine shuts down the runtime's process-cached models",
-        .enabled(if: TestEnvironment.nativeASRDylibAvailable)
-    )
-    func retireWarmEngineShutsDownRuntimeCaches() {
-        defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
-        let url = uniqueModelURL()
-
-        #expect(ASREngineFactory.makeEngine(modelURL: url, allowMock: true).engine != nil)
-
-        // The shutdown itself is injected (a recording no-op): calling the
-        // real one here would free the process-global VAD cache out from
-        // under the parallel live suite.
-        var shutdownCalls = 0
-        ASREngineFactory.retireWarmEngine { shutdownCalls += 1 }
-        #expect(shutdownCalls == 1, "a cached native engine triggers exactly one runtime shutdown")
-
-        ASREngineFactory.retireWarmEngine { shutdownCalls += 1 } // empty cache → no call
-        #expect(shutdownCalls == 1, "an empty cache must not call the runtime shutdown")
-    }
-
     @Test("retireWarmEngine skips the runtime shutdown when the close had to leak the session")
     func retireWarmEngineSkipsShutdownOnLeakedClose() async throws {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
@@ -431,5 +410,8 @@ struct ASREngineFactoryTests {
 
         #expect(shutdownCalls == 1, "the runtime shutdown ran after the clean close")
         #expect(library.closeSessionCount == 1, "the clean close released the fake session")
+
+        ASREngineFactory.retireWarmEngine { shutdownCalls += 1 } // empty cache → no call
+        #expect(shutdownCalls == 1, "an empty cache must not call the runtime shutdown")
     }
 }

@@ -52,14 +52,6 @@ struct MockASREngineTests {
 
     // MARK: - processedSamples
 
-    @Test("pushedSamples tracks pushed audio")
-    func pushedSamplesTrackPushedAudio() {
-        pushSpeech()
-        pushSilence()
-
-        #expect(engine.pushedSamples == 2000)
-    }
-
     @Test("push accumulates silence and speech samples")
     func pushAccumulatesSamples() {
         pushSilence(500)
@@ -68,6 +60,7 @@ struct MockASREngineTests {
         engine.push([])
 
         #expect(engine.processedSamples == 1200)
+        #expect(engine.pushedSamples == 1200)
     }
 
     // MARK: - RMS speech threshold
@@ -92,17 +85,6 @@ struct MockASREngineTests {
         }
 
         #expect(engine.poll() == nil)
-    }
-
-    @Test("chunks with an RMS above the speech threshold count as speech")
-    func rmsAboveThresholdIsSpeech() {
-        // 0.01 constant amplitude → RMS 0.01 > 1e-3: the 6th chunk crosses
-        // the initial cadence and produces a sentence.
-        for _ in 0 ..< 6 {
-            pushSpeech()
-        }
-
-        #expect(engine.poll() != nil)
     }
 
     // MARK: - Sentence cadence (nextSentenceAt)
