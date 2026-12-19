@@ -59,6 +59,16 @@ struct ArchiveStoreFileImportTests {
         return metadata
     }
 
+    /// The provenance every file row carries from insert until a duration
+    /// binds: kind, extension, size, name, and no duration yet.
+    private func assertFileProvenance(_ summary: ArchivedSessionSummary?) {
+        #expect(summary?.sourceKind == .file)
+        #expect(summary?.sourceExt == "mp3")
+        #expect(summary?.fileSizeBytes == 12345)
+        #expect(summary?.name == "Lecture.mp3")
+        #expect(summary?.durationS == nil, "duration_ms stays NULL at insert")
+    }
+
     /// The pre-provenance `sessions` shape, hand-copied so an upgrade test
     /// seeds the exact table an older build created.
     private static let oldSessionsCreate = """
@@ -107,12 +117,8 @@ struct ArchiveStoreFileImportTests {
             Issue.record("file session should load")
             return
         }
-        #expect(file.sourceKind == .file)
+        assertFileProvenance(file)
         #expect(file.isFileImport)
-        #expect(file.sourceExt == "mp3")
-        #expect(file.fileSizeBytes == 12345)
-        #expect(file.name == "Lecture.mp3")
-        #expect(file.durationS == nil, "duration_ms stays NULL at insert")
 
         guard let liveID = startSession(store) else {
             Issue.record("append should succeed")
@@ -297,9 +303,7 @@ struct ArchiveStoreFileImportTests {
             return
         }
         let file = store.requireSummary(id: fileID)
-        #expect(file?.sourceKind == .file)
-        #expect(file?.name == "Lecture.mp3")
-        #expect(file?.durationS == nil, "duration_ms stays NULL at insert")
+        assertFileProvenance(file)
     }
 }
 
@@ -339,11 +343,7 @@ extension ArchiveStoreFileImportTests {
             return
         }
         #expect(summary.status == .recording)
-        #expect(summary.sourceKind == .file)
-        #expect(summary.sourceExt == "mp3")
-        #expect(summary.fileSizeBytes == 12345)
-        #expect(summary.name == "Lecture.mp3")
-        #expect(summary.durationS == nil, "duration_ms stays NULL at insert")
+        assertFileProvenance(summary)
         #expect(summary.sentenceCount == 3)
 
         let loaded = ((try? store.sessionResult(id: id).get()) ?? nil)

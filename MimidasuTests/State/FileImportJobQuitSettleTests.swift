@@ -130,80 +130,59 @@ struct FileImportJobQuitSettleTests {
         #expect(harness.recorder.terminals.isEmpty)
     }
 
-    @Test("quit latched as a zero-saved failure restages settles silently")
-    func quitDuringFailureRestageSettlesSilently() async {
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            makeDecoderFn: { _, _, _ in
-                throw FileDecodeError.audioFileOpenFailed("fake")
-            }
-        )
-        let recorder = harness.recorder
-        let job = harness.job
-        job.onStagingChange = { snapshot in
-            recorder.snapshots.append(snapshot)
-            if snapshot.jobState == .staged, snapshot.noticeTitle == "Transcription failed" {
-                job.flags.latchQuit()
+    enum ZeroSavedRestageTrigger {
+        case decoderThrow
+        case emptyDecode
+        case cancelInMakeDecoder
+
+        var noticeTitle: String {
+            switch self {
+            case .decoderThrow: "Transcription failed"
+            case .emptyDecode: "No speech detected"
+            case .cancelInMakeDecoder: "Transcription cancelled"
             }
         }
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) {
-            harness.job.staging.jobState == .staged
-                && harness.job.staging.noticeTitle == "Transcription failed"
-        })
-        #expect(await harness.job.finishForQuit(timeout: .seconds(5)))
-        #expect(harness.recorder.terminals.isEmpty)
-        #expect(harness.projection.summaries.isEmpty)
     }
 
-    @Test("quit latched as a clean zero-saved restage publishes settles silently")
-    func quitDuringCleanRestageSettlesSilently() async {
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 2)]
-            state.decodeResults = [.success([])]
-        }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder()
-        )
-        let recorder = harness.recorder
-        let job = harness.job
-        job.onStagingChange = { snapshot in
-            recorder.snapshots.append(snapshot)
-            if snapshot.jobState == .staged, snapshot.noticeTitle == "No speech detected" {
-                job.flags.latchQuit()
-            }
-        }
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) {
-            harness.job.staging.jobState == .staged
-                && harness.job.staging.noticeTitle == "No speech detected"
-        })
-        #expect(await harness.job.finishForQuit(timeout: .seconds(5)))
-        #expect(harness.recorder.terminals.isEmpty)
-        #expect(harness.projection.summaries.isEmpty)
-    }
-
-    @Test("quit latched as a cancelled pre-start restage publishes skips the terminal")
-    func quitDuringCancelledRestageSkipsTerminal() async {
+    @Test(
+        "quit latched as a zero-saved restage publishes settles silently",
+        arguments: [ZeroSavedRestageTrigger.decoderThrow, .emptyDecode, .cancelInMakeDecoder]
+    )
+    func quitDuringZeroSavedRestageSettlesSilently(trigger: ZeroSavedRestageTrigger) async {
         let slot = FileImportJobSlot()
         let decoder = FileImportFakeDecoder()
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: decoder,
-            makeDecoderFn: { _, _, _ in
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            switch trigger {
+            case .emptyDecode:
+                state.spans = [(startS: 0, endS: 2)]
+                state.decodeResults = [.success([])]
+            case .decoderThrow, .cancelInMakeDecoder:
+                break
+            }
+        }
+        let makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)? = switch trigger {
+        case .decoderThrow:
+            { _, _, _ in
+                throw FileDecodeError.audioFileOpenFailed("fake")
+            }
+        case .emptyDecode:
+            nil
+        case .cancelInMakeDecoder:
+            { _, _, _ in
                 slot.flags?.latchCancel()
                 return decoder
             }
+        }
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: asr, decoder: decoder,
+            makeDecoderFn: makeDecoderFn
         )
         let recorder = harness.recorder
         let job = harness.job
         job.onStagingChange = { snapshot in
             recorder.snapshots.append(snapshot)
-            if snapshot.jobState == .staged, snapshot.noticeTitle == "Transcription cancelled" {
+            if snapshot.jobState == .staged, snapshot.noticeTitle == trigger.noticeTitle {
                 job.flags.latchQuit()
             }
         }
@@ -214,7 +193,7 @@ struct FileImportJobQuitSettleTests {
 
         #expect(await pollUntil(timeout: 5) {
             harness.job.staging.jobState == .staged
-                && harness.job.staging.noticeTitle == "Transcription cancelled"
+                && harness.job.staging.noticeTitle == trigger.noticeTitle
         })
         #expect(await harness.job.finishForQuit(timeout: .seconds(5)))
         #expect(harness.recorder.terminals.isEmpty)

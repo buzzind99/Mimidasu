@@ -154,109 +154,117 @@ struct AppModelFileImportRunGateTests {
         #expect(model.importStaging?.noticeTitle == "File unavailable")
     }
 
-    @Test("kick with the slot busy at finish posts the sticky busy card")
-    func kickBusyPostsStickyCard() async {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportLock.busy",
-            provider: .appleFast, translateAfter: true
-        )
-        // The slot is free at press but fills during the run (the checkout
-        // hook claims it): the finish-time kick then refuses and must post
-        // the busy card instead of silently doing nothing.
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model, claimAtCheckout: true)
-
-        await model.pressTranscribe()
-
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
-        #expect(card?.title == "English translation did not start")
-        #expect(card?.body.contains("Another transcript is being translated") == true)
-        #expect(card?.style == .yellowPersistent)
+    enum KickCardRow {
+        case busy
+        case keyRemoved
+        case probeCleared
+        case recordVanished
     }
 
-    @Test("kick with a removed key posts the key-removed card and sends nothing")
-    func kickKeyRemovedPostsCardAndSendsNothing() async {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let settings = isolatedTranslationSettings(suite: "test.AppModelFileImportLock.s4")
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportLock.s5",
-            translationSettings: settings,
-            archive: isolatedArchive()
-        )
-        model.phase = .idle
-        model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url, provider: .deepl, translateAfter: true)
-        model.importStagedURL = url
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
-
-        await model.pressTranscribe()
-
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
-        #expect(card?.title == "English translation did not start")
-        #expect(card?.body.contains("API key was removed") == true)
-        #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
-    }
-
-    @Test("kick with a probe-cleared key posts the unavailable card and sends nothing")
-    func kickProbeClearedPostsCardAndSendsNothing() async throws {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let settings = isolatedTranslationSettings(suite: "test.AppModelFileImportLock.s6")
-        try settings.saveKey("sk-test-deepl", for: .deepl)
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportLock.s7",
-            translationSettings: settings,
-            archive: isolatedArchive()
-        )
-        model.phase = .idle
-        #expect(settings.hasKey(for: .deepl))
-        #expect(!settings.isConfigured(for: .deepl), "saved but never probed")
-        model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url, provider: .deepl, translateAfter: true)
-        model.importStagedURL = url
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
-
-        await model.pressTranscribe()
-
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
-        #expect(card?.body.contains("no longer available") == true)
-        #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
-    }
-
-    @Test("kick claim against a vanished record posts the unreadable-record card and sends nothing")
-    func kickClaimVanishedRecordPostsRecordUnavailableCard() async {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportLock.vanished",
-            provider: .appleFast, translateAfter: true
-        )
-        // The complete finalize lands, then the record vanishes before
-        // the terminal stretch reads it back for the kick claim.
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
-            model: model,
-            finalizeCompleteFn: { sessionID, _ in
-                _ = model.archiveProjection.delete(id: sessionID)
-                return true
-            }
-        )
-
-        await model.pressTranscribe()
-
-        #expect(await pollUntil(timeout: 5) {
-            model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportKick }
-        })
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
-        #expect(card?.title == "English translation did not start")
-        #expect(card?.body.contains("couldn’t be read from the archive") == true)
-        #expect(card?.body.contains("Open it from the archive window") == true)
-        #expect(card?.body.contains("Another transcript is being translated") == false)
-        #expect(card?.body.contains("Your transcript is complete and saved") == false)
-        #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
-        let openCard = model.toasts.toasts.first { toast in
-            toast.key == ToastKey.fileImportOpenUnavailable
+    private func kickCardModel(row: KickCardRow) throws -> AppModel {
+        switch row {
+        case .busy:
+            let url = AppModelFileImportLockFixtures.tempFileURL()
+            let model = AppModelFileImportLockFixtures.stagedModel(
+                url: url, suite: "test.AppModelFileImportLock.busy",
+                provider: .appleFast, translateAfter: true
+            )
+            // The slot is free at press but fills during the run (the checkout
+            // hook claims it): the finish-time kick then refuses and must post
+            // the busy card instead of silently doing nothing.
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model, claimAtCheckout: true)
+            return model
+        case .keyRemoved:
+            let url = AppModelFileImportLockFixtures.tempFileURL()
+            let settings = isolatedTranslationSettings(suite: "test.AppModelFileImportLock.s4")
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportLock.s5",
+                translationSettings: settings,
+                archive: isolatedArchive()
+            )
+            model.phase = .idle
+            model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url, provider: .deepl, translateAfter: true)
+            model.importStagedURL = url
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
+            return model
+        case .probeCleared:
+            let url = AppModelFileImportLockFixtures.tempFileURL()
+            let settings = isolatedTranslationSettings(suite: "test.AppModelFileImportLock.s6")
+            try settings.saveKey("sk-test-deepl", for: .deepl)
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportLock.s7",
+                translationSettings: settings,
+                archive: isolatedArchive()
+            )
+            model.phase = .idle
+            #expect(settings.hasKey(for: .deepl))
+            #expect(!settings.isConfigured(for: .deepl), "saved but never probed")
+            model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url, provider: .deepl, translateAfter: true)
+            model.importStagedURL = url
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
+            return model
+        case .recordVanished:
+            let url = AppModelFileImportLockFixtures.tempFileURL()
+            let model = AppModelFileImportLockFixtures.stagedModel(
+                url: url, suite: "test.AppModelFileImportLock.vanished",
+                provider: .appleFast, translateAfter: true
+            )
+            // The complete finalize lands, then the record vanishes before
+            // the terminal stretch reads it back for the kick claim.
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+                model: model,
+                finalizeCompleteFn: { sessionID, _ in
+                    _ = model.archiveProjection.delete(id: sessionID)
+                    return true
+                }
+            )
+            return model
         }
-        #expect(openCard?.title == "Transcript could not be opened")
-        #expect(card != nil, "the vanished record posts the kick card alongside the open card")
+    }
+
+    @Test(
+        "kick refusals at finish post their sticky cards and claim nothing",
+        arguments: [KickCardRow.busy, .keyRemoved, .probeCleared, .recordVanished]
+    )
+    func kickRefusalPostsCardAndClaimsNothing(row: KickCardRow) async throws {
+        let model = try kickCardModel(row: row)
+
+        await model.pressTranscribe()
+
+        switch row {
+        case .recordVanished:
+            #expect(await pollUntil(timeout: 5) {
+                model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportKick }
+            })
+        case .busy, .keyRemoved, .probeCleared:
+            #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        }
+        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
+        switch row {
+        case .busy:
+            #expect(card?.title == "English translation did not start")
+            #expect(card?.body.contains("Another transcript is being translated") == true)
+            #expect(card?.style == .yellowPersistent)
+        case .keyRemoved:
+            #expect(card?.title == "English translation did not start")
+            #expect(card?.body.contains("API key was removed") == true)
+            #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
+        case .probeCleared:
+            #expect(card?.body.contains("no longer available") == true)
+            #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
+        case .recordVanished:
+            #expect(card?.title == "English translation did not start")
+            #expect(card?.body.contains("couldn’t be read from the archive") == true)
+            #expect(card?.body.contains("Open it from the archive window") == true)
+            #expect(card?.body.contains("Another transcript is being translated") == false)
+            #expect(card?.body.contains("Your transcript is complete and saved") == false)
+            #expect(model.archiveTranslationJob.lastRun == nil, "zero engine calls were claimed")
+            let openCard = model.toasts.toasts.first { toast in
+                toast.key == ToastKey.fileImportOpenUnavailable
+            }
+            #expect(openCard?.title == "Transcript could not be opened")
+            #expect(card != nil, "the vanished record posts the kick card alongside the open card")
+        }
     }
 
     @Test("kick claim folds already-translated sentences out of the missing scope")

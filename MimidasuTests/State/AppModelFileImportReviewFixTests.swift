@@ -19,88 +19,95 @@ struct AppModelFileImportReviewFixTests {
 
     // MARK: - Entry refusals
 
-    @Test("staging while models are checking refuses with the loading toast")
-    func entryRefusalModelsLoading() throws {
-        let directory = try TemporaryDirectory()
-        let url = try wavURL(in: directory, named: "tone.wav")
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportReviewFix.loading", archive: isolatedArchive()
-        )
-        model.isCheckingModel = true
+    enum EntryRefusal {
+        case modelsChecking
+        case noModelOnDisk
+        case liveOutranksChecking
+        case disclosureSilent
 
-        model.stageImportedFile(url: url, securityScoped: false)
+        var expectedBody: String? {
+            switch self {
+            case .modelsChecking: FileImportCopy.entryModelsLoading.body
+            case .noModelOnDisk: FileImportCopy.entryNoModel.body
+            case .liveOutranksChecking: FileImportCopy.entryLiveSession.body
+            case .disclosureSilent: nil
+            }
+        }
 
-        #expect(model.importStaging == nil)
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
-        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
-        #expect(card?.style == .yellowAuto)
-        #expect(card?.body == FileImportCopy.entryModelsLoading.body, "the models-loading refusal")
+        var refusalMessage: String {
+            switch self {
+            case .modelsChecking: "the models-loading refusal"
+            case .noModelOnDisk: "the no-model refusal"
+            case .liveOutranksChecking: "the live-session refusal outranks the others"
+            case .disclosureSilent: ""
+            }
+        }
     }
 
-    @Test("staging with no model on disk refuses with the download toast")
-    func entryRefusalNoModelOnDisk() async throws {
-        let directory = try TemporaryDirectory()
-        let url = try wavURL(in: directory, named: "tone.wav")
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportReviewFix.nomodel", archive: isolatedArchive()
-        )
-        await model.initialModelCheck?.value
-        model.phase = .idle
-        #expect(model.modelAvailability.isEmpty)
-        #expect(!model.isCheckingModel)
-
-        model.stageImportedFile(url: url, securityScoped: false)
-
-        #expect(model.importStaging == nil)
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
-        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
-        #expect(card?.style == .yellowAuto)
-        #expect(card?.body == FileImportCopy.entryNoModel.body, "the no-model refusal")
+    private func entryRefusalModel(refusal: EntryRefusal) async -> AppModel {
+        switch refusal {
+        case .modelsChecking:
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportReviewFix.loading", archive: isolatedArchive()
+            )
+            model.isCheckingModel = true
+            return model
+        case .noModelOnDisk:
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportReviewFix.nomodel", archive: isolatedArchive()
+            )
+            await model.initialModelCheck?.value
+            model.phase = .idle
+            #expect(model.modelAvailability.isEmpty)
+            #expect(!model.isCheckingModel)
+            return model
+        case .liveOutranksChecking:
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportReviewFix.live",
+                archive: isolatedArchive(),
+                initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
+            )
+            await model.initialModelCheck?.value
+            model.phase = .running
+            // Both refusals apply; the live-session reason must outrank the
+            // models-still-checking one.
+            model.isCheckingModel = true
+            return model
+        case .disclosureSilent:
+            let model = makeIdleModel(
+                suite: "test.AppModelFileImportReviewFix.disclosure",
+                archive: isolatedArchive(),
+                initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
+            )
+            await model.initialModelCheck?.value
+            model.phase = .idle
+            model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
+                .deepl, lang: "en", session: 1, presenter: .mainWindow
+            )
+            return model
+        }
     }
 
-    @Test("staging during a live session refuses with the end-session toast")
-    func entryRefusalLiveSession() async throws {
+    @Test(
+        "staging entry refusals post their entry card or stay silent behind disclosure",
+        arguments: [EntryRefusal.modelsChecking, .noModelOnDisk, .liveOutranksChecking, .disclosureSilent]
+    )
+    func entryRefusalPostsCardOrStaysSilent(refusal: EntryRefusal) async throws {
         let directory = try TemporaryDirectory()
         let url = try wavURL(in: directory, named: "tone.wav")
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportReviewFix.live",
-            archive: isolatedArchive(),
-            initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
-        )
-        await model.initialModelCheck?.value
-        model.phase = .running
-        // Both refusals apply; the live-session reason must outrank the
-        // models-still-checking one.
-        model.isCheckingModel = true
+        let model = await entryRefusalModel(refusal: refusal)
 
         model.stageImportedFile(url: url, securityScoped: false)
 
         #expect(model.importStaging == nil)
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
-        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
-        #expect(card?.style == .yellowAuto)
-        #expect(card?.body == FileImportCopy.entryLiveSession.body, "the live-session refusal outranks the others")
-    }
-
-    @Test("staging behind a pending disclosure sheet refuses silently")
-    func entryRefusalDisclosureIsSilent() async throws {
-        let directory = try TemporaryDirectory()
-        let url = try wavURL(in: directory, named: "tone.wav")
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportReviewFix.disclosure",
-            archive: isolatedArchive(),
-            initialModelResolve: { _ in URL(fileURLWithPath: "/tmp/model.gguf") }
-        )
-        await model.initialModelCheck?.value
-        model.phase = .idle
-        model.translationSession.providerAwaitingDisclosure = .archiveTranslation(
-            .deepl, lang: "en", session: 1, presenter: .mainWindow
-        )
-
-        model.stageImportedFile(url: url, securityScoped: false)
-
-        #expect(model.importStaging == nil)
-        #expect(model.toasts.toasts.isEmpty, "the modal sheet takes focus; no second surface")
+        if let expectedBody = refusal.expectedBody {
+            let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
+            #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
+            #expect(card?.style == .yellowAuto)
+            #expect(card?.body == expectedBody, "\(refusal.refusalMessage)")
+        } else {
+            #expect(model.toasts.toasts.isEmpty, "the modal sheet takes focus; no second surface")
+        }
     }
 
     // MARK: - Manual kick under lock

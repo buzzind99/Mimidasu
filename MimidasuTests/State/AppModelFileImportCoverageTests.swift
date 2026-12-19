@@ -359,23 +359,6 @@ struct AppModelFileImportCoverageTests {
         #expect(model.fileImportJob == nil)
     }
 
-    @Test("a resolved checkout clears the engine failure and mock state")
-    func checkoutResolvedClearsFailureState() {
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportCoverage.checkout", archive: isolatedArchive()
-        )
-        let sentinel = URL(fileURLWithPath: "/tmp/sentinel.gguf")
-        model.modelURL = sentinel
-        model.engineIsMock = true
-        model.asrEngineFailure = .createFailed("boom")
-
-        model.sessionController.onCheckoutResolved?(false, sentinel)
-
-        #expect(!model.engineIsMock)
-        #expect(model.asrEngineFailure == nil)
-        #expect(model.modelURL == sentinel, "the Settings-owned model URL is untouched")
-    }
-
     @Test("an app model built on the default model seams still initializes")
     func initWithDefaultModelSeams() async {
         let model = AppModel(
@@ -419,7 +402,7 @@ struct AppModelFileImportCheckoutEdgeTests {
         model.sessionController.onCheckoutResolved?(false, equivalent)
         #expect(!model.engineIsMock)
         #expect(model.asrEngineFailure == nil)
-        #expect(model.modelURL == active)
+        #expect(model.modelURL == active, "the Settings-owned model URL is untouched")
     }
 
     enum EngineUnavailableScope {
@@ -476,73 +459,76 @@ struct AppModelFileImportCheckoutEdgeTests {
         #expect(!model.engineIsMock)
     }
 
-    @Test("cancel during checkout moves to cancelling then restages the file")
-    func cancelDuringCheckoutMovesToCancellingAndRestages() async {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportRunCoverage.cancelcheckout"
-        )
-        let gate = AsyncGate()
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
-            model: model, checkoutGate: gate
-        )
-
-        await model.pressTranscribe()
-        #expect(await pollUntil { gate.isEntered })
-        #expect(model.importStaging?.jobState == .checkingOut)
-
-        model.cancelImportRun()
-        #expect(model.importStaging?.jobState == .cancelling)
-        gate.open()
-
-        #expect(await pollUntil(timeout: 5) {
-            model.importStaging?.jobState == .staged
-                && model.importStaging?.noticeTitle == "Transcription cancelled"
-        })
-        #expect(model.importStaging != nil, "the staged file returns, not an emptied pane")
-        #expect(model.fileImportJob == nil)
-        #expect(model.archiveProjection.summaries.isEmpty)
+    enum CancelGatePoint {
+        case checkoutGate
+        case makeDecoderGate
     }
 
-    @Test("cancel during decoder preparation restages the file instead of discarding it")
-    func cancelDuringPreparingRestagesFile() async {
+    @Test(
+        "a cancel during checkout or decoder preparation moves to cancelling then restages the file",
+        arguments: [CancelGatePoint.checkoutGate, .makeDecoderGate]
+    )
+    func cancelDuringGateMovesToCancellingAndRestages(point: CancelGatePoint) async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportRunCoverage.cancelprepare"
-        )
+        let suite = switch point {
+        case .checkoutGate: "test.AppModelFileImportRunCoverage.cancelcheckout"
+        case .makeDecoderGate: "test.AppModelFileImportRunCoverage.cancelprepare"
+        }
+        let model = AppModelFileImportLockFixtures.stagedModel(url: url, suite: suite)
         let gate = AsyncGate()
         let decoder = FileImportFakeDecoder()
         let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 2)]
-            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
-        }
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
-            model: model, asrOverride: asr, decoderOverride: decoder,
-            makeDecoderFn: { _, _, _ in
-                await gate.wait()
-                return decoder
+        switch point {
+        case .checkoutGate:
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+                model: model, checkoutGate: gate
+            )
+        case .makeDecoderGate:
+            asr.configure { state in
+                state.spans = [(startS: 0, endS: 2)]
+                state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
             }
-        )
+            model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
+                model: model, asrOverride: asr, decoderOverride: decoder,
+                makeDecoderFn: { _, _, _ in
+                    await gate.wait()
+                    return decoder
+                }
+            )
+        }
 
         await model.pressTranscribe()
         #expect(await pollUntil { gate.isEntered })
-        #expect(model.importStaging?.jobState == .preparing)
+        switch point {
+        case .checkoutGate:
+            #expect(model.importStaging?.jobState == .checkingOut)
+        case .makeDecoderGate:
+            #expect(model.importStaging?.jobState == .preparing)
+        }
 
         model.cancelImportRun()
         #expect(model.importStaging?.jobState == .cancelling)
-        #expect(model.importStaging?.progress?.jobState == .cancelling)
+        if point == .makeDecoderGate {
+            #expect(model.importStaging?.progress?.jobState == .cancelling)
+        }
         gate.open()
 
         #expect(await pollUntil(timeout: 5) {
             model.importStaging?.jobState == .staged
                 && model.importStaging?.noticeTitle == "Transcription cancelled"
         })
-        #expect(model.importStaging != nil, "the staged panel returns, never the empty pane")
-        #expect(model.importStaging?.progress == nil)
-        #expect(model.fileImportJob == nil)
-        #expect(asr.decodeCalls == 0)
-        #expect(model.archiveProjection.summaries.isEmpty)
+        switch point {
+        case .checkoutGate:
+            #expect(model.importStaging != nil, "the staged file returns, not an emptied pane")
+            #expect(model.fileImportJob == nil)
+            #expect(model.archiveProjection.summaries.isEmpty)
+        case .makeDecoderGate:
+            #expect(model.importStaging != nil, "the staged panel returns, never the empty pane")
+            #expect(model.importStaging?.progress == nil)
+            #expect(model.fileImportJob == nil)
+            #expect(asr.decodeCalls == 0)
+            #expect(model.archiveProjection.summaries.isEmpty)
+        }
     }
 
     @Test("failed-with-landed copy points to the archive window when auto-open fails")

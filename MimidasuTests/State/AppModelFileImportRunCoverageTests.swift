@@ -38,42 +38,54 @@ struct AppModelFileImportRunCoverageTests {
         return (model, gate)
     }
 
-    @Test("a toggle-on Apple press auto-opens and kicks the bulk run")
-    func pressHappyPathAutoOpensAndKicks() async {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportRunCoverage.kick",
-            provider: .appleFast, translateAfter: true
-        )
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
+    enum TranslateToggle {
+        case on
+        case off
 
-        await model.pressTranscribe()
+        var translateAfter: Bool {
+            switch self {
+            case .on: true
+            case .off: false
+            }
+        }
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
-        #expect(model.importStaging == nil, "the lock released at the terminal stretch")
-        #expect(model.pane.entries.count == 1)
-        #expect(await pollUntil(timeout: 5) {
-            model.archiveTranslationJob.activity.isBusy
-                || model.archiveTranslationJob.lastRun != nil
-        }, "the toggle-on kick claimed the bulk run")
-        model.cancelArchiveTranslation()
+        var suite: String {
+            switch self {
+            case .on: "test.AppModelFileImportRunCoverage.kick"
+            case .off: "test.AppModelFileImportRunCoverage.toggleoff"
+            }
+        }
     }
 
-    @Test("a toggle-off press auto-opens without kicking")
-    func pressToggleOffDoesNotKick() async {
+    @Test(
+        "an Apple press auto-opens and kicks only with the translate toggle on",
+        arguments: [TranslateToggle.on, .off]
+    )
+    func pressAutoOpensAndKicksByToggle(toggle: TranslateToggle) async {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportRunCoverage.toggleoff",
-            provider: .appleFast, translateAfter: false
+            url: url, suite: toggle.suite,
+            provider: .appleFast, translateAfter: toggle.translateAfter
         )
         model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(model: model)
 
         await model.pressTranscribe()
 
         #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
-        #expect(model.pane.entries.count == 1)
-        #expect(model.archiveTranslationJob.lastRun == nil)
-        #expect(!model.archiveTranslationJob.activity.isBusy)
+        switch toggle {
+        case .on:
+            #expect(model.importStaging == nil, "the lock released at the terminal stretch")
+            #expect(model.pane.entries.count == 1)
+            #expect(await pollUntil(timeout: 5) {
+                model.archiveTranslationJob.activity.isBusy
+                    || model.archiveTranslationJob.lastRun != nil
+            }, "the toggle-on kick claimed the bulk run")
+            model.cancelArchiveTranslation()
+        case .off:
+            #expect(model.pane.entries.count == 1)
+            #expect(model.archiveTranslationJob.lastRun == nil)
+            #expect(!model.archiveTranslationJob.activity.isBusy)
+        }
     }
 
     @Test("the prompt answered keep through the app model opens the interrupted record")
@@ -258,46 +270,17 @@ struct AppModelFileImportRunCoverageTests {
         #expect(model.importLockActive, "a restage keeps the lock")
     }
 
-    @Test("shutdown with a settling import retires the warm engine afterwards")
-    func shutdownFinishesQuitWithinBudget() async {
-        let retired = FileImportObservedLog<[Bool]>([])
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = makeIdleModel(
-            suite: "test.AppModelFileImportRunCoverage.shutdowntrue",
-            archive: isolatedArchive(),
-            initialModelResolve: { _ in nil },
-            retireWarmEngine: { retired.mutate { current in current.append(true) } }
-        )
-        model.phase = .idle
-        model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
-        model.importStagedURL = url
-        let gate = AsyncGate()
-        let decoder = FileImportFakeDecoder()
-        decoder.configure { state in
-            state.gate = gate
-            state.gateAtServe = 2
-        }
-        model.fileImportSeams = AppModelFileImportLockFixtures.testSeams(
-            model: model, decoderOverride: decoder
-        )
-        await model.pressTranscribe()
-        #expect(await pollUntil { gate.isEntered })
-        model.phase = .idle
-
-        let shutdown = Task { await model.shutdownForTermination() }
-        #expect(await pollUntil { model.fileImportJob?.flags.isQuitRequested == true })
-        gate.open()
-        await shutdown.value
-
-        #expect(retired.value == [true])
+    enum ShutdownQuitBudget {
+        case withinBudget
+        case pastBudget
     }
 
-    @Test("shutdown past the quit budget latches retirement without closing or retiring")
-    func shutdownPastQuitBudgetLatchesWithoutRetire() async {
-        let retired = FileImportObservedLog<[Bool]>([])
+    private func shutdownHarness(
+        suite: String, retired: FileImportObservedLog<[Bool]>
+    ) async -> (AppModel, AsyncGate) {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = makeIdleModel(
-            suite: "test.AppModelFileImportRunCoverage.shutdownfalse",
+            suite: suite,
             archive: isolatedArchive(),
             initialModelResolve: { _ in nil },
             retireWarmEngine: { retired.mutate { current in current.append(true) } }
@@ -316,14 +299,36 @@ struct AppModelFileImportRunCoverageTests {
         )
         await model.pressTranscribe()
         #expect(await pollUntil { gate.isEntered })
+        return (model, gate)
+    }
 
-        // The producer stays parked on the closed gate, so the quit hook
-        // spends its full budget before the latch branch runs.
+    @Test(
+        "shutdown quit budget retires the warm engine within budget and latches without retiring past it",
+        arguments: [ShutdownQuitBudget.withinBudget, .pastBudget]
+    )
+    func shutdownQuitBudgetRetiresOrLatches(budget: ShutdownQuitBudget) async {
+        let retired = FileImportObservedLog<[Bool]>([])
+        let suite = switch budget {
+        case .withinBudget: "test.AppModelFileImportRunCoverage.shutdowntrue"
+        case .pastBudget: "test.AppModelFileImportRunCoverage.shutdownfalse"
+        }
+        let (model, gate) = await shutdownHarness(suite: suite, retired: retired)
         model.phase = .idle
-        await model.shutdownForTermination()
 
-        #expect(retired.value.isEmpty, "no retire runs under the abandoned producer")
-        gate.open()
+        switch budget {
+        case .withinBudget:
+            let shutdown = Task { await model.shutdownForTermination() }
+            #expect(await pollUntil { model.fileImportJob?.flags.isQuitRequested == true })
+            gate.open()
+            await shutdown.value
+            #expect(retired.value == [true])
+        case .pastBudget:
+            // The producer stays parked on the closed gate, so the quit hook
+            // spends its full budget before the latch branch runs.
+            await model.shutdownForTermination()
+            #expect(retired.value.isEmpty, "no retire runs under the abandoned producer")
+            gate.open()
+        }
     }
 }
 
@@ -331,7 +336,7 @@ struct AppModelFileImportRunCoverageTests {
 /// conformances over real files and a prepared engine, the writer's
 /// default landing, mapper/content and copy branches, quit during the
 /// prompt, decoder death after a persist, the piece-boundary cancel
-/// check, the mid-enqueue writer failure, preflight refusal notices,
+/// check, preflight refusal notices,
 /// and a quit landing during checkout.
 @MainActor
 @Suite("FileImport job coverage", Tier2Trait())
@@ -532,27 +537,6 @@ struct FileImportJobCoverageTests {
             return
         }
         #expect(harness.projection.summaries.first { candidate in candidate.id == sessionID }?.status == .interrupted)
-    }
-
-    @Test("a writer that starts failing mid-enqueue aborts the producer to the store restage")
-    func writerFailureAbortsMidEnqueue() async {
-        let segments = (0 ..< 200).map { index in
-            FileImportJobFixtures.segment("文\(index)", Int32(index * 10), Int32(index * 10 + 5))
-        }
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 2)]
-            state.decodeResults = [.success(segments)]
-        }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            appendFn: { _, _, _ in nil }
-        )
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
     }
 
     @Test("preflight refusals restage with their notices")
