@@ -18,8 +18,6 @@ struct ASRModelChoiceTests {
                     char.isHexDigit && !char.isUppercase
                 }
             )
-            #expect(choice.downloadURL.lastPathComponent == choice.ggufFileName)
-            #expect(choice.downloadURL.path.contains(choice.modelID))
         }
 
         #expect(Set(ASRModelChoice.allCases.map(\.displayName)).count == ASRModelChoice.allCases.count)

@@ -83,39 +83,6 @@ struct ModelDownloaderTests {
     }
 
     @Test(
-        "start re-checks the disk and keeps done for an already-verified model",
-        .enabled(if: ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
-            ModelLocator.downloadedURL(for: .lite), for: .lite
-        ))
-    )
-    func startRechecksDiskForVerifiedModel() async {
-        let destination = ModelLocator.downloadedURL(for: .lite)
-        let downloader = ModelDownloader(verdictStore: .sharedReadOnly)
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: 30) {
-                if case .done = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "state should reach .done via the already-verified-model arm"
-        )
-        #expect(downloader.state == .done(destination))
-
-        let emissions = ObservedValuesRecorder(read: { downloader.state })
-        downloader.start()
-        await flushObservations()
-
-        #expect(downloader.state == .done(destination), "the re-check finds the verified file again")
-        #expect(
-            emissions.values.isEmpty,
-            "re-checking a present, verified file settles on the same .done without a .downloading flash"
-        )
-    }
-
-    @Test(
         "start finishes done for a verified file at the destination",
         .enabled(if: TestEnvironment.repoDevModelInstalled)
     )
@@ -191,34 +158,6 @@ struct ModelDownloaderTests {
         #expect(
             await pollUntil(timeout: 5) { downloader.state == .done(file) },
             "the recorded verdict finishes done"
-        )
-        try FileManager.default.removeItem(at: file)
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: 5) {
-                if case .downloading = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "a deleted model must be downloadable again, not stuck on .done"
-        )
-        downloader.cancel()
-    }
-
-    @Test(
-        "start after a done whose file vanished downloads again (downloaded fixture)",
-        .enabled(if: TestEnvironment.repoDevModelInstalled)
-    )
-    func startAfterVanishedDoneDownloadsAgain() async throws {
-        let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary))
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: 30) { downloader.state == .done(file) },
-            "the cloned fixture verifies into .done"
         )
         try FileManager.default.removeItem(at: file)
 

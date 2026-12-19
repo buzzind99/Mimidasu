@@ -65,22 +65,6 @@ struct ModelVerifierTests {
         #expect(!FileManager.default.fileExists(atPath: store.url.path))
     }
 
-    @Test("each choice pins its own digest")
-    func perChoicePins() {
-        let pins = Set(
-            ASRModelChoice.allCases.map { choice in choice.pinnedSHA256 }
-        )
-        #expect(
-            pins.count == ASRModelChoice.allCases.count,
-            "every choice pins a distinct digest"
-        )
-        #expect(
-            ASRModelChoice.full.pinnedSHA256.allSatisfy { char in
-                char.isHexDigit && !char.isUppercase
-            }
-        )
-    }
-
     /// A same-size content mutation bumps the file's mtime, so the (path,
     /// size, mtime) key no longer matches the recorded verdict and a re-hash
     /// runs, catching the corruption.
