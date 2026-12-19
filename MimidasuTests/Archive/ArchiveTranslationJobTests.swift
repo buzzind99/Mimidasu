@@ -11,7 +11,7 @@ import Testing
 /// so the suite drives the job against a scripted engine double and
 /// deterministic gates.
 @MainActor
-@Suite("ArchiveTranslationJob")
+@Suite("ArchiveTranslationJob", Tier2Trait())
 struct ArchiveTranslationJobTests {
 
     // MARK: - Fixtures

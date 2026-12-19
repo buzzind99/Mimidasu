@@ -6,7 +6,7 @@ import Testing
 /// archive, a refresh on a terminally degraded store, a refresh that clears a
 /// transient read failure, and a refresh that cannot open the archive.
 @MainActor
-@Suite("ArchiveProjection availability")
+@Suite("ArchiveProjection availability", Tier2Trait())
 struct ArchiveProjectionAvailabilityTests {
 
     // MARK: - Availability

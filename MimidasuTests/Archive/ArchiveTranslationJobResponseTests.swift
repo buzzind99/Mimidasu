@@ -25,7 +25,7 @@ private final class FixedResultEngine: TranslationEngine, @unchecked Sendable {
 /// result, or an empty translation, is that sentence's retryable failure —
 /// the walk continues and the malformed answer never lands.
 @MainActor
-@Suite("ArchiveTranslationJob response")
+@Suite("ArchiveTranslationJob response", Tier2Trait())
 struct ArchiveTranslationJobResponseTests {
 
     // MARK: - Fixtures

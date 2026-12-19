@@ -35,7 +35,7 @@ private let scopedGateCases: [ArchiveScopedGateCase] = [
 
 /// The pure run-status surface: the scoped busy truth table, the global busy
 /// flag, the status projection, status equality, and the job's scoped read.
-@Suite("Archive translation run status")
+@Suite("Archive translation run status", Tier2Trait())
 struct ArchiveRunStatusTests {
 
     @Test(

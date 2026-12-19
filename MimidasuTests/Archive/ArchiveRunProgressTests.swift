@@ -8,7 +8,7 @@ import Testing
 /// counts like a success, the finish clears them, and every non-begun outcome
 /// leaves them empty.
 @MainActor
-@Suite("Archive translation run progress")
+@Suite("Archive translation run progress", Tier2Trait())
 struct ArchiveRunProgressTests {
 
     // MARK: - Fixtures

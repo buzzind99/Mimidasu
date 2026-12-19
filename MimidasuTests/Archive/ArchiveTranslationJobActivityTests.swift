@@ -9,7 +9,7 @@ import Testing
 /// `lastRun`'s preservation across runs that never begin. Drives the job
 /// directly against the shared scripted engine and gate doubles.
 @MainActor
-@Suite("ArchiveTranslationJob activity")
+@Suite("ArchiveTranslationJob activity", Tier2Trait())
 struct ArchiveTranslationJobActivityTests {
 
     // MARK: - Fixtures

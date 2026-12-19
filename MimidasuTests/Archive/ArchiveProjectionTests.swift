@@ -7,7 +7,7 @@ import Testing
 /// refreshes at most one summary read and updates the listed row and/or the
 /// open summary.
 @MainActor
-@Suite("ArchiveProjection")
+@Suite("ArchiveProjection", Tier2Trait())
 struct ArchiveProjectionTests {
 
     // MARK: - Fixtures

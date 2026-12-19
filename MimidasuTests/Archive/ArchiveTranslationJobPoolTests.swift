@@ -97,7 +97,7 @@ private struct CooldownDrive {
 /// (never landings) job-wide, quota and probe failures stop refills, and
 /// cancel or credential loss stops launches while airborne work still lands.
 @MainActor
-@Suite("ArchiveTranslationJob pool")
+@Suite("ArchiveTranslationJob pool", Tier1Trait())
 struct ArchiveTranslationJobPoolTests {
 
     func wireJob(
@@ -200,7 +200,7 @@ struct ArchiveTranslationJobPoolTests {
 
     // MARK: - Window size
 
-    @Test("the window reaches the cap only through a streak of recorded successes")
+    @Test("the window reaches the cap only through a streak of recorded successes", Tier0Trait())
     func rampReachesCapThroughSuccessStreak() async {
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)
@@ -256,7 +256,7 @@ struct ArchiveTranslationJobPoolTests {
         )
     }
 
-    @Test("a bound of one keeps the serial walk and its landing order")
+    @Test("a bound of one keeps the serial walk and its landing order", Tier0Trait())
     func boundOneStaysSerial() async {
         let gate = CountingGate()
         let fake = PeakTrackingEngine(gate: gate)

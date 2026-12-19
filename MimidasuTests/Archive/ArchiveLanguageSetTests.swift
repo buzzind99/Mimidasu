@@ -5,7 +5,7 @@ import Testing
 /// The pure language rules one stored summary exposes: ordered counts,
 /// completeness, send counts, and the addable-target complement against the
 /// runtime OS catalog.
-@Suite("Archive language set")
+@Suite("Archive language set", Tier2Trait())
 struct ArchiveLanguageSetTests {
 
     private func summary(

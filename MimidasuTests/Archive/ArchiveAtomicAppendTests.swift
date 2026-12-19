@@ -8,7 +8,7 @@ import Testing
 /// append through a trigger that aborts the sentence insert. Every test that
 /// owns its own fixture directory removes it with `defer`; the store success
 /// case uses the shared isolated-archive fixture.
-@Suite("ArchiveAtomicAppend")
+@Suite("ArchiveAtomicAppend", Tier2Trait())
 struct ArchiveAtomicAppendTests {
 
     /// A fault the test body raises itself — no SQLite error involved, so the

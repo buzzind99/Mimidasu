@@ -5,7 +5,7 @@ import Testing
 /// The pure display-formatting surface of the archive models: duration and
 /// sentence-count text, chip labels and badge codes, and the auto-title
 /// snippet.
-@Suite("Archive models")
+@Suite("Archive models", Tier2Trait())
 struct ArchiveModelsTests {
 
     private func summary(

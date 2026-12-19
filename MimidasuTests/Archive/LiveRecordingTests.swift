@@ -9,7 +9,7 @@ import Testing
 /// everything behind it, and `drain()` does not resume until those writes and
 /// their main-actor callback have run.
 @MainActor
-@Suite("Live recording")
+@Suite("Live recording", Tier2Trait())
 struct LiveRecordingTests {
 
     /// The module's one main-actor callback, recorded for one test.

@@ -6,7 +6,7 @@ import Testing
 /// and the opened banner read: the badge fallback, the chip's identity, the
 /// auto-title fallback, the row meta line, the sentence-count and duration
 /// text, the date/time stamps, and the banner's character tally.
-@Suite("Archive models formatting")
+@Suite("Archive models formatting", Tier2Trait())
 struct ArchiveModelsFormattingTests {
 
     // MARK: - Helpers

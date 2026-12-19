@@ -8,7 +8,7 @@ import Testing
 /// `ArchiveStoreTests` so each suite stays a readable size; fixtures mirror
 /// that suite's.
 @MainActor
-@Suite("ArchiveStore file import")
+@Suite("ArchiveStore file import", Tier2Trait())
 struct ArchiveStoreFileImportTests {
 
     // MARK: - Fixtures

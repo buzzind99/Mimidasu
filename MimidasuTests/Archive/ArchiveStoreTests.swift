@@ -7,7 +7,7 @@ import Testing
 /// promote/rename/delete, the interrupted sweep, and the degraded latch.
 /// Every test owns a private temp directory and removes it with `defer`.
 @MainActor
-@Suite("ArchiveStore")
+@Suite("ArchiveStore", Tier1Trait())
 struct ArchiveStoreTests {
 
     // MARK: - Fixtures
@@ -156,7 +156,7 @@ struct ArchiveStoreTests {
 
     // MARK: - Finalize & the recents cap
 
-    @Test("finalize sets complete status, duration, and the saved flag")
+    @Test("finalize sets complete status, duration, and the saved flag", Tier0Trait())
     func finalizeSetsComplete() {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
@@ -181,7 +181,7 @@ struct ArchiveStoreTests {
         #expect(summary.chunkMS == 160)
     }
 
-    @Test("the 11th recent evicts the oldest, and Saved and recording rows always survive")
+    @Test("the 11th recent evicts the oldest, and Saved and recording rows always survive", Tier0Trait())
     func capEvictsOldestUnsaved() throws {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
@@ -222,7 +222,7 @@ struct ArchiveStoreTests {
         #expect(recording.flatMap { id in ((try? store.sessionResult(id: id).get()) ?? nil)?.summary.status } == .recording)
     }
 
-    @Test("promote moves a recent to the Saved tier")
+    @Test("promote moves a recent to the Saved tier", Tier0Trait())
     func promoteMovesToSaved() {
         let (store, cleanup) = makeStore()
         defer { cleanup() }
@@ -256,7 +256,7 @@ struct ArchiveStoreTests {
         #expect(store.requireSession(id: id + 999) == nil)
     }
 
-    @Test("delete removes the session and cascades to its sentences and translations")
+    @Test("delete removes the session and cascades to its sentences and translations", Tier0Trait())
     func deleteCascades() throws {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
