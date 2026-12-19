@@ -17,7 +17,11 @@ import Testing
 /// part of the gate — when it is missing the engine degrades to the
 /// forced-final cap, which the end-to-end pass pins deterministically. All
 /// waits are bounded (~30 s budget); no bare sleeps.
-@Suite("CrispASREngine (live runtime)", .serialized, .enabled(if: TestEnvironment.crispRuntimeAvailable))
+@Suite(
+    "CrispASREngine (live runtime)", .serialized,
+    .enabled(if: TestEnvironment.crispRuntimeAvailable), Tier3Trait(),
+    .timeLimit(.minutes(2))
+)
 struct CrispASREngineLiveTests {
 
     // MARK: - Helpers

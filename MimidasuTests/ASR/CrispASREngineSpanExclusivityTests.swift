@@ -7,7 +7,7 @@ import Testing
 /// the unbound-timings refusal over the scripted fake library, split from
 /// the span suite to keep each file focused. Runs without a model or the
 /// native runtime.
-@Suite("CrispASREngine (fake library, span exclusivity)")
+@Suite("CrispASREngine (fake library, span exclusivity)", Tier2Trait())
 struct CrispASREngineSpanExclusivityTests {
     private let tmp: TemporaryDirectory
 

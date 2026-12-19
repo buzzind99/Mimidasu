@@ -4,7 +4,7 @@ import Testing
 /// Tests `MockASREngine`'s pure-Swift pipeline: the RMS speech threshold,
 /// the randomized sentence cadence (`nextSentenceAt`), the single-slot poll
 /// FIFO, sample accounting, and the finish-time flush of a pending final.
-@Suite("MockASREngine")
+@Suite("MockASREngine", Tier2Trait())
 struct MockASREngineTests {
 
     // MARK: - Fixtures

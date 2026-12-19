@@ -5,7 +5,7 @@ import Testing
 /// Tests `CrispASREngine`'s span decode and VAD span APIs and the closed
 /// latch over the scripted fake library, split from the lifecycle suite to
 /// keep each file focused. Runs without a model or the native runtime.
-@Suite("CrispASREngine (fake library, span)")
+@Suite("CrispASREngine (fake library, span)", Tier2Trait())
 struct CrispASREngineSpanTests {
     private let tmp: TemporaryDirectory
 

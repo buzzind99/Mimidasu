@@ -15,7 +15,7 @@ import Testing
 /// tests inject a no-op/recording `shutdownRuntime`: freeing the
 /// process-global VAD cache while the parallel live suite uses it is exactly
 /// the cross-suite race retirement must not cause.
-@Suite("ASREngineFactory", .serialized)
+@Suite("ASREngineFactory", .serialized, Tier1Trait(), .timeLimit(.minutes(2)))
 struct ASREngineFactoryTests {
 
     /// Re-arms the factory's warm cache before every test: retirement
@@ -239,7 +239,8 @@ struct ASREngineFactoryTests {
 
     @Test(
         "retireWarmEngine releases the cached engine; the factory hands out nothing until re-armed",
-        .enabled(if: TestEnvironment.nativeASRDylibAvailable)
+        .enabled(if: TestEnvironment.nativeASRDylibAvailable),
+        Tier0Trait()
     )
     func retireWarmEngineForcesFreshEngine() {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
@@ -320,7 +321,7 @@ struct ASREngineFactoryTests {
         )
     }
 
-    @Test("a stale-model close that leaks poisons the runtime: a later clean retire still skips the shutdown")
+    @Test("a stale-model close that leaks poisons the runtime: a later clean retire still skips the shutdown", Tier0Trait())
     func stalePathLeakPoisonsRuntimeShutdown() async throws {
         defer { ASREngineFactory.retireWarmEngine(shutdownRuntime: {}) }
         let leakingLibrary = FakeCrispASRLibrary()
@@ -374,7 +375,7 @@ struct ASREngineFactoryTests {
         )
     }
 
-    @Test("latchRetiredWithoutClose retires the cache without closing the warm engine")
+    @Test("latchRetiredWithoutClose retires the cache without closing the warm engine", Tier0Trait())
     func latchRetiredWithoutCloseSkipsClose() throws {
         defer { ASREngineFactory.rearmWarmCacheForTesting() }
         let library = FakeCrispASRLibrary()

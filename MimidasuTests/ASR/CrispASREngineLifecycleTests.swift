@@ -15,7 +15,7 @@ import Testing
 /// so the suite is NOT `.serialized`. Timelines converge through bounded
 /// `pollUntilOffMain` polls on the fake's recorded calls and the engine's
 /// mutex-guarded state, never bare sleeps.
-@Suite("CrispASREngine (fake library, lifecycle)")
+@Suite("CrispASREngine (fake library, lifecycle)", Tier2Trait())
 struct CrispASREngineLifecycleTests {
 
     // MARK: - Fixtures
@@ -533,7 +533,7 @@ extension CrispASREngineLifecycleTests {
 /// production, so it lives in its own suite instead of growing the lifecycle
 /// type's body. The engine's environment setter is injected here, so the
 /// tests never touch the real environment.
-@Suite("CrispASREngine (FunASR cache)")
+@Suite("CrispASREngine (FunASR cache)", Tier2Trait())
 struct CrispASREngineFunASRCacheTests {
     private let tmp: TemporaryDirectory
 

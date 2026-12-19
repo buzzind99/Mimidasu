@@ -25,7 +25,7 @@ private let fakeVADModelPath = "/tmp/fake-firered-vad.gguf"
 /// the hardware). Tests that exercise the engine shell cancel
 /// (`try Test.cancel`) when the dylib can't bind; the bind-failure test
 /// cancels on the inverse condition.
-@Suite("CrispASREngine")
+@Suite("CrispASREngine", Tier2Trait())
 struct CrispASREngineTests {
 
     /// One row of `hasDecodableSpeech`'s truth table. The rule is

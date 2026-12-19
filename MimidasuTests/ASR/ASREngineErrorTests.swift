@@ -4,7 +4,7 @@ import Testing
 /// Pins all five `ASREngineError` descriptions (surfaced verbatim to the
 /// user via the session failure card) and the short form that labels the
 /// sidebar/Settings engine row.
-@Suite("ASREngineError")
+@Suite("ASREngineError", Tier2Trait())
 struct ASREngineErrorTests {
 
     struct Row: Sendable {

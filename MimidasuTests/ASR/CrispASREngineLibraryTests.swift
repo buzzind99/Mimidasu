@@ -18,7 +18,7 @@ import Testing
 /// so the suite is NOT `.serialized`. Timelines converge through bounded
 /// `pollUntilOffMain` polls on the fake's recorded calls and the engine's
 /// mutex-guarded state, never bare sleeps.
-@Suite("CrispASREngine (fake library)")
+@Suite("CrispASREngine (fake library)", Tier2Trait())
 struct CrispASREngineLibraryTests {
 
     // MARK: - Fixtures
