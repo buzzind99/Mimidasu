@@ -77,16 +77,29 @@ extension SessionController {
     /// the engine off-main with the mock refused; reject a mock, missing,
     /// or non-native build through `onEngineUnavailable` preserving the
     /// build's typed failure when one exists; on success wire the engine's
-    /// error channel and fire `onCheckoutResolved`; prepare off-main;
-    /// record the warmed path only after that prepare succeeds (cleared
-    /// on failure); finally wait out any in-flight engine work off the
-    /// main actor and latch streaming off before returning, so nothing can
-    /// dispatch a concurrent decode on the session afterwards.
+    /// error channel; prepare off-main; record the warmed path only after
+    /// that prepare succeeds (cleared on failure); finally wait out any
+    /// in-flight engine work off the main actor and latch streaming off
+    /// before returning, so nothing can dispatch a concurrent decode on
+    /// the session afterwards. `onCheckoutResolved` fires only at
+    /// delivery — after prepare, the idle wait, and the final abort
+    /// checkpoint — so the owner's engine-failure state clears only when
+    /// an engine is actually handed out.
     /// `shouldContinue` is polled between steps; a false value throws
     /// `CancellationError`.
+    ///
+    /// Caller contract: exclusive. At most one checkout at a time, and no
+    /// live `begin` overlapping it — `checkoutInProgress` is a plain Bool
+    /// claim, not a refcount, so a second checkout would clear the first
+    /// one's claim on exit. Production composition enforces this (the
+    /// import lock is held for the whole run and phase guards refuse a
+    /// session start meanwhile), and `begin` refuses while the claim is
+    /// held as a backstop. Symmetrically, a checkout refuses while a
+    /// `begin` is in flight (`beginInProgress`).
     func checkoutWarmEngine(
         modelURL: URL, shouldContinue: @Sendable () -> Bool
     ) async throws -> CrispASREngine {
+        try throwIfBeginInProgress()
         checkoutInProgress = true
         defer { checkoutInProgress = false }
         if let warmUpTask {
@@ -97,19 +110,20 @@ extension SessionController {
         let build = await Task.detached(priority: .userInitiated) {
             makeEngine(modelURL, false)
         }.value
-        try throwIfCheckoutAborted(shouldContinue)
-        guard let builtEngine = build.engine, !builtEngine.isMock,
-              let engine = builtEngine as? CrispASREngine
-        else {
-            let failure = build.failure
-                ?? ASREngineError.createFailed("no native ASR engine could be built for checkout")
-            onEngineUnavailable?(failure)
-            throw failure
+        // Swap point: the factory evicts (closes) the cached engine when
+        // the build path differs from the cached one — before it
+        // constructs the replacement, so even a build that then fails
+        // (or an abort at the next checkpoint) has already closed the
+        // previously warmed engine. Forget that path here, before any
+        // exit below can leave it stale.
+        if warmedModelPath != nil, warmedModelPath != modelURL.path {
+            warmedModelPath = nil
         }
+        try throwIfCheckoutAborted(shouldContinue)
+        let engine = try validatedCheckoutEngine(from: build)
         engine.onEngineError = { [weak self] message in
             Task { @MainActor in self?.onEngineError?(message) }
         }
-        onCheckoutResolved?(engine.isMock, modelURL)
         try throwIfCheckoutAborted(shouldContinue)
         do {
             try await Task.detached(priority: .userInitiated) { try engine.prepare() }.value
@@ -125,21 +139,61 @@ extension SessionController {
         }
         warmedModelPath = modelURL.path
         try throwIfCheckoutAborted(shouldContinue)
-        // The idle wait blocks on a semaphore, so it runs off the main
-        // actor; the finishing latch lands after the hop back, before the
-        // engine is returned. Nothing else can start a span decode on this
-        // engine before the caller receives it from that return, so
-        // latching here keeps the same ordering as latching at the moment
-        // idleness was detected.
-        let idle = await Task.detached(priority: .userInitiated) {
-            engine.awaitIdleJobs(timeout: engine.drainTimeout)
-        }.value
+        let idle = await awaitCheckoutIdle(engine)
         guard idle else {
-            throw ASREngineError.createFailed("ASR engine did not become idle for checkout")
+            let failure = ASREngineError.createFailed(
+                "ASR engine did not become idle for checkout"
+            )
+            if warmedModelPath == modelURL.path {
+                warmedModelPath = nil
+            }
+            onEngineUnavailable?(failure)
+            throw failure
         }
         try throwIfCheckoutAborted(shouldContinue)
+        onCheckoutResolved?(engine.isMock, modelURL)
         engine.latchFinishingForImport()
         return engine
+    }
+
+    /// Entry guard of `checkoutWarmEngine`: a begin in flight owns the
+    /// factory engine, so the checkout refuses on the unavailable
+    /// channel before claiming anything.
+    private func throwIfBeginInProgress() throws {
+        guard !beginInProgress else {
+            let failure = ASREngineError.createFailed(
+                "Engine checkout refused while a session start is in progress"
+            )
+            onEngineUnavailable?(failure)
+            throw failure
+        }
+    }
+
+    /// The build-validation branch of `checkoutWarmEngine`: refuses a
+    /// mock, missing, or non-native build through `onEngineUnavailable`,
+    /// preserving the build's typed failure when one exists.
+    private func validatedCheckoutEngine(from build: ASREngineBuild) throws -> CrispASREngine {
+        guard let builtEngine = build.engine, !builtEngine.isMock,
+              let engine = builtEngine as? CrispASREngine
+        else {
+            let failure = build.failure
+                ?? ASREngineError.createFailed("no native ASR engine could be built for checkout")
+            onEngineUnavailable?(failure)
+            throw failure
+        }
+        return engine
+    }
+
+    /// The idle wait of `checkoutWarmEngine`: blocks on a semaphore, so
+    /// it runs off the main actor; the finishing latch lands after the
+    /// hop back, before the engine is returned. Nothing else can start
+    /// a span decode on this engine before the caller receives it from
+    /// that return, so latching there keeps the same ordering as
+    /// latching at the moment idleness was detected.
+    private func awaitCheckoutIdle(_ engine: CrispASREngine) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            engine.awaitIdleJobs(timeout: engine.drainTimeout)
+        }.value
     }
 
     /// Checkpoint between checkout steps: a caller that no longer wants the

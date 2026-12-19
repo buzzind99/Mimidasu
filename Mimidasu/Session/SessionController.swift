@@ -53,10 +53,12 @@ final class SessionController {
     /// native load, or a chosen engine failed to prepare or open its stream.
     /// `begin()` fails with this reason.
     var onEngineUnavailable: ((ASREngineError) -> Void)?
-    /// A checkout resolved its engine: its mock-ness (always false —
-    /// checkout rejects mock engines) and the model URL checked out. Lets
-    /// the owner clear engine-failure and mock state without
-    /// `onEngineChosen`, which belongs to live session begins.
+    /// A checkout resolved its engine and is about to return it: its
+    /// mock-ness (always false — checkout rejects mock engines) and the
+    /// model URL checked out. Lets the owner clear engine-failure and
+    /// mock state without `onEngineChosen`, which belongs to live
+    /// session begins. Fires only on delivery, never for an aborted or
+    /// failed checkout.
     var onCheckoutResolved: ((_ isMock: Bool, _ modelURL: URL?) -> Void)?
     /// A sentence left the buffer (append to transcript + enqueue translation).
     var onSentence: ((Sentence) -> Void)?
@@ -105,25 +107,38 @@ final class SessionController {
     /// path so the warm-up re-arms when the user switches models: the new
     /// GGUF gets prepared in the background instead of loading synchronously
     /// inside the first `begin` after the switch. Set only after a
-    /// successful prepare (warm-up or checkout) and cleared on failure for
-    /// that path, so repeat calls retry a load that never landed. Repeat
-    /// calls with the same warmed path are no-ops.
+    /// successful prepare (warm-up or checkout) and cleared unconditionally
+    /// on any failure, whichever path was recorded — a failed swap closes
+    /// the previously warmed engine, so its path must not be trusted
+    /// afterwards either. Repeat calls with the same warmed path are
+    /// no-ops.
     var warmedModelPath: String?
-    /// The retained warm-up task, while its creator has not awaited it to
-    /// completion. Later warm-up calls and checkout join it instead of
-    /// racing a parallel load.
+    /// The retained warm-up task, while it is still in flight. Later
+    /// warm-up calls and checkout join it instead of racing a parallel
+    /// load; a task clears its own slot on completion (see
+    /// `warmUpTaskToken`).
     var warmUpTask: Task<Void, Never>?
-    /// Identity of the retained task's creator: only that creator clears
-    /// the retained storage, so a late-finishing creator never drops a
-    /// successor's task.
+    /// Identity of the retained task: the task clears the retained
+    /// storage on completion only while its token is still current, so a
+    /// late-finishing task never drops a successor's task.
     var warmUpTaskToken: UUID?
     /// True while a checkout facade owns the factory engine. A warm-up
     /// requested in that window is swallowed instead of spawning: its load
     /// for another path would swap the engine out from under the
     /// checkout's prepare. Swallowing is safe — the checkout syncs
-    /// `warmedModelPath` for its own path on success, and a skipped
-    /// warm-up for the selected path simply re-spawns at the next refresh.
+    /// `warmedModelPath` for its own path on success, and a publication
+    /// pass landing in this window never reaches the warm-up at all: the
+    /// refresh tail defers whole under the import lock
+    /// (`pendingModelRefresh`) and re-runs at lock release, where the
+    /// warm-up is scheduled afresh.
     var checkoutInProgress = false
+    /// True while a `begin` is in flight: claimed synchronously at entry
+    /// (before the transition-tail wait) and released on every exit. A
+    /// checkout requested in that window refuses instead of swapping
+    /// the engine under begin's build — the symmetric half of the
+    /// `checkoutInProgress` backstop above. Plain Bool, not a refcount:
+    /// one begin at a time is the phase machine's composition contract.
+    var beginInProgress = false
     #if DEBUG
         private var debugIngressChunks = 0
     #endif
@@ -177,9 +192,28 @@ final class SessionController {
     /// `targetLang` is the selected translation target's BCP-47 code for
     /// session metadata.
     func begin(modelURL: URL?, modelID: String, targetLang: String = "en") async throws -> Bool {
+        // Claim the begin slot synchronously at entry, before any
+        // suspension (transition tail, capture, prepare): a checkout
+        // arriving while this begin is suspended still sees the claim
+        // and refuses, instead of swapping the engine under the build
+        // below.
+        beginInProgress = true
+        defer { beginInProgress = false }
         // A new session starts only after any in-flight transition settled: a
         // stop still tearing down must not interleave with this start.
         await transitionTail?.value
+        // A checkout owns the factory engine exclusively (see
+        // `checkoutWarmEngine`'s caller contract): building against it
+        // here would swap the engine under the checkout's prepare, so
+        // refuse instead. Production composition already prevents this
+        // overlap; this is the backstop.
+        if checkoutInProgress {
+            let failure = ASREngineError.createFailed(
+                "Session start refused while an engine checkout is in progress"
+            )
+            onEngineUnavailable?(failure)
+            throw failure
+        }
         stopRequested = false
         hasStopped = false
         pauseCompletedTask = nil
@@ -198,6 +232,11 @@ final class SessionController {
             // fails Start with its real reason; no engine and no failure just
             // means no model resolved.
             guard let failure = build.failure else { return false }
+            // The failed build attempted the native load: a path change
+            // evicted the previously warmed engine before constructing,
+            // and nothing is warmed now either way — forget the stale
+            // path so the next warm-up actually reloads.
+            warmedModelPath = nil
             onEngineUnavailable?(failure)
             throw failure
         }
@@ -216,6 +255,33 @@ final class SessionController {
         }
         sentenceBuffer = buffer
 
+        try await acquireEngineSession(for: engine)
+        engineChannel.started()
+
+        sessionMetadata = SessionMetadata(
+            startedAt: Date(),
+            sourceLang: TargetLanguage.japaneseCode,
+            targetLang: targetLang,
+            model: engine.isMock ? "mock" : modelID,
+            chunkMS: 160
+        )
+
+        // A native engine that prepared and opened is the warmed engine
+        // for its path; a mock loads nothing, so it never sets this.
+        if !engine.isMock, let modelURL {
+            warmedModelPath = modelURL.path
+        }
+
+        return true
+    }
+
+    /// The acquisition segment of `begin()`: capture start, then the
+    /// engine's prepare + stream open, with a stop check between steps.
+    /// A failure rolls the half-built session back; a failure thrown by
+    /// the engine itself surfaces on the unavailable channel (the UI
+    /// must name the engine, not imply the capture rig broke), while
+    /// capture failures and cancellation keep their own paths.
+    private func acquireEngineSession(for engine: ASREngine) async throws {
         do {
             try throwIfStopRequested()
             try await startCapture(for: engine)
@@ -229,27 +295,12 @@ final class SessionController {
             try throwIfStopRequested()
         } catch {
             rollbackFailedBegin()
-            // A failure thrown by the engine itself (its `prepare` or
-            // `openStream`) is the same class as one the factory refused: the
-            // UI must name the engine, not imply the capture rig broke.
-            // Capture failures and cancellation keep their own paths.
             if let engineError = error as? ASREngineError {
                 sessionDebugLog("[session] engine unavailable: \(engineError.localizedDescription)")
                 onEngineUnavailable?(engineError)
             }
             throw error
         }
-        engineChannel.started()
-
-        sessionMetadata = SessionMetadata(
-            startedAt: Date(),
-            sourceLang: TargetLanguage.japaneseCode,
-            targetLang: targetLang,
-            model: engine.isMock ? "mock" : modelID,
-            chunkMS: 160
-        )
-
-        return true
     }
 
     /// Latch check between the acquisition steps of `begin()`: a stop
@@ -360,8 +411,7 @@ final class SessionController {
     /// engine's sample counters, not the capture's. A no-op without a live
     /// engine (the session is already down) or once a stop owns the teardown.
     func performRestartCapture() async throws {
-        guard !stopRequested else { return }
-        guard let engine else { return }
+        guard !stopRequested, let engine else { return }
         // Defensive: fence any chunks still arriving from the dead stream.
         capture?.stop()
         try await startCapture(for: engine)
@@ -383,8 +433,7 @@ final class SessionController {
         await capture?.pause()
         // A stop that raced the capture pause owns the teardown: no flush
         // starts here; the queued stop's `finish` performs the final flush.
-        guard !stopRequested else { return }
-        guard let engine else { return }
+        guard !stopRequested, let engine else { return }
         disarmNoAudioWatchdog()
         // The flush decode is a multi-second C call whenever speech is in
         // flight — the channel keeps it off the main actor (mirrors
@@ -406,8 +455,7 @@ final class SessionController {
     /// flow. A stop that arrived while the HAL start was airborne owns the
     /// teardown: no watchdog and no channel reopening run afterwards.
     func performResume() async throws {
-        guard !stopRequested else { return }
-        guard let capture else { return }
+        guard !stopRequested, let capture else { return }
         try await capture.resume()
         guard !stopRequested else { return }
         engineChannel.markLive()

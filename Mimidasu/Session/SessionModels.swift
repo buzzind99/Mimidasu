@@ -120,28 +120,6 @@ struct SessionMetadata: Equatable, Codable {
     var sourceExt: String?
     /// The imported file's size in bytes.
     var fileSizeBytes: Int64?
-
-    init(
-        startedAt: Date,
-        sourceLang: String?,
-        targetLang: String?,
-        model: String?,
-        chunkMS: Int,
-        name: String? = nil,
-        sourceKind: ArchiveSourceKind? = nil,
-        sourceExt: String? = nil,
-        fileSizeBytes: Int64? = nil
-    ) {
-        self.startedAt = startedAt
-        self.sourceLang = sourceLang
-        self.targetLang = targetLang
-        self.model = model
-        self.chunkMS = chunkMS
-        self.name = name
-        self.sourceKind = sourceKind
-        self.sourceExt = sourceExt
-        self.fileSizeBytes = fileSizeBytes
-    }
 }
 
 enum SessionClock {

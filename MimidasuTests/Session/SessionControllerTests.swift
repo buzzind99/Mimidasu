@@ -1,6 +1,5 @@
 import Foundation
 @testable import Mimidasu
-import Synchronization
 import Testing
 
 /// Tests `SessionController` over the injected `makeEngine` / `makeCapture`
@@ -60,18 +59,6 @@ struct SessionControllerTests {
             controller: controller, live: live, latency: latency,
             engine: engine, capture: capture, log: log
         )
-    }
-
-    /// A real `CrispASREngine` over the fake library, backed by a throwaway
-    /// model file — the checkout facade requires the concrete engine type.
-    /// The caller removes the file.
-    private func makeCrispEngine(
-        library: FakeCrispASRLibrary
-    ) throws -> (engine: CrispASREngine, url: URL) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-checkout-\(UUID().uuidString).gguf")
-        try Data("gguf".utf8).write(to: url)
-        return try (CrispASREngine(modelPath: url, library: library), url)
     }
 
     // MARK: - warmUpIfNeeded
@@ -146,8 +133,8 @@ struct SessionControllerTests {
 
     /// Pins the production default: inside the unit-test host the warm-up is
     /// gated off (its detached engine construction would race the suites into
-    /// a ggml-metal init wedge). The scheduling tests above opt back in via
-    /// the `warmUpEnabled` seam.
+    /// a ggml-metal init wedge). The warm-up scheduling tests opt back in
+    /// via the `warmUpEnabled` seam.
     @Test("warm-up is suppressed by default in the unit-test host")
     func warmUpDefaultsSuppressedInTestHost() async {
         let log = CallLog()
@@ -256,7 +243,7 @@ struct SessionControllerTests {
     }
 
     @Test("begin rethrows a capture start failure and rolls back the capture")
-    func beginCaptureFailureThrows() async throws {
+    func beginCaptureFailureThrows() async {
         let sut = makeSUT(captureStartError: CaptureError.setupFailed(captureFailureDetail))
 
         let thrown = await #expect(throws: CaptureError.self) {

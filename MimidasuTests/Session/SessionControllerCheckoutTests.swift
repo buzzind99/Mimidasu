@@ -229,7 +229,10 @@ struct SessionControllerCheckoutTests {
         }
 
         #expect(log.names == ["factory allowMock=false"], "the build ran before the aborting checkpoint")
-        #expect(resolvedFired, "resolution fired before the aborting checkpoint")
+        #expect(
+            !resolvedFired,
+            "resolution fires only on delivery — this checkout aborted before prepare"
+        )
         #expect(library.openSessionCount == 0, "prepare never ran")
     }
 }

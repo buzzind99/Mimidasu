@@ -49,7 +49,7 @@ struct SessionControllerBeginTests {
     // MARK: - Acquisition failures
 
     @Test("a prepare failure rolls back the capture and rethrows")
-    func prepareFailureRollsBackCapture() async throws {
+    func prepareFailureRollsBackCapture() async {
         let sut = makeSUT(prepareError: ASREngineError.createFailed("model load failed"))
 
         await #expect(throws: ASREngineError.self) {
@@ -64,7 +64,7 @@ struct SessionControllerBeginTests {
     }
 
     @Test("an openStream failure rolls back the capture and rethrows")
-    func openStreamFailureRollsBackCapture() async throws {
+    func openStreamFailureRollsBackCapture() async {
         let sut = makeSUT(openStreamError: ASREngineError.createFailed("stream open failed"))
 
         await #expect(throws: ASREngineError.self) {
