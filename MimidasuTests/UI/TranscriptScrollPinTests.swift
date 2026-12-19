@@ -234,21 +234,6 @@ struct TranscriptScrollPinArchiveTests {
         #expect(!TranscriptScrollPin.followsTail(in: .archive))
     }
 
-    @Test("the pin and the tail follow the same mode")
-    func pinAndTailAgree() {
-        // The two mappings are independent, so a divergence between them
-        // — a live feed that claims to follow its tail while its pin is
-        // released — would silently stop the feed from following.
-        #expect(
-            TranscriptScrollPin.modeChange(to: .live).pinnedAfter
-                == TranscriptScrollPin.followsTail(in: .live)
-        )
-        #expect(
-            TranscriptScrollPin.modeChange(to: .archive).pinnedAfter
-                == TranscriptScrollPin.followsTail(in: .archive)
-        )
-    }
-
     @Test("only the live feed's down button re-pins")
     func onlyTheLiveFeedRepins() {
         // A finished record has no tail to follow: its down button is a

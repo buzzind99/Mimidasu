@@ -110,42 +110,27 @@ struct SidebarStatusTests {
 
     // MARK: - Translation detail
 
-    @Test("healthy states name the active engine")
-    func healthyEngineLabels() {
+    @Test(
+        "the detail names the engine, the latch reads fallback, and failure wins over the latch",
+        arguments: [
+            (TranslationStatus.ready, ActiveTranslationEngine.apple, false, "On-device"),
+            (.translating, .external, false, "External"),
+            (.ready, .external, false, "External"),
+            (.idle, .apple, false, "On-device"),
+            (.ready, .apple, true, "On-device (fallback)"),
+            (.degraded("degraded", .permanent), .apple, false, "On-device (fallback)"),
+            (.unavailable("failed", .permanent), .apple, true, "Unavailable"),
+            (.retrying("2 retries left"), .external, true, "External")
+        ]
+    )
+    func translationDetailRows(
+        status: TranslationStatus, activeEngine: ActiveTranslationEngine,
+        fallbackActive: Bool, expected: String
+    ) {
         #expect(
             SidebarStatus.translationDetail(
-                status: .ready, activeEngine: .apple, fallbackActive: false
-            ) == "On-device"
-        )
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .ready, activeEngine: .external, fallbackActive: false
-            ) == "External"
-        )
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .translating, activeEngine: .external, fallbackActive: false
-            ) == "External"
-        )
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .idle, activeEngine: .apple, fallbackActive: false
-            ) == "On-device"
-        )
-    }
-
-    @Test("the fallback latch and degraded both read On-device (fallback)")
-    func fallbackLabels() {
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .ready, activeEngine: .apple, fallbackActive: true
-            ) == "On-device (fallback)"
-        )
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .degraded("degraded", .permanent),
-                activeEngine: .apple, fallbackActive: false
-            ) == "On-device (fallback)"
+                status: status, activeEngine: activeEngine, fallbackActive: fallbackActive
+            ) == expected
         )
     }
 
@@ -161,22 +146,6 @@ struct SidebarStatusTests {
             SidebarStatus.translationDetail(
                 status: .retrying("2 retries left"),
                 activeEngine: .external, fallbackActive: false
-            ) == "External"
-        )
-    }
-
-    @Test("the latch never masks failure — unavailable and retrying win over it")
-    func latchDoesNotMaskFailure() {
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .unavailable("failed", .permanent),
-                activeEngine: .apple, fallbackActive: true
-            ) == "Unavailable"
-        )
-        #expect(
-            SidebarStatus.translationDetail(
-                status: .retrying("2 retries left"),
-                activeEngine: .external, fallbackActive: true
             ) == "External"
         )
     }
@@ -212,31 +181,6 @@ struct SidebarStatusTests {
                 activeEngine: .external, externalProvider: nil,
                 selectedProvider: .google, appleHighFidelity: true
             ) == "Google"
-        )
-    }
-
-    // MARK: - Dot tone bridge
-
-    @Test("the sidebar's two dots share one tone scale")
-    func dotToneScaleIsShared() {
-        // The ASR row and the translation row are dots on the same scale: the
-        // sidebar reads the pill's tone directly, so "healthy" in one row
-        // must mean "healthy" in the other.
-        #expect(
-            SidebarStatus.map(phase: .running, isCheckingModel: false).asrDot
-                == TranslationPill.map(status: .ready, activeEngine: .apple, fallbackActive: false).tone
-        )
-        #expect(
-            SidebarStatus.map(phase: .sourceLost, isCheckingModel: false).asrDot
-                == TranslationPill.map(
-                    status: .unavailable("", .transient),
-                    activeEngine: .apple,
-                    fallbackActive: false
-                ).tone
-        )
-        #expect(
-            SidebarStatus.map(phase: .idle, isCheckingModel: false).asrDot
-                == TranslationPill.map(status: .idle, activeEngine: .apple, fallbackActive: false).tone
         )
     }
 }

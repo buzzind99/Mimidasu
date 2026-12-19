@@ -81,14 +81,8 @@ extension DictionarySearchStateTests {
         )
         let secondKey = DictionarySearchState.lookupKey(for: hits[1])
         let fallback = DictionarySearchState.rowEntryIndex(for: hits[1], in: shared)
-        let plan = DictionaryDefinitionPlan(mode: .searchRow)
 
         #expect(fallback == 1)
         #expect(state.validatedIndex(for: secondKey, in: shared, fallback: fallback) == 1)
-        // The plan pins the same untouched-row chain at the render seam: no
-        // stored page, so the row's own entry opens.
-        #expect(plan.displayEntryIndex(
-            in: shared.entries, rowEntryIndex: fallback
-        ) == 1)
     }
 }

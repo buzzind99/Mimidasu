@@ -262,58 +262,25 @@ struct OverlaySettingsTests {
     // MARK: - Display-capped ranges
 
     @Test(
-        "a display dimension above the range plus the margin leaves the range unchanged",
-        arguments: [2000.0, 5000.0]
+        "cappedRange caps the upper bound at the display dimension less the margin, floored at the lower bound",
+        arguments: [
+            (360.0 ... 1600.0, 2000.0, 360.0 ... 1600.0),
+            (360.0 ... 1600.0, 5000.0, 360.0 ... 1600.0),
+            (360.0 ... 1600.0, 1000.0, 360.0 ... 952.0),
+            (280.0 ... 1200.0, Double.nan, 280.0 ... 1200.0),
+            (280.0 ... 1200.0, Double.infinity, 280.0 ... 1200.0),
+            (280.0 ... 1200.0, -Double.infinity, 280.0 ... 1200.0),
+            (360.0 ... 1600.0, 100.0, 360.0 ... 360.0),
+            (360.0 ... 1600.0, 408.0, 360.0 ... 360.0)
+        ]
     )
-    func cappedRangeUnchangedAboveRange(displayDimension: Double) {
-        let capped = OverlaySettings.cappedRange(
-            OverlaySettings.hudWidthRange, displayDimension: displayDimension
-        )
-
-        #expect(capped == OverlaySettings.hudWidthRange)
-    }
-
-    @Test("a smaller display dimension caps the upper bound at the dimension less the margin")
-    func cappedRangeCapsUpperAtDisplayDimensionLessMargin() {
-        let capped = OverlaySettings.cappedRange(
-            OverlaySettings.hudWidthRange, displayDimension: 1000
-        )
-
+    func cappedRange(
+        range: ClosedRange<Double>, displayDimension: Double, expected: ClosedRange<Double>
+    ) {
         #expect(OverlaySettings.displaySizeMargin == 48)
-        #expect(capped.lowerBound == 360)
-        #expect(capped.upperBound == 952)
-    }
-
-    @Test(
-        "a non-finite display dimension leaves the range unchanged",
-        arguments: [Double.nan, Double.infinity, -Double.infinity]
-    )
-    func cappedRangeUnchangedForNonFiniteDimension(displayDimension: Double) {
-        let capped = OverlaySettings.cappedRange(
-            OverlaySettings.translationWidthRange, displayDimension: displayDimension
+        #expect(
+            OverlaySettings.cappedRange(range, displayDimension: displayDimension) == expected
         )
-
-        #expect(capped == OverlaySettings.translationWidthRange)
-    }
-
-    @Test("a tiny display dimension floors the upper bound at the lower bound")
-    func cappedRangeFloorsUpperAtLowerBoundForTinyDisplay() {
-        let capped = OverlaySettings.cappedRange(
-            OverlaySettings.hudWidthRange, displayDimension: 100
-        )
-
-        #expect(capped.lowerBound == 360)
-        #expect(capped.upperBound == 360)
-    }
-
-    @Test("a display dimension exactly at the floor boundary caps to a single value")
-    func cappedRangeAtExactFloorBoundary() {
-        let capped = OverlaySettings.cappedRange(
-            OverlaySettings.hudWidthRange, displayDimension: 408
-        )
-
-        #expect(capped.lowerBound == 360)
-        #expect(capped.upperBound == 360)
     }
 
     // MARK: - Reset

@@ -36,6 +36,22 @@ struct ModelChoiceCardTests {
         return URLSession.shared.downloadTask(with: url)
     }
 
+    /// A downloader driven partway into its transfer: the delegate write
+    /// lands the downloading state both footer tests start from.
+    private func makeDownloadingDownloader() async throws -> ModelDownloader {
+        let downloader = makeDownloader()
+        let task = try makeDownloadTask()
+
+        downloader.urlSession(
+            .shared, downloadTask: task,
+            didWriteData: 250, totalBytesWritten: 250, totalBytesExpectedToWrite: 1000
+        )
+        #expect(await pollUntil {
+            downloader.state == .downloading(progress: 0.25, bytes: 250, total: 1000)
+        })
+        return downloader
+    }
+
     private func makeCard(
         choice: ASRModelChoice = .lite,
         resolvedURL: URL? = nil,
@@ -146,26 +162,9 @@ struct ModelChoiceCardTests {
         )
     }
 
-    @Test("the onboarding resting footer is the size alone")
-    func onboardingRestingFooter() {
-        #expect(
-            makeCard(resolvedURL: nil, footerStyle: .sizeOnly).chrome.footer
-                == .sizeOnly(size: "~250 MB")
-        )
-    }
-
     @Test("a download in flight replaces the footer's resting line")
     func downloadReplacesTheRestingLine() async throws {
-        let downloader = makeDownloader()
-        let task = try makeDownloadTask()
-
-        downloader.urlSession(
-            .shared, downloadTask: task,
-            didWriteData: 250, totalBytesWritten: 250, totalBytesExpectedToWrite: 1000
-        )
-        #expect(await pollUntil {
-            downloader.state == .downloading(progress: 0.25, bytes: 250, total: 1000)
-        })
+        let downloader = try await makeDownloadingDownloader()
 
         let card = makeCard(downloader: downloader, footerStyle: .sizeAndStatus)
 
@@ -200,16 +199,7 @@ struct ModelChoiceCardTests {
 
     @Test("the download status reaches the footer on the selected card only")
     func downloadStatusIsGatedOnTheSelection() async throws {
-        let downloader = makeDownloader()
-        let task = try makeDownloadTask()
-
-        downloader.urlSession(
-            .shared, downloadTask: task,
-            didWriteData: 250, totalBytesWritten: 250, totalBytesExpectedToWrite: 1000
-        )
-        #expect(await pollUntil {
-            downloader.state == .downloading(progress: 0.25, bytes: 250, total: 1000)
-        })
+        let downloader = try await makeDownloadingDownloader()
 
         let unpicked = makeCard(
             downloader: downloader, isSelected: false,
@@ -316,6 +306,7 @@ struct ModelChoiceCardTests {
             card.chrome.footer == .sizeOnly(size: ASRModelChoice.lite.approximateSize),
             "the onboarding footer is the size alone"
         )
+        #expect(ASRModelChoice.lite.approximateSize == "~250 MB", "the lite size literal")
     }
 
     // MARK: - The selection action

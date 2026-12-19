@@ -57,7 +57,8 @@ struct RubyTextViewTests {
             segment("今日", romaji: "kyou", lemma: "今日"),
             segment("、"),
             segment(" "),
-            segment("ラーメン", romaji: "raamen")
+            segment("ラーメン", romaji: "raamen"),
+            segment("3", romaji: "san")
         ]
 
         let units = RubyTextView.segmentedUnits(for: segments, annotation: .none)
@@ -66,20 +67,12 @@ struct RubyTextViewTests {
             .word(surface: "今日", note: nil),
             .inert(surface: "、"),
             .inert(surface: " "),
-            .word(surface: "ラーメン", note: nil)
+            .word(surface: "ラーメン", note: nil),
+            .word(surface: "3", note: nil)
         ])
     }
 
-    @Test("numeral runs stay tappable word units")
-    func numeralRunsAreWords() {
-        let units = RubyTextView.segmentedUnits(
-            for: [segment("3", romaji: "san")], annotation: .none
-        )
-
-        #expect(units == [.word(surface: "3", note: nil)])
-    }
-
-    @Test("romaji notes follow the annotation mode and hide when equal to the surface")
+    @Test("romaji and furigana notes follow the annotation mode and hide when equal to the surface")
     func romajiNotes() {
         let segments = [
             segment("私", romaji: "watashi", furigana: "わたし"),
@@ -94,16 +87,14 @@ struct RubyTextViewTests {
             .word(surface: "は", note: "wa"),
             .word(surface: "ASR", note: nil)
         ])
-    }
 
-    @Test("furigana notes follow the annotation mode")
-    func furiganaNotes() {
-        let units = RubyTextView.segmentedUnits(
-            for: [segment("私", romaji: "watashi", furigana: "わたし")],
-            annotation: .furigana
-        )
+        let furigana = RubyTextView.segmentedUnits(for: segments, annotation: .furigana)
 
-        #expect(units == [.word(surface: "私", note: "わたし")])
+        #expect(furigana == [
+            .word(surface: "私", note: "わたし"),
+            .word(surface: "は", note: nil),
+            .word(surface: "ASR", note: nil)
+        ])
     }
 
     // MARK: - Activation rule

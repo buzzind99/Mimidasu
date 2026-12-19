@@ -122,9 +122,6 @@ struct OverlayPresentationTests {
         let snapshot = OverlaySettingsSnapshot(settings: nil)
 
         #expect(snapshot == makeSnapshot())
-        #expect(snapshot.panelOpacity == OverlaySettings.panelOpacityDefault)
-        #expect(snapshot.hudWidth == OverlaySettings.hudWidthDefault)
-        #expect(snapshot.translationAnchor == OverlaySettings.translationAnchorDefault)
     }
 
     @Test("a snapshot from a settings store reflects the stored values")

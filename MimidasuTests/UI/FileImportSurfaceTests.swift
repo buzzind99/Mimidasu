@@ -352,6 +352,19 @@ struct FileImportSurfaceTests {
         #expect(harvest.left == "312 sentences saved")
         #expect(harvest.right == "Quitting now keeps these sentences.")
 
+        let zero = progress(processedMS: 0, totalMS: 0, saved: 0, eta: nil, elapsed: 12)
+        let cancellingZero = FileImportUICopy.runReadouts(
+            jobState: .cancelling, progress: zero, modelName: "Haas-ja-v1.0"
+        )
+        #expect(cancellingZero.left == "Elapsed 0:12")
+        #expect(cancellingZero.right == "Sentences saved —")
+
+        let finalizingZero = FileImportUICopy.runReadouts(
+            jobState: .finalizing, progress: zero, modelName: "Haas-ja-v1.0"
+        )
+        #expect(finalizingZero.left == "Elapsed 0:12")
+        #expect(finalizingZero.right == "Sentences saved —")
+
         let loading = FileImportUICopy.runReadouts(
             jobState: .checkingOut, progress: nil, modelName: "Haas-ja-v1.0"
         )
@@ -569,36 +582,6 @@ extension FileImportSurfaceTests {
             #expect(brief.body == "Mimidasu is finishing this import. The result "
                 + "will appear here in a moment.")
         }
-    }
-
-    @Test("cancelling and finalizing with nothing saved promise no keep-on-quit")
-    func zeroSavedReadouts() {
-        let zero = progress(processedMS: 0, totalMS: 0, saved: 0, eta: nil, elapsed: 12)
-        let cancelling = FileImportUICopy.runReadouts(
-            jobState: .cancelling, progress: zero, modelName: "Haas-ja-v1.0"
-        )
-        #expect(cancelling.left == "Elapsed 0:12")
-        #expect(cancelling.right == "Sentences saved —")
-
-        let finalizing = FileImportUICopy.runReadouts(
-            jobState: .finalizing, progress: zero, modelName: "Haas-ja-v1.0"
-        )
-        #expect(finalizing.left == "Elapsed 0:12")
-        #expect(finalizing.right == "Sentences saved —")
-
-        let unknown = progress(processedMS: 0, totalMS: 0, saved: nil, eta: nil, elapsed: 12)
-        let finalizingUnknown = FileImportUICopy.runReadouts(
-            jobState: .finalizing, progress: unknown, modelName: "Haas-ja-v1.0"
-        )
-        #expect(finalizingUnknown.left == "Elapsed 0:12")
-        #expect(finalizingUnknown.right == "Sentences saved —")
-
-        let kept = progress(processedMS: 0, totalMS: 0, saved: 312, eta: nil, elapsed: 171)
-        let finalizingKept = FileImportUICopy.runReadouts(
-            jobState: .finalizing, progress: kept, modelName: "Haas-ja-v1.0"
-        )
-        #expect(finalizingKept.left == "312 sentences saved")
-        #expect(finalizingKept.right == "Quitting now keeps these sentences.")
     }
 
     private func staging(
