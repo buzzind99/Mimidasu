@@ -153,72 +153,51 @@ struct SessionControllerWarmUpTests {
         #expect(controller.warmUpTask == nil, "the successor cleared the retained slot")
     }
 
-    /// The failed begin build attempted the native load and left nothing
-    /// warmed: a previously recorded warmed path is forgotten so the
-    /// next warm-up reloads instead of trusting it.
-    @Test("a failed begin build clears the warmed path")
-    func beginBuildFailureClearsWarmedPath() async throws {
+    /// The `begin` outcomes past the build: a refused build, a mock
+    /// fallback for a requested model, a mock with no requested model, a
+    /// capture start failure, and an `openStream` failure. Every outcome
+    /// except the model-less mock evicted the previously warmed engine,
+    /// so the recorded warm path is forgotten (and, where the original
+    /// scenario reloaded, a later warm-up reloads the old model); the
+    /// model-less mock never touched the factory cache, so the warm path
+    /// stays recorded and short-circuits a repeat warm-up.
+    enum BeginOutcome: String, CaseIterable, Sendable {
+        case buildRefused
+        case mockFallback
+        case mockNoModelKeeps
+        case captureThrows
+        case openStreamThrows
+
+        var captureStartError: CaptureError? {
+            switch self {
+            case .captureThrows:
+                .setupFailed("capture denied")
+            default:
+                nil
+            }
+        }
+
+        var fallbackFailure: ASREngineError {
+            .createFailed("native load failed")
+        }
+
+        var streamFailure: ASREngineError {
+            .createFailed("stream open failed")
+        }
+    }
+
+    @Test("begin outcomes apply the warmed-path contract", arguments: BeginOutcome.allCases)
+    func beginOutcomeWarmedPathContract(outcome: BeginOutcome) async throws {
         let log = CallLog()
-        let good = ScriptedASREngine(log: log)
-        let factoryCalls = Mutex(0)
-        let controller = SessionController(
-            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in
-                let call = factoryCalls.withLock { count in count += 1; return count }
-                log.record("factory")
-                return call == 1 ? ASREngineBuild(engine: good) : ASREngineBuild(failure: .createFailed("no session"))
-            },
-            makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+        let factoryCalls = FactoryCallCounter()
+        let controller = makeBeginOutcomeController(
+            outcome: outcome, log: log, factoryCalls: factoryCalls
         )
         var unavailable: [ASREngineError] = []
         controller.onEngineUnavailable = { failure in unavailable.append(failure) }
-
-        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
-
-        let thrown = await #expect(throws: ASREngineError.self) {
-            _ = try await controller.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
-        }
-        let error = try #require(thrown)
-        guard case .createFailed = error else {
-            Issue.record("expected .createFailed, got \(error)")
-            return
-        }
-        #expect(unavailable == [error])
-        #expect(
-            controller.warmedModelPath == nil,
-            "the failed begin build forgets the warmed path"
-        )
-    }
-
-    /// A DEBUG mock fallback during `begin` for a requested model means the
-    /// native build was attempted after the factory evicted the previously
-    /// warmed engine: the recorded warm path is stale and must be forgotten
-    /// so a later warm-up for the old model reloads in the background.
-    @Test("a mock-fallback begin for a requested model clears the warmed path")
-    func beginMockFallbackClearsWarmedPath() async throws {
-        let log = CallLog()
-        let warm = ScriptedASREngine(log: log, isMock: false)
-        let fallback = ScriptedASREngine(log: log, isMock: true)
-        let failure = ASREngineError.createFailed("native load failed")
-        let factoryCalls = Mutex(0)
-        let controller = SessionController(
-            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in
-                let call = factoryCalls.withLock { count in count += 1; return count }
-                log.record("factory")
-                if call == 2 {
-                    return ASREngineBuild(engine: fallback, failure: failure)
-                }
-                return ASREngineBuild(engine: warm)
-            },
-            makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
-        )
         var chosenIsMock = false
         var chosenFailure: ASREngineError?
-        controller.onEngineChosen = { isMock, _, mockFailure in
+        controller.onEngineChosen = { (isMock: Bool, _: URL?, mockFailure: ASREngineError?) in
             chosenIsMock = isMock
             chosenFailure = mockFailure
         }
@@ -227,140 +206,161 @@ struct SessionControllerWarmUpTests {
         #expect(controller.warmedModelPath == warmUpModelURL.path)
 
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
-        let started = try await controller.begin(modelURL: otherURL, modelID: sessionModelID)
+        let beginURL = beginURL(for: outcome, otherURL: otherURL)
 
-        #expect(started)
-        #expect(chosenIsMock)
-        #expect(chosenFailure == failure)
-        #expect(
-            controller.warmedModelPath == nil,
-            "the mock fallback evicted the previously warmed engine"
+        switch outcome {
+        case .buildRefused:
+            let thrown = await #expect(throws: ASREngineError.self) {
+                _ = try await controller.begin(modelURL: beginURL, modelID: sessionModelID)
+            }
+            let error = try #require(thrown)
+            guard case .createFailed = error else {
+                Issue.record("expected .createFailed, got \(error)")
+                return
+            }
+            #expect(unavailable == [error])
+        case .mockFallback:
+            let started = try await controller.begin(modelURL: beginURL, modelID: sessionModelID)
+            #expect(started)
+            #expect(chosenIsMock)
+            #expect(chosenFailure == outcome.fallbackFailure)
+        case .mockNoModelKeeps:
+            let started = try await controller.begin(modelURL: beginURL, modelID: sessionModelID)
+            #expect(started)
+        case .captureThrows:
+            await #expect(throws: CaptureError.self) {
+                _ = try await controller.begin(modelURL: beginURL, modelID: sessionModelID)
+            }
+        case .openStreamThrows:
+            let thrown = await #expect(throws: ASREngineError.self) {
+                _ = try await controller.begin(modelURL: beginURL, modelID: sessionModelID)
+            }
+            let error = try #require(thrown)
+            #expect(error == outcome.streamFailure)
+            #expect(
+                unavailable == [outcome.streamFailure],
+                "the engine error surfaces on the unavailable channel"
+            )
+        }
+
+        await assertWarmPathAftermath(
+            outcome: outcome, controller: controller, factoryCalls: factoryCalls
         )
-
-        let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(reload != nil, "the forgotten path schedules a fresh load")
-        await reload?.value
-        #expect(factoryCalls.withLock { count in count } == 3, "the old path reloads")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
     }
 
-    /// A mock built for no requested model never touched the factory cache:
-    /// the previously warmed path stays recorded and a repeat warm-up for it
-    /// remains a no-op.
-    @Test("a mock begin without a requested model keeps the warmed path")
-    func beginMockWithoutModelKeepsWarmedPath() async throws {
-        let log = CallLog()
-        let warm = ScriptedASREngine(log: log, isMock: false)
-        let modelLessMock = ScriptedASREngine(log: log, isMock: true)
-        let factoryCalls = Mutex(0)
-        let controller = SessionController(
+    /// Reference box for the engine-factory call counter shared with closures.
+    final class FactoryCallCounter: Sendable {
+        private let value = Mutex(0)
+
+        func bump() -> Int {
+            value.withLock { count in
+                count += 1
+                return count
+            }
+        }
+
+        var current: Int {
+            value.withLock { count in count }
+        }
+    }
+
+    private func makeBeginOutcomeController(
+        outcome: BeginOutcome, log: CallLog, factoryCalls: FactoryCallCounter
+    ) -> SessionController {
+        let warmEngine = ScriptedASREngine(log: log, isMock: false)
+        let fallbackEngine = ScriptedASREngine(log: log, isMock: true)
+        let modelLessEngine = ScriptedASREngine(log: log, isMock: true)
+        let streamFailingEngine = ScriptedASREngine(
+            log: log, openStreamError: outcome.streamFailure, isMock: false
+        )
+        return SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { modelURL, _ in
-                factoryCalls.withLock { count in count += 1 }
-                if modelURL == nil {
-                    return ASREngineBuild(engine: modelLessMock)
+                let call = factoryCalls.bump()
+                log.record("factory")
+                switch outcome {
+                case .buildRefused:
+                    if call == 1 {
+                        return ASREngineBuild(engine: warmEngine)
+                    }
+                    return ASREngineBuild(failure: .createFailed("no session"))
+                case .mockFallback:
+                    if call == 2 {
+                        return ASREngineBuild(engine: fallbackEngine, failure: outcome.fallbackFailure)
+                    }
+                    return ASREngineBuild(engine: warmEngine)
+                case .mockNoModelKeeps:
+                    if modelURL == nil {
+                        return ASREngineBuild(engine: modelLessEngine)
+                    }
+                    return ASREngineBuild(engine: warmEngine)
+                case .captureThrows:
+                    return ASREngineBuild(engine: warmEngine)
+                case .openStreamThrows:
+                    return ASREngineBuild(engine: streamFailingEngine)
                 }
-                return ASREngineBuild(engine: warm)
-            },
-            makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
-        )
-
-        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
-
-        let started = try await controller.begin(modelURL: nil, modelID: sessionModelID)
-
-        #expect(started)
-        #expect(
-            controller.warmedModelPath == warmUpModelURL.path,
-            "a mock with no model leaves the warm cache and its path intact"
-        )
-        #expect(
-            controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil,
-            "the recorded path still short-circuits a repeat warm-up"
-        )
-        #expect(factoryCalls.withLock { count in count } == 2)
-    }
-
-    /// `begin` that gets past the build but fails to start capture still
-    /// evicted the previously warmed engine: the stale warm path is forgotten
-    /// and a later warm-up reloads.
-    @Test("a begin whose capture start fails clears the warmed path")
-    func beginCaptureFailureClearsWarmedPath() async {
-        let log = CallLog()
-        let native = ScriptedASREngine(log: log, isMock: false)
-        let factoryCalls = Mutex(0)
-        let controller = SessionController(
-            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in
-                factoryCalls.withLock { count in count += 1 }
-                return ASREngineBuild(engine: native)
             },
             makeCapture: {
-                ScriptedCapture(log: log, startError: CaptureError.setupFailed("capture denied"))
+                ScriptedCapture(log: log, startError: outcome.captureStartError)
             },
             warmUpEnabled: { true }
         )
-
-        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
-
-        let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
-        await #expect(throws: CaptureError.self) {
-            _ = try await controller.begin(modelURL: otherURL, modelID: sessionModelID)
-        }
-
-        #expect(
-            controller.warmedModelPath == nil,
-            "the failed acquisition forgets the warmed path"
-        )
-        let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(reload != nil, "the forgotten path schedules a fresh load")
-        await reload?.value
-        #expect(factoryCalls.withLock { count in count } == 3, "the old path reloads")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
     }
 
-    /// A native build whose `openStream` throws also forgets the warmed path.
-    @Test("a begin whose openStream fails clears the warmed path")
-    func beginOpenStreamFailureClearsWarmedPath() async throws {
-        let log = CallLog()
-        let failure = ASREngineError.createFailed("stream open failed")
-        let native = ScriptedASREngine(log: log, openStreamError: failure, isMock: false)
-        let factoryCalls = Mutex(0)
-        let controller = SessionController(
-            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { _, _ in
-                factoryCalls.withLock { count in count += 1 }
-                return ASREngineBuild(engine: native)
-            },
-            makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
-        )
-        var unavailable: [ASREngineError] = []
-        controller.onEngineUnavailable = { error in unavailable.append(error) }
-
-        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
-
-        let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
-        let thrown = await #expect(throws: ASREngineError.self) {
-            _ = try await controller.begin(modelURL: otherURL, modelID: sessionModelID)
+    private func beginURL(for outcome: BeginOutcome, otherURL: URL) -> URL? {
+        switch outcome {
+        case .buildRefused:
+            warmUpModelURL
+        case .mockNoModelKeeps:
+            nil
+        default:
+            otherURL
         }
-        let error = try #require(thrown)
+    }
 
-        #expect(error == failure)
-        #expect(unavailable == [failure], "the engine error surfaces on the unavailable channel")
-        #expect(
-            controller.warmedModelPath == nil,
-            "the failed acquisition forgets the warmed path"
-        )
-        let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(reload != nil, "the forgotten path schedules a fresh load")
-        await reload?.value
-        #expect(factoryCalls.withLock { count in count } == 3, "the old path reloads")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+    private func assertWarmPathAftermath(
+        outcome: BeginOutcome, controller: SessionController, factoryCalls: FactoryCallCounter
+    ) async {
+        if outcome == .mockNoModelKeeps {
+            #expect(
+                controller.warmedModelPath == warmUpModelURL.path,
+                "a mock with no model leaves the warm cache and its path intact"
+            )
+            #expect(
+                controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil,
+                "the recorded path still short-circuits a repeat warm-up"
+            )
+            #expect(factoryCalls.current == 2)
+            return
+        }
+        switch outcome {
+        case .buildRefused:
+            #expect(
+                controller.warmedModelPath == nil,
+                "the failed begin build forgets the warmed path"
+            )
+        case .mockFallback:
+            #expect(
+                controller.warmedModelPath == nil,
+                "the mock fallback evicted the previously warmed engine"
+            )
+        case .captureThrows, .openStreamThrows:
+            #expect(
+                controller.warmedModelPath == nil,
+                "the failed acquisition forgets the warmed path"
+            )
+        case .mockNoModelKeeps:
+            break
+        }
+        if outcome == .mockFallback || outcome == .captureThrows
+            || outcome == .openStreamThrows
+        {
+            let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
+            #expect(reload != nil, "the forgotten path schedules a fresh load")
+            await reload?.value
+            #expect(factoryCalls.current == 3, "the old path reloads")
+            #expect(controller.warmedModelPath == warmUpModelURL.path)
+        }
     }
 
     /// A native engine that prepared and opened is the warmed engine for

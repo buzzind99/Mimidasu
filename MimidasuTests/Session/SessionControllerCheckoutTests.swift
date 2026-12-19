@@ -9,10 +9,6 @@ struct SessionControllerCheckoutTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(200))
-    }
-
     /// A real `CrispASREngine` over the fake library, backed by a throwaway
     /// model file — the checkout facade requires the concrete engine type.
     /// The caller removes the file.
@@ -67,7 +63,7 @@ struct SessionControllerCheckoutTests {
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
         }
-        await settle()
+        await SessionTestSettle.settle()
         #expect(
             log.names == ["factory mimidasu-warmup.gguf allowMock=false"],
             "checkout waits for the warm-up instead of loading in parallel"
@@ -138,7 +134,7 @@ struct SessionControllerCheckoutTests {
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: checkoutURL) { true }
         }
-        await settle()
+        await SessionTestSettle.settle()
         #expect(
             log.names == ["factory mimidasu-warmup.gguf"],
             "neither the successor load nor the checkout build starts beside the predecessor"

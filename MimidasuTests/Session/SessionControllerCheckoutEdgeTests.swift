@@ -13,10 +13,6 @@ struct SessionControllerCheckoutEdgeTests {
 
     private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(200))
-    }
-
     /// A real `CrispASREngine` over the fake library, backed by a throwaway
     /// model file — the checkout facade requires the concrete engine type.
     /// The caller removes the file.
@@ -65,7 +61,7 @@ struct SessionControllerCheckoutEdgeTests {
             "the first warm-up factory call is in flight"
         )
         let second = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
-        await settle()
+        await SessionTestSettle.settle()
         #expect(log.names == ["factory"], "the joining call waits instead of loading again")
 
         release.signal()

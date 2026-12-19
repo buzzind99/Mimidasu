@@ -133,22 +133,11 @@ struct SentenceBufferTests {
         #expect(sink.all.isEmpty)
     }
 
-    @Test("does not consume an index for an empty final")
-    func emptyFinalDoesNotConsumeIndex() {
-        let (buffer, sink) = makeSUT()
-
-        buffer.append(finalText: "", startSample: 0, endSample: oneSecondInSamples)
-        buffer.append(
-            finalText: shortFinal, startSample: oneSecondInSamples, endSample: twoSecondsInSamples
-        )
-
-        #expect(sink.all.map(\.index) == [0])
-    }
-
     @Test("advances the index only for emitted sentences")
     func indexAdvancesOnlyForEmittedSentences() {
         let (buffer, sink) = makeSUT()
 
+        buffer.append(finalText: "", startSample: 0, endSample: oneSecondInSamples)
         buffer.append(finalText: symbolOnlyFinal, startSample: 0, endSample: oneSecondInSamples)
         buffer.append(
             finalText: shortFinal, startSample: oneSecondInSamples, endSample: twoSecondsInSamples
