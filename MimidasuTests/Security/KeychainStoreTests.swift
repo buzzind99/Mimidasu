@@ -12,7 +12,7 @@ import Testing
 /// or a headless runner without keychain access surfaces
 /// `errSecInteractionNotAllowed`/`errSecMissingEntitlement` from
 /// `SecItemUpdate`/`SecItemAdd` and fails the suite.
-@Suite("KeychainStore")
+@Suite("KeychainStore", Tier1Trait())
 struct KeychainStoreTests {
 
     private let providerID = "test-provider"
@@ -37,7 +37,7 @@ struct KeychainStoreTests {
 
     // MARK: - Round trip
 
-    @Test("a saved key reads back unchanged")
+    @Test("a saved key reads back unchanged", Tier0Trait())
     func savedKeyReadsBackUnchanged() throws {
         let scoped = makeStore()
         defer { scoped.cleanup() }
@@ -65,7 +65,7 @@ struct KeychainStoreTests {
 
     // MARK: - Delete
 
-    @Test("delete removes the key")
+    @Test("delete removes the key", Tier0Trait())
     func deleteRemovesKey() throws {
         let scoped = makeStore()
         defer { scoped.cleanup() }
@@ -78,7 +78,7 @@ struct KeychainStoreTests {
 
     // MARK: - Isolation
 
-    @Test("keys are scoped per service and per provider account")
+    @Test("keys are scoped per service and per provider account", Tier0Trait())
     func keysAreScopedPerServiceAndProvider() throws {
         let scoped = makeStore()
         defer { scoped.cleanup() }

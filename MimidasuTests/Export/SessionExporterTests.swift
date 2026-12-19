@@ -6,7 +6,7 @@ import Testing
 /// plain text, SRT (comma ms), VTT (dot ms + header), and the JSON session
 /// document (verified by decoding back, plus a raw-key check pinning the
 /// v1 snake_case interchange contract).
-@Suite("SessionExporter")
+@Suite("SessionExporter", Tier2Trait())
 struct SessionExporterTests {
 
     // MARK: - Fixtures
@@ -119,7 +119,7 @@ struct SessionExporterTests {
         #expect(vtt == "\(expectedVttHeader)\n\n1\n01:01:01.999 --> 01:02:02.500\n\(englishTranslation)\n\n")
     }
 
-    @Test("negative timestamps clamp to zero")
+    @Test("negative timestamps clamp to zero", Tier0Trait())
     func negativeTimestampClampsToZero() {
         var entry = makeEntry(start: -3.5, end: 0, index: 0)
         entry.replaceTranslation(SentenceTranslation(lang: "en", text: englishTranslation))
@@ -129,7 +129,7 @@ struct SessionExporterTests {
         #expect(output == "1\n00:00:00,000 --> 00:00:00,000\n\(englishTranslation)\n\n")
     }
 
-    @Test("cue numbers stay contiguous across untranslated entries")
+    @Test("cue numbers stay contiguous across untranslated entries", Tier0Trait())
     func cueNumbersStayContiguous() {
         var first = makeEntry(start: sentenceStart, end: sentenceEnd, index: 0)
         first.replaceTranslation(SentenceTranslation(lang: "en", text: englishTranslation))
@@ -324,7 +324,7 @@ struct SessionExporterTests {
         #expect(format.id == expectedID)
     }
 
-    @Test("only the JSON format maps to the JSON content type")
+    @Test("only the JSON format maps to the JSON content type", Tier0Trait())
     func formatContentTypeMapsOnlyJSONToJSON() {
         #expect(SessionExporter.Format.json.contentType == .json)
         #expect(SessionExporter.Format.txt.contentType == .plainText)

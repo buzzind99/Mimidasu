@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - DylibLoader.open
 
-@Suite("DylibLoader opening")
+@Suite("DylibLoader opening", Tier2Trait())
 struct DylibLoaderOpenTests {
 
     @Test("a real dlopen failure surfaces dlerror's message")
@@ -54,7 +54,7 @@ struct DylibLoaderOpenTests {
 // MARK: - DylibLoader.candidates
 
 #if DEBUG
-    @Suite("DylibLoader candidates")
+    @Suite("DylibLoader candidates", Tier2Trait())
     struct DylibLoaderCandidatesTests {
 
         @Test("puts the bare name first and the debug checkout fallback last")
@@ -86,7 +86,7 @@ struct DylibLoaderOpenTests {
         }
     }
 
-    @Suite("DylibLoader env override", .serialized)
+    @Suite("DylibLoader env override", .serialized, Tier2Trait(), .timeLimit(.minutes(2)))
     struct DylibLoaderEnvOverrideTests {
 
         private static let envKey = "MIMIDASU_TEST_DYLIBLOADER_ENV_OVERRIDE"
