@@ -1,6 +1,13 @@
 #!/bin/zsh
 #   scripts/test.sh          run tests with coverage, print compact summary
 #   scripts/test.sh --fast   skip coverage (no instrumentation, no cov parse)
+#   scripts/test.sh --tier 0|1|2|3   tier selection (see scripts/test-tiers.tsv):
+#     0 smoke picks · 1 affected (codegraph -d 2 ∩ manifest + risk overlay, cap 8)
+#     · 2 full-minus-live (coverage gates; --fast allowed mid-work)
+#     · 3 full incl. live suites. No flag = tier 3 (legacy behavior).
+#     Tiers 0/1 always skip coverage+gates (selection runs). No --tier value is
+#     combined with explicit -only-testing: args (explicit selection wins).
+#   scripts/test.sh --audit-tiers   validate scripts/test-tiers.tsv only, exit
 #   scripts/test.sh <extra xcodebuild args...>
 #   MIMIDASU_PARALLEL_TESTING=1 scripts/test.sh   run suites across cloned
 #     destinations (-parallel-testing-enabled YES -maximum-parallel-testing-
@@ -27,10 +34,493 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 FAST=0
+TIER=3
+TIER_SET=0
+AUDIT_ONLY=0
 args=()
-for arg in "$@"; do
-  if [[ "$arg" == "--fast" ]]; then FAST=1; else args+=("$arg"); fi
+raw_args=("$@")
+arg_i=1
+while (( arg_i <= ${#raw_args[@]} )); do
+  arg="${raw_args[arg_i]}"
+  case "$arg" in
+    --fast) FAST=1 ;;
+    --audit-tiers) AUDIT_ONLY=1 ;;
+    --tier)
+      if [[ "$TIER_SET" -eq 1 ]]; then
+        echo "error: --tier given twice" >&2
+        exit 2
+      fi
+      arg_i=$((arg_i + 1))
+      if (( arg_i > ${#raw_args[@]} )) || [[ "${raw_args[arg_i]}" != [0-3] ]]; then
+        echo "error: --tier needs a value 0-3" >&2
+        exit 2
+      fi
+      TIER="${raw_args[arg_i]}"
+      TIER_SET=1 ;;
+    --tier=*)
+      if [[ "$TIER_SET" -eq 1 ]]; then
+        echo "error: --tier given twice" >&2
+        exit 2
+      fi
+      TIER="${arg#--tier=}"
+      if [[ "$TIER" != [0-3] ]]; then
+        echo "error: --tier needs a value 0-3" >&2
+        exit 2
+      fi
+      TIER_SET=1 ;;
+    *) args+=("$arg") ;;
+  esac
+  arg_i=$((arg_i + 1))
 done
+
+mkdir -p build  # the audit writes build/.tier-audit.json before anything else creates build/
+echo "==> tier audit"
+TEST_TIERS_OUT="build/.tier-audit.json" python3 - <<'PY'
+import collections, glob, json, os, re, sys
+
+def strip_strings_comments(lines):
+    out, in_block, in_multi = [], False, False
+    for ln in lines:
+        s, i = "", 0
+        while i < len(ln):
+            if in_multi:
+                j = ln.find('"""', i)
+                if j < 0: i = len(ln); break
+                in_multi, i = False, j + 3; continue
+            if in_block:
+                j = ln.find("*/", i)
+                if j < 0: i = len(ln); break
+                in_block, i = False, j + 2; continue
+            if ln.startswith('"""', i): in_multi, i = True, i + 3; continue
+            if ln.startswith("/*", i): in_block, i = True, i + 2; continue
+            if ln.startswith("//", i): break
+            c = ln[i]
+            if c == '"':
+                i += 1
+                while i < len(ln):
+                    if ln[i] == "\\": i += 2; continue
+                    if ln[i] == '"': i += 1; break
+                    i += 1
+                s += '""'; continue
+            s += c; i += 1
+        out.append(s)
+    return out
+
+TYPE_RE = re.compile(r'^\s*(?:final\s+|public\s+|internal\s+|private\s+|fileprivate\s+)*?(struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*)')
+EXT_RE = re.compile(r'^\s*(?:private\s+|public\s+|internal\s+|fileprivate\s+)*extension\s+([A-Za-z_][A-Za-z0-9_]*)')
+ATTR_RE = re.compile(r'^\s*@([A-Za-z_][A-Za-z0-9_]*)')
+FUNC_RE = re.compile(r'^\s*(?:[A-Za-z_][A-Za-z0-9_.<>\[\] ]*?\s+)?func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)')
+FUNC_HEAD_RE = re.compile(r'\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(')
+
+def scan_sig(sln, attr_text, idx):
+    """Scan a func signature starting on sln. Returns ("record", name, inner, idx, attr)
+    when the parameter list closes on this line, ("collect", state) when it spans
+    lines (state = [name, paren_depth, inner_text, idx, attr]), else None."""
+    hm = FUNC_HEAD_RE.search(sln)
+    if not hm:
+        return None
+    depth, inner, seen = 0, "", False
+    for ch in sln[hm.start():]:
+        if ch == "(":
+            depth += 1
+            seen = True
+            if depth > 1:
+                inner += ch
+        elif ch == ")":
+            depth -= 1
+            if depth >= 1:
+                inner += ch
+        elif seen and depth >= 1:
+            inner += ch
+    if seen and depth <= 0:
+        return ("record", hm.group(1), inner, idx, attr_text)
+    return ("collect", [hm.group(1), depth, inner, idx, attr_text])
+
+files = sorted(glob.glob("MimidasuTests/**/*.swift", recursive=True))
+recs, unattributed = [], []
+for f in files:
+    raw = open(f, encoding="utf-8", errors="replace").read().splitlines()
+    lines = strip_strings_comments(raw)
+    depth, stack, file_types = 0, [], {}
+    pending, pending_open, sig = [], 0, None
+    for idx, (ln, sln) in enumerate(zip(raw, lines), 1):
+        am, tm = ATTR_RE.match(sln), TYPE_RE.match(sln)
+        em = None if tm else EXT_RE.match(sln)
+        fm = FUNC_RE.match(sln) if not tm and not em else None
+        if sig is not None:
+            for ch in sln:
+                if ch == "(":
+                    sig[1] += 1
+                    if sig[1] > 1:
+                        sig[2] += ch
+                elif ch == ")":
+                    sig[1] -= 1
+                    if sig[1] >= 1:
+                        sig[2] += ch
+                elif sig[1] >= 1:
+                    sig[2] += ch
+            if sig[1] <= 0:
+                if stack:
+                    stack[-1]["tests"].append((sig[0], sig[3], bool(sig[2].strip()), sig[4]))
+                else:
+                    unattributed.append((f, sig[3], sig[0]))
+                sig = None
+                pending, pending_open = [], 0
+        elif am and not tm and not em:
+            pending.append((am.group(1), sln.strip()))
+            pending_open = max(0, pending_open + sln.count("(") - sln.count(")"))
+            if any(a == "Test" for a, _ in pending):
+                res = scan_sig(sln, " ".join(t for _, t in pending), idx)
+                if res and res[0] == "record":
+                    if stack:
+                        stack[-1]["tests"].append((res[1], res[3], bool(res[2].strip()), res[4]))
+                    else:
+                        unattributed.append((f, res[3], res[1]))
+                    pending, pending_open = [], 0
+                elif res:
+                    sig = res[1]
+        elif tm:
+            if sig is not None:
+                unattributed.append((f, sig[3], sig[0] + " (signature interrupted by declaration)"))
+                sig = None
+            elif any(a == "Test" for a, _ in pending):
+                unattributed.append((f, idx, "<@Test without func>"))
+            name = tm.group(2)
+            attrtext = " ".join(t for _, t in pending)
+            rec = {"name": name, "file": f, "line": idx, "depth": depth,
+                   "has_suite": any(a == "Suite" for a, _ in pending),
+                   "attr": attrtext,
+                   "serialized": ".serialized" in attrtext, "tests": [],
+                   "external_ext": False}
+            recs.append(rec); file_types[name] = rec; stack.append(rec)
+            pending, pending_open = [], 0
+        elif em:
+            if sig is not None:
+                unattributed.append((f, sig[3], sig[0] + " (signature interrupted by declaration)"))
+                sig = None
+            elif any(a == "Test" for a, _ in pending):
+                unattributed.append((f, idx, "<@Test without func>"))
+            name = em.group(1)
+            if name in file_types:
+                stack.append(file_types[name])
+            else:
+                rec = {"name": name, "file": f, "line": idx, "depth": depth,
+                       "has_suite": False, "serialized": False, "tests": [],
+                       "external_ext": True}
+                recs.append(rec); stack.append(rec)
+            pending, pending_open = [], 0
+        elif fm and any(a == "Test" for a, _ in pending):
+            if stack:
+                stack[-1]["tests"].append((fm.group(1), idx, bool(fm.group(2).strip()),
+                                           " ".join(t for _, t in pending)))
+            else:
+                unattributed.append((f, idx, fm.group(1)))
+            pending, pending_open = [], 0
+        elif any(a == "Test" for a, _ in pending) and FUNC_HEAD_RE.search(sln):
+            res = scan_sig(sln, " ".join(t for _, t in pending), idx)
+            if res and res[0] == "record":
+                if stack:
+                    stack[-1]["tests"].append((res[1], res[3], bool(res[2].strip()), res[4]))
+                else:
+                    unattributed.append((f, res[3], res[1]))
+                pending, pending_open = [], 0
+            elif res:
+                sig = res[1]
+        elif sln.strip() and pending_open == 0 and not am:
+            if any(a == "Test" for a, _ in pending):
+                unattributed.append((f, idx, "<@Test without func>"))
+            pending = []
+        elif sln.strip() and pending_open > 0:
+            if pending:
+                k, t = pending[-1]
+                pending[-1] = (k, t + " " + sln.strip())
+            pending_open = max(0, pending_open + sln.count("(") - sln.count(")"))
+        depth += sln.count("{") - sln.count("}")
+        while stack and depth <= stack[-1]["depth"]:
+            stack.pop()
+    if sig is not None:
+        unattributed.append((f, sig[3], sig[0] + " (unterminated signature)"))
+    elif any(a == "Test" for a, _ in pending):
+        unattributed.append((f, len(raw), "<@Test without func>"))
+primaries, merged_extra = {}, collections.defaultdict(list)
+for r in recs:
+    if r["external_ext"]:
+        merged_extra[r["name"]].extend(r["tests"])
+    else:
+        primaries.setdefault(r["name"], []).append(r)
+for name, tests in merged_extra.items():
+    if name in primaries:
+        target = next((r for r in primaries[name] if r["has_suite"] or r["tests"]), primaries[name][0])
+        target["tests"].extend(tests)
+errors = []
+suite_set = {}
+for name, lst in primaries.items():
+    like = [r for r in lst if r["has_suite"] or r["tests"]]
+    if not like:
+        continue
+    if len(lst) > 1:
+        errors.append(f"ambiguous suite name {name} ({len(lst)} types declare it; -only-testing: cannot tell them apart)")
+    suite_set[name] = like[0]
+for name, rec in suite_set.items():
+    if rec["depth"] > 0:
+        errors.append(f"{name}: suite type nested at depth {rec['depth']} in {rec['file']} — bare-name -only-testing: cannot address it; flatten the suite")
+if unattributed:
+    errors.append(f"{len(unattributed)} @Test func(s) outside any suite type (first: {unattributed[0][0]}:{unattributed[0][1]} {unattributed[0][2]})")
+try:
+    raw = open("scripts/test-tiers.tsv", encoding="utf-8").read().splitlines()
+except (OSError, UnicodeDecodeError) as e:
+    print(f"tier audit: FAIL — scripts/test-tiers.tsv unreadable ({e})")
+    sys.exit(1)
+suite_rows, test_rows = {}, []
+for ln, rawline in enumerate(raw, 1):
+    s = rawline.strip()
+    if not s or s.startswith("#"):
+        continue
+    parts = rawline.split("\t")
+    if len(parts) != 4:
+        errors.append(f"line {ln}: want 4 tab-separated fields (kind, id, tier, area): {rawline[:80]}")
+        continue
+    kind, tid, tier_s, area = parts
+    if kind not in ("suite", "test") or tier_s not in ("0", "1", "2", "3"):
+        errors.append(f"line {ln}: bad kind/tier: {rawline[:80]}")
+        continue
+    tier = int(tier_s)
+    if kind == "suite":
+        if tier == 0:
+            errors.append(f"line {ln}: suite rows carry tier 1-3 (tier0 is test rows only): {tid}")
+        if tid in suite_rows:
+            errors.append(f"line {ln}: suite {tid} classified twice")
+        suite_rows[tid] = (tier, area)
+    else:
+        if tier != 0:
+            errors.append(f"line {ln}: test rows carry tier 0 only: {tid}")
+        if tid in test_rows:
+            errors.append(f"line {ln}: tier0 test {tid} listed twice")
+        test_rows.append(tid)
+def capped(names):
+    return ", ".join(names[:20]) + (" …" if len(names) > 20 else "")
+missing = sorted(set(suite_set) - set(suite_rows))
+unknown = sorted(set(suite_rows) - set(suite_set))
+if missing:
+    errors.append(f"{len(missing)} suite(s) unclassified in scripts/test-tiers.tsv: {capped(missing)}")
+if unknown:
+    errors.append(f"{len(unknown)} manifest suite row(s) with no matching suite in source: {capped(unknown)}")
+for name, (tier, area) in suite_rows.items():
+    rec = suite_set.get(name)
+    if rec and area != rec["file"].split("/")[1]:
+        errors.append(f"{name}: manifest area {area} != source area {rec['file'].split('/')[1]} ({rec['file']})")
+for tid in test_rows:
+    if "/" not in tid:
+        errors.append(f"tier0 row {tid}: want SuiteType/testFunction")
+        continue
+    suite, func = tid.split("/", 1)
+    rec = suite_set.get(suite)
+    if rec is None:
+        errors.append(f"tier0 row {tid}: suite not in source")
+        continue
+    if suite in suite_rows and suite_rows[suite][0] == 3:
+        errors.append(f"tier0 row {tid}: points into a tier3 (live) suite")
+        continue
+    matches = [t for t in rec["tests"] if t[0] == func]
+    if len(matches) != 1:
+        errors.append(f"tier0 row {tid}: {len(matches)} matching test(s) in {suite} (want exactly 1)")
+    elif matches[0][2]:
+        errors.append(f"tier0 row {tid}: parameterized tests cannot be smoke rows")
+    elif "Tier0Trait(" not in matches[0][3]:
+        errors.append(f"tier0 row {tid}: @Test lacks Tier0Trait() (manifest and traits must agree)")
+trait0_sites = {(name, t[0]) for name, rec in suite_set.items() for t in rec["tests"]
+                if len(t) > 3 and "Tier0Trait(" in t[3]}
+row0_sites = {(tid.split("/", 1)[0], tid.split("/", 1)[1]) for tid in test_rows if "/" in tid}
+for suite, func in sorted(trait0_sites - row0_sites):
+    errors.append(f"{suite}/{func}: @Test carries Tier0Trait() but has no tier0 manifest row")
+for name, (tier, area) in suite_rows.items():
+    rec = suite_set.get(name)
+    if rec is None:
+        continue
+    attr = rec.get("attr", "")
+    expected = f"Tier{tier}Trait("
+    if expected not in attr:
+        errors.append(f"{name}: @Suite lacks {expected} (manifest tier {tier}; traits and manifest must agree)")
+    for other in range(4):
+        if other != tier and f"Tier{other}Trait(" in attr:
+            errors.append(f"{name}: @Suite carries Tier{other}Trait( but manifest tier is {tier}")
+    if rec["serialized"] and ".timeLimit(.minutes(2))" not in attr:
+        errors.append(f"{name}: serialized suite lacks .timeLimit(.minutes(2))")
+files_map = collections.defaultdict(list)
+for name, rec in suite_set.items():
+    files_map[rec["file"]].append(name)
+with open(os.environ["TEST_TIERS_OUT"], "w") as fh:
+    json.dump({"suites": {n: {"file": r["file"], "area": r["file"].split("/")[1],
+                               "tests": r["tests"], "serialized": r["serialized"]}
+                          for n, r in suite_set.items()},
+               "files": dict(files_map)}, fh)
+if errors:
+    print("tier audit: FAIL")
+    for e in errors[:30]:
+        print(f"  ✗ {e}")
+    if len(errors) > 30:
+        print(f"  … and {len(errors) - 30} more tier-audit errors")
+    sys.exit(1)
+c = collections.Counter(t for t, _ in suite_rows.values())
+print(f"tier audit: OK — {len(suite_set)} suites (tier1={c[1]} tier2={c[2]} tier3={c[3]}), {len(test_rows)} tier0 tests")
+PY
+if [[ "$AUDIT_ONLY" -eq 1 ]]; then
+  exit 0
+fi
+
+# Tier selection: build -only-testing: / -skip-testing: args from the manifest.
+# An explicit -only-testing: in the passthrough args always wins (targeted runs).
+EXPLICIT_ONLY=0
+for a in ${args[@]+"${args[@]}"}; do
+  case "$a" in -only-testing:*|-only-testing) EXPLICIT_ONLY=1 ;; esac
+done
+TIER_ARGS_FILE="build/.tier-args.txt"
+: > "$TIER_ARGS_FILE"
+if [[ "$EXPLICIT_ONLY" -eq 1 ]]; then
+  echo "==> tier $TIER: explicit -only-testing given; tier selection skipped"
+elif [[ "$TIER" -eq 3 && "$TIER_SET" -eq 0 ]]; then
+  echo "==> tier 3 (default): full run incl. live suites; --tier 2 excludes them"
+elif [[ "$TIER" -eq 3 ]]; then
+  echo "==> tier 3: full run incl. live suites"
+else
+  TIER="$TIER" python3 - <<'PY'
+import json, os, subprocess, sys
+tier = int(os.environ["TIER"])
+suite_tier, test_rows = {}, []
+for rawline in open("scripts/test-tiers.tsv", encoding="utf-8"):
+    parts = rawline.rstrip("\n").split("\t")
+    if len(parts) != 4 or parts[0].startswith("#"):
+        continue
+    if parts[0] == "suite":
+        suite_tier[parts[1]] = int(parts[2])
+    elif parts[0] == "test":
+        test_rows.append(parts[1])
+audit = json.load(open("build/.tier-audit.json"))
+args = []
+if tier == 0:
+    if not test_rows:
+        print("error: tier 0 selected no tests (manifest has no test rows)", file=sys.stderr)
+        sys.exit(2)
+    args = [f"-only-testing:MimidasuTests/{r}()" for r in test_rows]
+    print(f"==> tier 0 smoke: {len(test_rows)} tests (scripts/test-tiers.tsv)")
+elif tier == 2:
+    t3 = sorted(n for n, t in suite_tier.items() if t == 3)
+    args = [f"-skip-testing:MimidasuTests/{n}" for n in t3]
+    print(f"==> tier 2 full-minus-live: excluding {len(t3)} tier3 suite(s)")
+elif tier == 1:
+    OVERLAY = {"Session", "Archive", "Translation", "ASR", "Security", "Model", "State"}
+    def git_changed(cmd):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            print(f"error: {' '.join(cmd)} failed: {r.stderr.strip()[:300]}", file=sys.stderr)
+            sys.exit(2)
+        return [p for p in r.stdout.split("\0") if p]
+    changed = (git_changed(["git", "-c", "core.quotePath=false", "diff", "HEAD", "--name-only", "-z"])
+               + git_changed(["git", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"]))
+    prod = [p for p in changed if p.startswith("Mimidasu/") and p.endswith(".swift")]
+    changed_tests = [p for p in changed if p.startswith("MimidasuTests/") and p.endswith(".swift")]
+    support_changed = [p for p in changed_tests if p.startswith("MimidasuTests/TestSupport/")]
+    if support_changed:
+        shown = ", ".join(support_changed[:3]) + (" …" if len(support_changed) > 3 else "")
+        print(f"error: tier 1 cannot select the consumers of changed TestSupport file(s) ({shown}) — "
+              "shared fakes are invisible to the affected graph. Use --tier 2.", file=sys.stderr)
+        sys.exit(2)
+    files_map = audit["files"]
+    group_a = []
+    for p in changed_tests:
+        group_a.extend(sorted(files_map.get(p, [])))
+    areas = sorted({p.split("/")[1] for p in prod if len(p.split("/")) > 2} & OVERLAY)
+    overlay = sorted(n for n, t in suite_tier.items()
+                     if t == 1 and audit["suites"][n]["area"] in areas)
+    group_b = []
+    if prod:
+        try:
+            r = subprocess.run(["codegraph", "affected", "-d", "2", "-q"] + prod,
+                               capture_output=True, text=True)
+        except OSError as e:
+            print(f"error: codegraph affected could not run (tier1 selection is fail-closed): {e}", file=sys.stderr)
+            sys.exit(2)
+        if r.returncode != 0:
+            print(f"error: codegraph affected failed (tier1 selection is fail-closed): {(r.stderr or r.stdout).strip()[:400]}", file=sys.stderr)
+            sys.exit(2)
+        for line in r.stdout.splitlines():
+            names = files_map.get(line.strip())
+            if names:
+                group_b.extend(sorted(n for n in names if suite_tier.get(n) != 3))
+    selected_all = []
+    for n in group_a + overlay + group_b:
+        if suite_tier.get(n) == 3 and n not in group_a:
+            continue
+        if n not in selected_all:
+            selected_all.append(n)
+    selected, trimmed = selected_all[:8], selected_all[8:]
+    if not selected:
+        print("error: tier 1 selected no suites (no changed files vs HEAD and no overlay trigger). "
+              "Use --tier 2 for a full run or pass -only-testing: explicitly.", file=sys.stderr)
+        sys.exit(2)
+    print(f"==> tier 1 affected: {len(selected)} suite(s) (changed vs HEAD; overlay areas: {', '.join(areas) or 'none'})")
+    for n in selected:
+        print(f"    {n}")
+    if trimmed:
+        shown = ", ".join(trimmed[:12]) + (f" … and {len(trimmed) - 12} more" if len(trimmed) > 12 else "")
+        print(f"    trimmed by cap 8: {shown}")
+    args = [f"-only-testing:MimidasuTests/{n}" for n in selected]
+with open("build/.tier-args.txt", "w") as f:
+    f.write("".join(a + "\n" for a in args))
+PY
+  while IFS= read -r tier_arg; do
+    [[ -n "$tier_arg" ]] && args+=("$tier_arg")
+  done < "$TIER_ARGS_FILE"
+fi
+
+# Tiers 0/1 are selection runs: coverage collection and every gate are Tier2+
+# concerns (folder floors and skip-baseline are meaningless on a subset).
+# (Only when tier selection actually applied; an explicit -only-testing wins
+# and the tier label is inert, so a targeted non-fast run keeps its gates.)
+if [[ "$TIER" -lt 2 && "$FAST" -eq 0 && "$EXPLICIT_ONLY" -eq 0 ]]; then
+  FAST=1
+  echo "==> coverage/gates: skipped (tier $TIER selection run)"
+fi
+# Parallel testing clones destinations and races artifact seeding; never run a
+# live (tier3) suite under clones. Decide from the resolved selection, not the
+# tier label: an explicit -only-testing can pull a live suite into any tier,
+# tier1's changed-test group can include one, and a default tier3 full run
+# always includes them.
+if [[ "${MIMIDASU_PARALLEL_TESTING:-0}" == "1" ]]; then
+  tier3_suites=()
+  while IFS=$'\t' read -r kind sid stier sarea; do
+    [[ "$kind" == "suite" && "$stier" == "3" ]] && tier3_suites+=("$sid")
+  done < scripts/test-tiers.tsv
+  live_selected=0
+  if [[ "$EXPLICIT_ONLY" -eq 0 && "$TIER" -eq 3 ]]; then
+    live_selected=1
+  fi
+  prev_was_only=0
+  for a in ${args[@]+"${args[@]}"}; do
+    suite_id=""
+    if [[ "$prev_was_only" -eq 1 ]]; then
+      suite_id="$a"; prev_was_only=0
+    else
+      case "$a" in
+        -only-testing:*) suite_id="${a#-only-testing:}" ;;
+        -only-testing) prev_was_only=1; continue ;;
+      esac
+    fi
+    [[ -n "$suite_id" ]] || continue
+    # Whole-target selection (-only-testing:MimidasuTests[/]) names no suite:
+    # it runs everything incl. live suites under clones — treat as live.
+    case "$suite_id" in MimidasuTests|MimidasuTests/) live_selected=1 ;; esac
+    suite_name="${suite_id#*/}"
+    suite_name="${suite_name%%/*}"
+    for t3 in ${tier3_suites[@]+"${tier3_suites[@]}"}; do
+      [[ "$suite_name" == "$t3" ]] && live_selected=1
+    done
+  done
+  if [[ "$live_selected" -eq 1 ]]; then
+    echo "error: parallel testing would run live (tier3) suite(s) under cloned destinations (hangs on this stack; races artifact seeding). Unset MIMIDASU_PARALLEL_TESTING, use --tier 2, or target a non-live suite." >&2
+    exit 2
+  fi
+fi
 
 echo "==> dictionary artifacts"
 scripts/lib/ensure_test_dictionaries.sh
@@ -115,12 +605,16 @@ if ! xcrun xcresulttool get test-results summary --path "$RESULT_BUNDLE" \
 fi
 
 XCODEBUILD_STATUS="$build_status" T_START="$t_start" T_COV="$t_cov" FAST="$FAST" \
+  TIER="$TIER" \
+  EXPLICIT_ONLY="$EXPLICIT_ONLY" \
   python3 - <<'PY'
 import json, os, shutil, subprocess, sys, time
 import fnmatch, re
 from datetime import date
 
 fast = os.environ.get("FAST") == "1"
+tier = int(os.environ.get("TIER") or 3)
+explicit_only = os.environ.get("EXPLICIT_ONLY") == "1"
 
 build_status = int(os.environ.get("XCODEBUILD_STATUS") or 0)
 try:
@@ -222,6 +716,9 @@ if tests:
     if skip_failed:
         print(f"  ✗ skipped {n_skipped} > baseline {SKIP_BASELINE} — a suite vanished; "
               "see build/test-results.json")
+    if tier == 3 and n_skipped and not explicit_only:
+        print(f"  Tier3 skips reported: {n_skipped} (live suites — reported, never silently green; "
+              "see build/test-results.json)")
     if zero_tests:
         print("  ✗ zero tests ran — summary present but empty (see build/test-results.json)")
 else:
@@ -265,6 +762,7 @@ for rel, da in records:
             break
 
 failed_gates = []
+floor_notes = []  # below-ratchet folders on tier2 scope (informational there)
 passed = 0
 total_lines, covered_lines = overall
 overall_pct = (covered_lines / total_lines * 100) if total_lines else float("nan")
@@ -277,16 +775,26 @@ if not fast:
         pct = (covered / total * 100) if total else float("nan")
         if pct >= floor:
             passed += 1
-        else:
+        elif tier >= 3:
             failed_gates.append((label, pct, floor))
+        else:
+            # Tier2 scope excludes the live suites some folders' coverage
+            # depends on (e.g. ASR's CrispASRLibrary via the live runtime), so
+            # ratchet floors measured on the full scope cannot gate Tier2;
+            # they still enforce on tier3/default full runs. The changed-line
+            # gate below is Tier2's primary gate.
+            floor_notes.append((label, pct, floor))
 
 if fast:
     print("coverage: skipped (--fast)")
 else:
+    gates_note = "PASS" if tier >= 3 else "informational on tier2 (ratchets enforce on tier3)"
     print(f"coverage: {overall_pct:.1f}% ({covered_lines}/{total_lines} lines) "
-          f"· gates {passed}/{len(floors)} PASS")
+          f"· gates {passed}/{len(floors)} {gates_note}")
     for label, pct, floor in failed_gates:
         print(f"  ✗ {label:<14}{pct:>6.1f}% < {floor:g}%")
+    for label, pct, floor in floor_notes:
+        print(f"  ~ {label:<14}{pct:>6.1f}% < {floor:g}% (below ratchet; tier2 scope excludes live suites)")
     ungated = [(label, agg[label]) for label, _ in prefixes
                if label not in floors and agg[label][0] > 0]
     if ungated:
