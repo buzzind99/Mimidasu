@@ -337,16 +337,61 @@ private extension AppModelSessionBeginFailureTests {
         #expect(surviving?.isStanding == true)
     }
 
-    @Test("a failed JMDict database preparation fails start with a dictionary card")
-    func failedJMDictPreparationFailsStartWithDictionaryCard() async {
-        let failure = DictionaryStore.DictionaryStoreError.smokeTestFailed(
-            reason: "no entry for the smoke word"
-        )
-        let message = failure.localizedDescription
+    @Test(
+        "a dictionary gate fault fails start with the dictionary card",
+        arguments: [
+            // The smoke-test fault: the healthy retry clears the card too.
+            DictionaryGateFaultCase(
+                kind: .smokeTest,
+                phaseMessage: "a genuine database fault still fails the start visibly",
+                bodyDetail: "Dictionary",
+                detailMessage: "the card body names the dictionary instead of reporting a generic session error",
+                sessionFailedMessage: "a dictionary fault must not read as a session failure",
+                captureMessage: "no capture starts behind the failed gate",
+                includesHealthyRetry: true
+            ),
+            // A genuine index-build fault — an I/O or disk failure, not a host
+            // that cannot create the index — keeps the hard gate but is
+            // reported as a dictionary problem: the session never began.
+            DictionaryGateFaultCase(
+                kind: .indexBuild,
+                phaseMessage: "the index-build fault still fails the start visibly",
+                bodyDetail: "Dictionary index could not be built",
+                detailMessage: "the body keeps the dictionary-naming detail",
+                sessionFailedMessage: "the generic session card is not posted for a dictionary fault"
+            ),
+            // The store rethrows Foundation errors from its staging/promote
+            // calls unwrapped: a disk-full or permission failure is a
+            // dictionary-install fault even though its type is not one of
+            // the store's own. The card is chosen by the gate phase, not by
+            // the error's class.
+            DictionaryGateFaultCase(
+                kind: .fileSystem,
+                phaseMessage: "the file-system fault still fails the start visibly",
+                sessionFailedMessage: "a file-system fault in the install is not a capture/ASR failure",
+                assertsRedPersistent: false
+            ),
+            // `indexJMDict` deliberately rethrows the rowid-overflow fault as
+            // the index's own error, so the card body must be its
+            // `LocalizedError` text rather than the opaque "operation
+            // couldn't be completed".
+            DictionaryGateFaultCase(
+                kind: .corpus,
+                phaseMessage: "the corpus fault still fails the start visibly",
+                detailMessage: "the corpus fault carries a written reason, not the opaque Foundation default",
+                sessionFailedMessage: "a corpus fault must not read as a session failure",
+                forbidsOpaqueBody: true,
+                assertsRedPersistent: false,
+                assertsNoCapture: false
+            ),
+        ]
+    )
+    func dictionaryGateFaultFailsStartWithDictionaryCard(faultCase: DictionaryGateFaultCase) async {
+        let message = faultCase.makeFailure().localizedDescription
         let sut = await makeSUT(
             dictionaryPreparation: DictionaryPreparation(
                 prepare: { beginFailureTokenizerURL },
-                prepareJMDict: { throw failure },
+                prepareJMDict: { throw faultCase.makeFailure() },
                 jmdictSearchDegradation: { nil }
             )
         )
@@ -355,154 +400,55 @@ private extension AppModelSessionBeginFailureTests {
 
         #expect(
             await pollUntil { sut.model.phase == .failed(message) },
-            "a genuine database fault still fails the start visibly"
+            "\(faultCase.phaseMessage)"
         )
         let card = sut.model.toasts.toasts.first { toast in
             toast.key == ToastKey.dictionaryFailed
         }
-        #expect(card?.style == .redPersistent)
+        if faultCase.assertsRedPersistent {
+            #expect(card?.style == .redPersistent)
+        }
         #expect(card?.title == "Dictionary unavailable")
         #expect(card?.body == message)
-        #expect(
-            card?.body.contains("Dictionary") == true,
-            "the card body names the dictionary instead of reporting a generic session error"
-        )
-        #expect(
-            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.sessionFailed },
-            "a dictionary fault must not read as a session failure"
-        )
-        #expect(!sut.log.names.contains("capture.start"), "no capture starts behind the failed gate")
-
-        // "Cleared on next Start" applies to the dictionary card too: the
-        // healthy retry takes the start gate and the session comes up.
-        sut.model.dictionaryPreparation = beginFailureReadyDictionaries
-        sut.model.start()
-
-        #expect(
-            await pollUntil { sut.model.phase == .running },
-            "the healthy retry brings the session up"
-        )
-        #expect(
-            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.dictionaryFailed },
-            "the failed install's card does not outlive the retry"
-        )
-
-        sut.model.stop()
-        #expect(await pollUntil(timeout: 5) { sut.model.phase == .idle }, "the session winds down")
-    }
-
-    @Test("a failed gloss-index build fails start with the dictionary card")
-    func failedIndexBuildFailsStartWithDictionaryCard() async {
-        // A genuine index-build fault — an I/O or disk failure, not a host
-        // that cannot create the index — keeps the hard gate but is reported
-        // as a dictionary problem: the session never began.
-        let failure = DictionaryStore.DictionaryStoreError.indexBuildFailed(
-            reason: "SQLite error 8: attempt to write a readonly database (macOS 15.5, SQLite 3.43.2)"
-        )
-        let message = failure.localizedDescription
-        let sut = await makeSUT(
-            dictionaryPreparation: DictionaryPreparation(
-                prepare: { beginFailureTokenizerURL },
-                prepareJMDict: { throw failure },
-                jmdictSearchDegradation: { nil }
+        if let bodyDetail = faultCase.bodyDetail {
+            #expect(
+                card?.body.contains(bodyDetail) == true,
+                "\(faultCase.detailMessage)"
             )
-        )
-
-        sut.model.start()
-
-        #expect(
-            await pollUntil { sut.model.phase == .failed(message) },
-            "the index-build fault still fails the start visibly"
-        )
-        let card = sut.model.toasts.toasts.first { toast in
-            toast.key == ToastKey.dictionaryFailed
         }
-        #expect(card?.style == .redPersistent)
-        #expect(card?.title == "Dictionary unavailable")
-        #expect(card?.body == message)
-        #expect(
-            card?.body.contains("Dictionary index could not be built") == true,
-            "the body keeps the dictionary-naming detail"
-        )
-        #expect(
-            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.sessionFailed },
-            "the generic session card is not posted for a dictionary fault"
-        )
-        #expect(!sut.log.names.contains("capture.start"))
-    }
-
-    @Test("a file-system fault from the gate still reads as a dictionary fault")
-    func fileSystemGateFaultPostsDictionaryCard() async {
-        // The store rethrows Foundation errors from its staging/promote calls
-        // unwrapped: a disk-full or permission failure is a dictionary-install
-        // fault even though its type is not one of the store's own. The card
-        // is chosen by the gate phase, not by the error's class.
-        let failure = NSError(
-            domain: NSCocoaErrorDomain, code: 640, // NSFileWriteOutOfSpaceError
-            userInfo: nil
-        )
-        let message = failure.localizedDescription
-        let sut = await makeSUT(
-            dictionaryPreparation: DictionaryPreparation(
-                prepare: { beginFailureTokenizerURL },
-                prepareJMDict: { throw failure },
-                jmdictSearchDegradation: { nil }
+        if faultCase.forbidsOpaqueBody {
+            #expect(
+                card?.body.contains("operation couldn’t be completed") == false
+                    && card?.body.contains("operation couldn't be completed") == false,
+                "\(faultCase.detailMessage)"
             )
-        )
-
-        sut.model.start()
-
-        #expect(
-            await pollUntil { sut.model.phase == .failed(message) },
-            "the file-system fault still fails the start visibly"
-        )
-        let card = sut.model.toasts.toasts.first { toast in
-            toast.key == ToastKey.dictionaryFailed
         }
-        #expect(card?.title == "Dictionary unavailable")
-        #expect(card?.body == message)
         #expect(
             !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.sessionFailed },
-            "a file-system fault in the install is not a capture/ASR failure"
+            "\(faultCase.sessionFailedMessage)"
         )
-        #expect(!sut.log.names.contains("capture.start"))
-    }
+        if faultCase.assertsNoCapture {
+            #expect(!sut.log.names.contains("capture.start"), "\(faultCase.captureMessage)")
+        }
 
-    @Test("a corpus index fault fails start with the dictionary card and a readable body")
-    func corpusIndexFaultPostsReadableDictionaryCard() async {
-        // `indexJMDict` deliberately rethrows the rowid-overflow fault as the
-        // index's own error, so the card body must be its `LocalizedError`
-        // text rather than the opaque "operation couldn't be completed".
-        let failure = JMDictFTSIndex.IndexError.senseCountOverflow(maxOrd: 200)
-        let message = failure.localizedDescription
-        let sut = await makeSUT(
-            dictionaryPreparation: DictionaryPreparation(
-                prepare: { beginFailureTokenizerURL },
-                prepareJMDict: { throw failure },
-                jmdictSearchDegradation: { nil }
+        if faultCase.includesHealthyRetry {
+            // "Cleared on next Start" applies to the dictionary card too: the
+            // healthy retry takes the start gate and the session comes up.
+            sut.model.dictionaryPreparation = beginFailureReadyDictionaries
+            sut.model.start()
+
+            #expect(
+                await pollUntil { sut.model.phase == .running },
+                "the healthy retry brings the session up"
             )
-        )
+            #expect(
+                !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.dictionaryFailed },
+                "the failed install's card does not outlive the retry"
+            )
 
-        sut.model.start()
-
-        #expect(
-            await pollUntil { sut.model.phase == .failed(message) },
-            "the corpus fault still fails the start visibly"
-        )
-        let card = sut.model.toasts.toasts.first { toast in
-            toast.key == ToastKey.dictionaryFailed
+            sut.model.stop()
+            #expect(await pollUntil(timeout: 5) { sut.model.phase == .idle }, "the session winds down")
         }
-        #expect(card?.title == "Dictionary unavailable")
-        #expect(card?.body == message)
-        #expect(
-            card?.body.contains("operation couldn’t be completed") == false
-                && card?.body.contains("operation couldn't be completed") == false,
-            "the corpus fault carries a written reason, not the opaque Foundation default"
-        )
-        #expect(
-            !sut.model.toasts.toasts.contains { toast in toast.key == ToastKey.sessionFailed },
-            "a corpus fault must not read as a session failure"
-        )
     }
 
     @Test("a superseded start's dictionary fault cannot fail the start that replaced it")
@@ -613,4 +559,69 @@ private struct BeginFailureSUT {
     let controller: SessionController
     let engine: ScriptedASREngine
     let log: CallLog
+}
+
+/// One dictionary-gate fault row: which error the gate throws, the
+/// body-detail pin that row carries, and which of the shared card facts
+/// its assertions cover. File-scope and internal so the parameterized
+/// gate test can take it as an argument.
+struct DictionaryGateFaultCase: Sendable {
+    enum Kind: Sendable {
+        case smokeTest
+        case indexBuild
+        case fileSystem
+        case corpus
+    }
+
+    let kind: Kind
+    let phaseMessage: String
+    let bodyDetail: String?
+    let detailMessage: String
+    let sessionFailedMessage: String
+    let captureMessage: String
+    let forbidsOpaqueBody: Bool
+    let assertsRedPersistent: Bool
+    let assertsNoCapture: Bool
+    let includesHealthyRetry: Bool
+
+    init(
+        kind: Kind, phaseMessage: String, bodyDetail: String? = nil,
+        detailMessage: String = "", sessionFailedMessage: String,
+        captureMessage: String = "", forbidsOpaqueBody: Bool = false,
+        assertsRedPersistent: Bool = true, assertsNoCapture: Bool = true,
+        includesHealthyRetry: Bool = false
+    ) {
+        self.kind = kind
+        self.phaseMessage = phaseMessage
+        self.bodyDetail = bodyDetail
+        self.detailMessage = detailMessage
+        self.sessionFailedMessage = sessionFailedMessage
+        self.captureMessage = captureMessage
+        self.forbidsOpaqueBody = forbidsOpaqueBody
+        self.assertsRedPersistent = assertsRedPersistent
+        self.assertsNoCapture = assertsNoCapture
+        self.includesHealthyRetry = includesHealthyRetry
+    }
+
+    /// The gate fault this row throws, built fresh per throw so the
+    /// `@Sendable` gate closure captures only the row.
+    func makeFailure() -> any Error {
+        switch kind {
+        case .smokeTest:
+            DictionaryStore.DictionaryStoreError.smokeTestFailed(
+                reason: "no entry for the smoke word"
+            )
+        case .indexBuild:
+            DictionaryStore.DictionaryStoreError.indexBuildFailed(
+                reason: "SQLite error 8: attempt to write a readonly database (macOS 15.5, SQLite 3.43.2)"
+            )
+        case .fileSystem:
+            NSError(
+                domain: NSCocoaErrorDomain, code: 640, // NSFileWriteOutOfSpaceError
+                userInfo: nil
+            )
+        case .corpus:
+            JMDictFTSIndex.IndexError.senseCountOverflow(maxOrd: 200)
+        }
+    }
 }

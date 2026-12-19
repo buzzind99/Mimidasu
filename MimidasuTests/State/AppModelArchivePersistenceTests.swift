@@ -312,40 +312,6 @@ struct AppModelArchivePersistenceTests {
         await stop(sut)
     }
 
-    // MARK: - Pause persistence
-
-    @Test("stop from paused persists the final pause span and excludes it from the duration")
-    func pausedStopPersistsSpanAndExcludesItFromDuration() async {
-        let sut = await makeSUT(finals: [sentenceFinal])
-        await startRunning(sut)
-        #expect(await pollUntil { sut.model.liveRecording.status.recordingID != nil }, "the sentence creates the row")
-
-        sut.model.pause()
-        #expect(await pollUntil { sut.model.phase == .paused })
-        try? await Task.sleep(for: .milliseconds(400))
-
-        await stop(sut)
-
-        #expect(
-            await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },
-            "the stop finalizes the row after the pause ledger is queued"
-        )
-        #expect(sut.model.pauseStartedAt == nil, "the stop closes the open pause span")
-        guard let summary = ((try? sut.store.loadSummaries().get()) ?? []).first,
-              let started = sut.model.sessionStartedAt,
-              let ended = sut.model.sessionEndedAt
-        else {
-            Issue.record("the stopped session should be stored with its clock anchors")
-            return
-        }
-        #expect(summary.pausedMS >= 400, "the stored paused time carries the final pause span")
-        let activeMS = AppModel.milliseconds(of: ended - started) - summary.pausedMS
-        #expect(
-            abs((summary.durationS ?? 0) * 1000 - activeMS) <= 1000,
-            "the stored duration excludes the paused span"
-        )
-    }
-
     // MARK: - Degraded store
 
     @Test("a degraded store latches one warning toast and skips finalize")

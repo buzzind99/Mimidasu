@@ -146,6 +146,7 @@ struct ToastCenterTests {
         center.post(key: "job", style: .info, title: "Finished", body: "Translated 3 sentences")
 
         #expect(spy.delays == [.seconds(6)])
+        #expect(center.toasts[0].autoDismisses, "a plain summary follows its payload")
 
         spy.firePending()
 
@@ -177,6 +178,9 @@ struct ToastCenterTests {
             action: action, progress: payload.progress
         )
 
+        if payload.progress != nil {
+            #expect(!center.toasts[0].autoDismisses, "a progress card stays until it finishes")
+        }
         #expect(spy.pendingCount == 0, "progress or an action keeps the card up until it is taken")
 
         spy.firePending()
@@ -258,25 +262,6 @@ struct ToastCenterTests {
         spy.firePending()
 
         #expect(center.toasts.count == 1, "no stale firing dismissed the card")
-    }
-
-    @Test("a plain info summary auto-dismisses")
-    func plainInfoSummaryAutoDismisses() {
-        let center = makeSUT(scheduler: ManualScheduler())
-        center.post(key: "summary", style: .info, title: "Finished", body: "Translated 3 sentences")
-
-        #expect(center.toasts[0].autoDismisses, "a plain summary follows its payload")
-    }
-
-    @Test("an info card with progress does not auto-dismiss")
-    func infoCardWithProgressStays() {
-        let center = makeSUT(scheduler: ManualScheduler())
-        center.post(
-            key: "summary", style: .info, title: "Translating", body: "Working",
-            progress: ToastCenter.ToastProgress(done: 1, total: 3)
-        )
-
-        #expect(!center.toasts[0].autoDismisses, "a progress card stays until it finishes")
     }
 
     // MARK: - Cap

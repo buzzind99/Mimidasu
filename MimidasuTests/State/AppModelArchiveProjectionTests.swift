@@ -5,7 +5,7 @@ import Testing
 /// Pins `AppModel`'s archive commands onto the cached read surface: every
 /// landed mutation routes through `ArchiveProjection`, so the cached row and
 /// the open summary move together from one refresh, a live recording write
-/// never joins the window list, and a failed command leaves both alone.
+/// never joins the window list.
 @MainActor
 @Suite("AppModel archive projection", Tier2Trait())
 struct AppModelArchiveProjectionTests {
@@ -48,12 +48,6 @@ struct AppModelArchiveProjectionTests {
         let id = try #require(seedFinalized(store, sentences: ["こんにちは", "さようなら"]))
         let model = await makeModel(store: store)
         return SUT(model: model, store: store, id: id)
-    }
-
-    /// A store whose database cannot open: a file where the parent directory
-    /// should be.
-    private func degradedArchive() -> (store: ArchiveStore, cleanup: () -> Void) {
-        ArchiveProjectionFixtures.degradedStore(prefix: "mimidasu-appmodel-projection")
     }
 
     private func cachedRow(_ model: AppModel, id: Int64) -> ArchivedSessionSummary? {
@@ -213,32 +207,6 @@ struct AppModelArchiveProjectionTests {
             "the cached row matches a fresh store read"
         )
         #expect(model.archiveProjection.openSummary == nil, "the sweep opens no session")
-    }
-
-    @Test("a failed command warns but changes neither the cache nor the open summary")
-    func failedCommandLeavesTheCacheAlone() async {
-        let (store, cleanup) = degradedArchive()
-        defer { cleanup() }
-        let model = await makeModel(store: store)
-        let summariesBefore = model.archiveProjection.summaries
-        let openSummaryBefore = model.archiveProjection.openSummary
-
-        model.deleteArchive(id: 7)
-
-        #expect(model.archiveProjection.summaries == summariesBefore, "the cache keeps its rows")
-        #expect(model.archiveProjection.openSummary == openSummaryBefore, "the open summary is unchanged")
-        #expect(model.pane.openArchive == nil, "the pane stays empty")
-        #expect(
-            model.archiveProjection.availability == .openFailed,
-            "the degraded store reads as unopenable"
-        )
-        let warning = model.toasts.toasts.first { toast in toast.key == ToastKey.archiveUnavailable }
-        #expect(warning?.isClosable == true, "the command warning is dismissible")
-        #expect(
-            warning?.body
-                == "The session store couldn't be written to. This session wasn't deleted.",
-            "the failed command names its own outcome"
-        )
     }
 
     // MARK: - Landed commands

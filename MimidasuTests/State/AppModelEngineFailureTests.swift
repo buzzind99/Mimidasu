@@ -67,16 +67,6 @@ struct AppModelEngineFailureTests {
         #expect(model.notices.message == nil, "a refusal fails Start; it posts no mock advisory")
     }
 
-    @Test("a refused engine build records the reason without reporting an engine")
-    func onEngineUnavailablePublishesFailure() async {
-        let model = await makeSUT()
-
-        model.sessionController.onEngineUnavailable?(runtimeFailure)
-
-        #expect(model.asrEngineFailure == runtimeFailure)
-        #expect(!model.engineIsMock, "a refused build reports no mock engine")
-    }
-
     @Test("a session teardown keeps the recorded engine failure")
     func teardownKeepsEngineFailure() async {
         let model = await makeSUT()

@@ -5,10 +5,9 @@ import Testing
 /// The row-chip start half of the bulk-run lifecycle: a start addressed by
 /// session id works whether or not that session is open — it loads the
 /// rows from the store, lands its results there, refreshes the window's row
-/// summary, and never swaps the transcript pane. The one-job-at-a-time
-/// refusal and the delete-mid-run guard are pinned from the row's angle
-/// (a run over a session the pane is not showing), and a deleted session
-/// reports instead of claiming.
+/// summary, and never swaps the transcript pane. The delete-mid-run guard
+/// is pinned from the row's angle (a run over a session the pane is not
+/// showing), and a deleted session reports instead of claiming.
 @MainActor
 @Suite("AppModelArchiveTranslation row starts", Tier2Trait())
 struct AppModelArchiveTranslationRowStartTests {
@@ -110,50 +109,6 @@ struct AppModelArchiveTranslationRowStartTests {
         )
         #expect(model.archiveTranslationJob.activity == .idle, "no claim is taken")
         #expect(model.archiveTranslationJob.lastRun == nil)
-    }
-
-    @Test("a direct picker request is refused while a job runs")
-    func directRequestRefusedWhileAJobRuns() async {
-        let sut = await makeSUT()
-        let otherID = appendArchive(to: sut.store)
-        let gate = CountingGate()
-        let engine = ScriptedArchiveEngine(gate: gate)
-        install(engine, for: .google, on: sut.model)
-
-        sut.model.beginArchiveTranslation(engine: .google, lang: "fr")
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                sut.model.archiveTranslationRunning && engine.recordedBatches.count == 1
-            },
-            "the first run claims the slot and parks mid-walk"
-        )
-        let claimed = sut.model.archiveTranslationJob.activity.runStatus
-
-        sut.model.requestArchiveTranslation(
-            engine: .google, lang: "fr", sessionID: otherID, presenter: .archiveWindow
-        )
-
-        #expect(
-            sut.model.translationSession.providerAwaitingDisclosure == nil,
-            "the refused request stages nothing for a disclosure"
-        )
-        #expect(
-            sut.model.archiveTranslationJob.activity.runStatus == claimed,
-            "the claimed run is untouched"
-        )
-        #expect(
-            !sut.model.archiveTranslationJob.isBusy(sessionID: otherID, lang: "fr"),
-            "the scoped gate never widens to the refused row"
-        )
-        #expect(engine.recordedBatches == [["こんにちは"]], "no second flight starts")
-
-        gate.release()
-        gate.release()
-        gate.release()
-        #expect(
-            await pollUntil(timeout: resultTimeout) { runFinished(sut.model, translated: 3) },
-            "the claimed run drains on its own"
-        )
     }
 
     @Test("deleting the session a row run walks is refused while it is claimed")

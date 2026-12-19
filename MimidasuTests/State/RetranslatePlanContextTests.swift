@@ -10,9 +10,27 @@ struct RetranslatePlanContextTests {
         await harness.makeModel()
     }
 
-    @Test("copies the persisted re-translate selection and target")
-    func copiesSettingsSelectionAndTarget() async {
+    @Test("copies the live identity, selection, target, and tier evidence into the plan context")
+    func copiesIdentitySelectionAndTierFacts() async {
         let model = await makeModel()
+
+        let applePlan = model.retranslate.plan(surface: .live, target: .english)
+
+        #expect(applePlan.context.live.activeEngineKind == .appleFast)
+        #expect(applePlan.context.live.attachedProvider == nil)
+        #expect(applePlan.context.live.runsFast == !AppleTierAvailability.supportsStrategySelection)
+        #expect(!applePlan.context.live.runsHighFidelity)
+
+        model.translationSession.activeTranslationEngine = .external
+        model.translationSession.activeExternalProvider = .deepl
+
+        let externalPlan = model.retranslate.plan(surface: .live, target: .english)
+
+        #expect(externalPlan.context.live.activeEngineKind == .deepl)
+        #expect(externalPlan.context.live.attachedProvider == .deepl)
+        #expect(!externalPlan.context.live.runsFast)
+        #expect(!externalPlan.context.live.runsHighFidelity)
+
         model.translationSettings.selectRetranslate(.deepl)
         model.translationSettings.select(TargetLanguage(code: "de"))
 
@@ -24,17 +42,20 @@ struct RetranslatePlanContextTests {
         #expect(plan.context.selection == .deepl)
         #expect(plan.context.effectiveSelection == .deepl)
         #expect(plan.context.target == TargetLanguage(code: "de"))
-    }
 
-    @Test("passes an explicit picker selection through")
-    func explicitSelectionPassedThrough() async {
-        let model = await makeModel()
         model.translationSettings.selectRetranslate(.session)
 
-        let plan = model.retranslate.plan(surface: .archive, target: .english, selection: .google)
+        let explicitPlan = model.retranslate.plan(surface: .archive, target: .english, selection: .google)
 
-        #expect(plan.context.selection == .google)
-        #expect(plan.context.effectiveSelection == .google)
+        #expect(explicitPlan.context.selection == .google)
+        #expect(explicitPlan.context.effectiveSelection == .google)
+
+        model.translationSession.appleHighFidelityProbe = (installed: false, targetCode: "en")
+
+        let tierPlan = model.retranslate.plan(surface: .live, target: .english)
+
+        #expect(tierPlan.context.tier.highFidelityKnownUnavailable)
+        #expect(!tierPlan.context.tier.highFidelityOffered)
     }
 
     @Test("the row facade returns the plan's row")
@@ -46,43 +67,6 @@ struct RetranslatePlanContextTests {
         let row = model.retranslate.rowPlan(for: entry, surface: .live, target: .english)
 
         #expect(row == plan.row(for: entry))
-    }
-
-    @Test("copies the target's probe evidence")
-    func copiesTierFacts() async {
-        let model = await makeModel()
-        model.translationSession.appleHighFidelityProbe = (installed: false, targetCode: "en")
-
-        let plan = model.retranslate.plan(surface: .live, target: .english)
-
-        #expect(plan.context.tier.highFidelityKnownUnavailable)
-        #expect(!plan.context.tier.highFidelityOffered)
-    }
-
-    @Test("copies the live Apple identity")
-    func copiesAppleIdentity() async {
-        let model = await makeModel()
-
-        let plan = model.retranslate.plan(surface: .live, target: .english)
-
-        #expect(plan.context.live.activeEngineKind == .appleFast)
-        #expect(plan.context.live.attachedProvider == nil)
-        #expect(plan.context.live.runsFast == !AppleTierAvailability.supportsStrategySelection)
-        #expect(!plan.context.live.runsHighFidelity)
-    }
-
-    @Test("copies the live external identity")
-    func copiesExternalIdentity() async {
-        let model = await makeModel()
-        model.translationSession.activeTranslationEngine = .external
-        model.translationSession.activeExternalProvider = .deepl
-
-        let plan = model.retranslate.plan(surface: .live, target: .english)
-
-        #expect(plan.context.live.activeEngineKind == .deepl)
-        #expect(plan.context.live.attachedProvider == .deepl)
-        #expect(!plan.context.live.runsFast)
-        #expect(!plan.context.live.runsHighFidelity)
     }
 
     @Test("copies the live queue's unavailable gate")
@@ -157,22 +141,18 @@ struct RetranslatePlanContextTests {
         #expect(attached.context.live.workerAttached)
     }
 
-    @Test("copies stored keys and configured providers separately")
-    func copiesKeys() async {
+    @Test("copies stored keys, phase liveness, and the archive job flag")
+    func copiesKeysPhaseAndArchiveJobFlag() async {
         let model = await makeModel()
+
         try? model.translationSettings.saveKey("sk-google", for: .google)
         try? model.translationSettings.saveKey("sk-deepl", for: .deepl)
         model.translationSettings.setTestResult(.success, for: .google)
 
-        let plan = model.retranslate.plan(surface: .live, target: .english)
+        let keysPlan = model.retranslate.plan(surface: .live, target: .english)
 
-        #expect(plan.context.keys.keyed == [.google, .deepl])
-        #expect(plan.context.keys.configured == [.google])
-    }
-
-    @Test("copies the phase liveness")
-    func copiesPhase() async {
-        let model = await makeModel()
+        #expect(keysPlan.context.keys.keyed == [.google, .deepl])
+        #expect(keysPlan.context.keys.configured == [.google])
 
         model.phase = .paused
         let livePlan = model.retranslate.plan(surface: .live, target: .english)
@@ -183,14 +163,10 @@ struct RetranslatePlanContextTests {
         let idlePlan = model.retranslate.plan(surface: .live, target: .english)
 
         #expect(!idlePlan.context.live.phaseIsLive)
-    }
 
-    @Test("copies the archive job's running flag")
-    func copiesArchiveJobFlag() async {
-        let model = await makeModel()
-        let idlePlan = model.retranslate.plan(surface: .archive, target: .english)
+        let jobIdlePlan = model.retranslate.plan(surface: .archive, target: .english)
 
-        #expect(!idlePlan.context.row.archiveJobRunning)
+        #expect(!jobIdlePlan.context.row.archiveJobRunning)
 
         let claimed = model.archiveTranslationJob.claim(ArchiveTranslationJobFixtures.makeRequest())
         let runningPlan = model.retranslate.plan(surface: .archive, target: .english)

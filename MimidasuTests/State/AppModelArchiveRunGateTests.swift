@@ -214,6 +214,11 @@ extension AppModelArchiveRunGateTests {
 
         #expect(sut.model.translationSession.providerAwaitingDisclosure == nil, "the refused request stages nothing")
         #expect(sut.model.archiveTranslationJob.activity.runStatus == running, "the running run is untouched")
+        #expect(
+            !sut.model.archiveTranslationJob.isBusy(sessionID: otherID, lang: "de"),
+            "the scoped gate never widens to the refused row"
+        )
+        #expect(engine.recordedBatches == [["こんにちは"]], "no second flight starts")
 
         gate.release()
         gate.release()

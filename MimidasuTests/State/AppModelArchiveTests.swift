@@ -362,6 +362,11 @@ struct AppModelArchiveTests {
                 model.archiveProjection.openSummary == openSummaryBefore,
                 "a failed command leaves the open summary alone"
             )
+            #expect(model.pane.openArchive == nil, "the pane stays empty")
+            #expect(
+                model.archiveProjection.availability == .openFailed,
+                "the degraded store reads as unopenable"
+            )
         }
     }
 
