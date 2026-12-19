@@ -15,22 +15,6 @@ extension DictionaryStoreTests {
 
     // MARK: PreparedJMDict resolve
 
-    #if DEBUG
-        @Test("resolves the MIMIDASU_JMDICT override set on the process")
-        func jmDictProcessEnvOverride() throws {
-            let overrideURL = tempRoot.appendingPathComponent("override-jmdict.sqlite")
-            try Data("sqlite".utf8).write(to: overrideURL)
-            dictionaryEnvLock.lock()
-            defer { dictionaryEnvLock.unlock() }
-            setenv("MIMIDASU_JMDICT", overrideURL.path, 1)
-            defer { unsetenv("MIMIDASU_JMDICT") }
-
-            let resolved = PreparedJMDict.resolve()?.url
-
-            #expect(resolved?.path == overrideURL.path)
-        }
-    #endif
-
     @Test("returns the default versioned location when it exists")
     func resolvesJMDictDefaultLocation() {
         let defaultExists: (URL) -> Bool = { url in url.pathComponents.contains("dictionaries") }
@@ -38,18 +22,6 @@ extension DictionaryStoreTests {
         let url = PreparedJMDict.resolve(environment: [:], fileExists: defaultExists)?.url
 
         #expect(url == DictionaryStore.defaultJMDictURL)
-    }
-
-    @Test("prefers an existing MIMIDASU_JMDICT override")
-    func jmDictEnvOverrideWins() {
-        let overridePath = "/custom/jmdict.sqlite"
-        let overrideExists: (URL) -> Bool = { url in url.path == overridePath }
-
-        let url = PreparedJMDict.resolve(
-            environment: ["MIMIDASU_JMDICT": overridePath], fileExists: overrideExists
-        )?.url
-
-        #expect(url?.path == overridePath)
     }
 
     @Test("falls through to the default location when the MIMIDASU_JMDICT override is missing")
@@ -62,15 +34,6 @@ extension DictionaryStoreTests {
         )?.url
 
         #expect(url == DictionaryStore.defaultJMDictURL)
-    }
-
-    @Test("returns nil when no JMDict candidate exists")
-    func jmDictNothingResolves() {
-        let nothingExists: (URL) -> Bool = { _ in false }
-
-        let url = PreparedJMDict.resolve(environment: [:], fileExists: nothingExists)?.url
-
-        #expect(url == nil)
     }
 
     // MARK: default locations

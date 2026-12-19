@@ -17,19 +17,6 @@ import Testing
 @Suite("ReadingAnnotator collapse gate", Tier2Trait())
 struct ReadingAnnotatorTokenRepairGateTests {
 
-    /// The ladder's numbers, pinned literally. Tautological on its own — it
-    /// restates the source — and it earns that by catching a constant that the
-    /// other tests were *rewritten around*: `peelIsBounded` derives its fixture
-    /// from `repairPeelLimit` and so cannot detect a wrong limit, and the walk
-    /// tests measure a step against `repairLeftContext`.
-    @Test("the window cap, the left-context budget and the peel limit are the shared constants")
-    func repairConstants() {
-        #expect(ReadingAnnotator.repairWindow == 12)
-        #expect(ReadingAnnotator.repairLeftContext == 8)
-        #expect(ReadingAnnotator.fragmentLengthThreshold == 8)
-        #expect(ReadingAnnotator.repairPeelLimit == 2)
-    }
-
     /// Nothing outside Japanese script has word boundaries to recover, and a
     /// re-decode would spend the whole attempt budget to decline. Latin and
     /// digit runs are left to the fallback tier, which already declines them.

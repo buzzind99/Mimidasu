@@ -29,36 +29,29 @@ final class LookupDisplayFaultTests {
         #expect(answer == .noHit(surface: "お"))
     }
 
-    @Test("nil segments with an empty surface fault as annotator-unavailable")
-    func nilSegmentsEmptySurfaceFaults() async {
-        let request = TapLookupRequest(segments: nil, tappedAt: 0, sentenceText: "", surface: "")
-        let answer = await harness.makeDisplay().resolve(request, favorites: .empty)
-        #expect(answer == .failure(.annotatorUnavailable))
-    }
+    @Test("missing segments or surface fault as annotator-unavailable")
+    func missingSegmentsOrSurfaceFaults() async {
+        let nilRequest = TapLookupRequest(segments: nil, tappedAt: 0, sentenceText: "", surface: "")
+        let nilAnswer = await harness.makeDisplay().resolve(nilRequest, favorites: .empty)
+        #expect(nilAnswer == .failure(.annotatorUnavailable))
 
-    @Test("empty segments fault as annotator-unavailable")
-    func emptySegmentsFault() async {
         let display = harness.makeDisplay()
-        let request = TapLookupRequest(
+        let emptyRequest = TapLookupRequest(
             segments: [], tappedAt: 0, sentenceText: "お土産", surface: "お"
         )
 
-        let answer = await display.resolve(request, favorites: .empty)
+        let emptyAnswer = await display.resolve(emptyRequest, favorites: .empty)
 
-        #expect(answer == .failure(.annotatorUnavailable))
-    }
+        #expect(emptyAnswer == .failure(.annotatorUnavailable))
 
-    @Test("an empty surface faults even when segments are present")
-    func emptySurfaceWithSegmentsFaults() async {
-        let display = harness.makeDisplay()
-        let request = TapLookupRequest(
+        let surfacelessRequest = TapLookupRequest(
             segments: [LookupSegment(surface: "あめ")], tappedAt: 0,
             sentenceText: "あめ", surface: ""
         )
 
-        let answer = await display.resolve(request, favorites: .empty)
+        let surfacelessAnswer = await display.resolve(surfacelessRequest, favorites: .empty)
 
-        #expect(answer == .failure(.annotatorUnavailable))
+        #expect(surfacelessAnswer == .failure(.annotatorUnavailable))
     }
 
     @Test("a missing database faults as database-missing")

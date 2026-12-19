@@ -21,6 +21,13 @@ struct JMDictFTSIndexCapabilityTests {
 
     // MARK: - Resolution
 
+    @Test("the resolver maps each capability value to its own declaration")
+    func resolverMapsCapabilityToDeclaration() {
+        #expect(JMDictFTSIndex.createSQL(pinned: true) == JMDictFTSIndex.pinnedCreateSQL)
+        #expect(JMDictFTSIndex.createSQL(pinned: false) == JMDictFTSIndex.fallbackCreateSQL)
+        #expect(JMDictFTSIndex.pinnedCreateSQL != JMDictFTSIndex.fallbackCreateSQL)
+    }
+
     @Test("the resolver follows the capability probe", Tier0Trait())
     func resolutionMatchesCapability() {
         let resolved = JMDictFTSIndex.createSQL
@@ -238,7 +245,7 @@ struct JMDictFTSIndexCapabilityTests {
 
     // MARK: - Version reporting
 
-    @Test("reports the linked SQLite's own version")
+    @Test("reports the linked SQLite's own version", Tier0Trait())
     func libraryVersionMatchesSQLite() {
         // The two reads come from the same linked library, so they have to
         // describe the same release: a hard-coded string or a mismatched

@@ -314,10 +314,6 @@ final class DictionarySearchEngineTests {
         #expect(DictionarySearchFilters(scope: .words).admits(entSeq: boundary) == false)
         #expect(DictionarySearchFilters(scope: .names).admits(entSeq: boundary - 1) == false)
         #expect(DictionarySearchFilters(scope: .names).admits(entSeq: 15_668_306))
-    }
-
-    @Test("labels the scope switcher's cases in display order")
-    func scopeLabels() {
         #expect(DictionarySearchFilters.Scope.allCases.map(\.label) == ["All", "Words", "Names"])
         // The mode switcher binds the scope by identity, not by index.
         #expect(DictionarySearchFilters.Scope.allCases.map(\.id) == ["All", "Words", "Names"])

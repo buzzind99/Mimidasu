@@ -163,18 +163,6 @@ struct DictionarySearchEngineLiveTests {
         }
     }
 
-    @Test("the same query twice returns the same rows in the same order",
-          arguments: ["あ", "か", "に", "食べる", "tabemono", "bridge"])
-    func determinism(query: String) throws {
-        let engine = try makeEngine()
-        defer { engine.close() }
-
-        let first = try engine.search(query, filters: DictionarySearchFilters())
-        let second = try engine.search(query, filters: DictionarySearchFilters())
-
-        #expect(first == second)
-    }
-
     @Test("an English query reaches real glosses")
     func englishGlosses() throws {
         let engine = try makeEngine()

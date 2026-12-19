@@ -10,36 +10,27 @@ struct KanaRomajiReverseTests {
 
     // MARK: Syllables
 
-    @Test("converts the plain rows, both directions of the sibilant split")
-    func plainRows() {
-        #expect(KanaRomaji.convert("makeru")?.kana == "まける")
-        #expect(KanaRomaji.convert("akeru")?.kana == "あける")
-        #expect(KanaRomaji.convert("syasin")?.kana == "しゃしん")
-        #expect(KanaRomaji.convert("shasin")?.kana == "しゃしん")
-        #expect(KanaRomaji.convert("tsuki")?.kana == "つき")
-        #expect(KanaRomaji.convert("tuki")?.kana == "つき")
-        #expect(KanaRomaji.convert("zyaku")?.kana == "じゃく")
-        #expect(KanaRomaji.convert("jaku")?.kana == "じゃく")
-        #expect(KanaRomaji.convert("tya")?.kana == "ちゃ")
-        #expect(KanaRomaji.convert("cha")?.kana == "ちゃ")
+    @Test("converts the plain rows, both directions of the sibilant split", arguments: [
+        ("makeru", "まける"), ("akeru", "あける"), ("syasin", "しゃしん"),
+        ("shasin", "しゃしん"), ("tsuki", "つき"), ("tuki", "つき"),
+        ("zyaku", "じゃく"), ("jaku", "じゃく"), ("tya", "ちゃ"),
+        ("cha", "ちゃ"),
         // The foreign and legacy spellings the forward path emits. `kana` is
         // hiragana — the katakana mirror is the caller's candidate, not the
         // converter's claim.
-        #expect(KanaRomaji.convert("fasuto")?.kana == "ふぁすと")
-        #expect(KanaRomaji.convert("vyu")?.kana == "ゔゅ")
-        #expect(KanaRomaji.convert("shi")?.kana == "し")
-        #expect(KanaRomaji.convert("wo")?.kana == "を")
-        #expect(KanaRomaji.convert("wi")?.kana == "うぃ")
-        #expect(KanaRomaji.convert("ye")?.kana == "いぇ")
-        #expect(KanaRomaji.convert("tsa")?.kana == "つぁ")
-        #expect(KanaRomaji.convert("kwa")?.kana == "くぁ")
+        ("fasuto", "ふぁすと"), ("vyu", "ゔゅ"), ("shi", "し"),
+        ("wo", "を"), ("wi", "うぃ"), ("ye", "いぇ"),
+        ("tsa", "つぁ"), ("kwa", "くぁ"),
         // The three-mora y-row: ya, yu, and yo each land on their own kana
         // (yoroshiku is the query that caught yo missing from the table).
-        #expect(KanaRomaji.convert("yama")?.kana == "やま")
-        #expect(KanaRomaji.convert("yuki")?.kana == "ゆき")
-        #expect(KanaRomaji.convert("yoji")?.kana == "よじ")
-        #expect(KanaRomaji.convert("yoroshiku")?.kana == "よろしく")
-        #expect(KanaRomaji.convert("yoroshiku")?.fullyConsumed == true)
+        ("yama", "やま"), ("yuki", "ゆき"), ("yoji", "よじ"),
+        ("yoroshiku", "よろしく")
+    ])
+    func plainRows(romaji: String, kana: String) {
+        let conversion = KanaRomaji.convert(romaji)
+
+        #expect(conversion?.kana == kana)
+        #expect(conversion?.fullyConsumed == true)
     }
 
     @Test("reads the w-row's wa back, completing the line the extras only borrow")
@@ -66,16 +57,18 @@ struct KanaRomajiReverseTests {
 
     // MARK: Sokuon
 
-    @Test("geminates a doubled consonant, and the digraph geminates that double nothing")
-    func sokuon() {
-        #expect(KanaRomaji.convert("kitte")?.kana == "きって")
-        #expect(KanaRomaji.convert("sakka")?.kana == "さっか")
-        #expect(KanaRomaji.convert("kitte")?.fullyConsumed == true)
+    @Test("geminates a doubled consonant, and the digraph geminates that double nothing", arguments: [
+        ("kitte", "きって"), ("sakka", "さっか"),
         // `tch` and `ssh` geminate without any doubled letter.
-        #expect(KanaRomaji.convert("matcha")?.kana == "まっちゃ")
+        ("matcha", "まっちゃ"),
         // `issyo` is いっしょ; the long reading is `issyou`.
-        #expect(KanaRomaji.convert("issyo")?.kana == "いっしょ")
-        #expect(KanaRomaji.convert("issyou")?.kana == "いっしょう")
+        ("issyo", "いっしょ"), ("issyou", "いっしょう")
+    ])
+    func sokuon(romaji: String, kana: String) {
+        let conversion = KanaRomaji.convert(romaji)
+
+        #expect(conversion?.kana == kana)
+        #expect(conversion?.fullyConsumed == true)
     }
 
     @Test("reads the apostrophe the forward path prints for a stranded sokuon")
@@ -92,14 +85,18 @@ struct KanaRomajiReverseTests {
         #expect(KanaRomaji.convert("che'")?.kana == "ちぇっ")
         #expect(KanaRomaji.convert("'")?.kana == "っ")
         #expect(KanaRomaji.convert("'a")?.kana == "っあ")
+    }
+
+    @Test("reads the rest of the apostrophes the forward path prints", arguments: [
         // Mid-word: the apostrophe stands where a sokuon stranded before a
         // vowel (まっいいか) and before ん (びゅっん).
-        #expect(KanaRomaji.convert("ma'iika")?.kana == "まっいいか")
-        #expect(KanaRomaji.convert("byu'n")?.kana == "びゅっん")
-        #expect(KanaRomaji.convert("me'ccha")?.kana == "めっっちゃ")
-        #expect(KanaRomaji.convert("a''")?.kana == "あっっ")
+        ("ma'iika", "まっいいか"), ("byu'n", "びゅっん"),
+        ("me'ccha", "めっっちゃ"), ("a''", "あっっ"),
         // The moraic-n marker still wins after n: man'in stays まんいん.
-        #expect(KanaRomaji.convert("man'in")?.kana == "まんいん")
+        ("man'in", "まんいん")
+    ])
+    func strandedSokuonApostropheRows(romaji: String, kana: String) {
+        #expect(KanaRomaji.convert(romaji)?.kana == kana)
     }
 
     @Test("the forward path's stranded-sokuon display strings read back")
@@ -130,29 +127,31 @@ struct KanaRomajiReverseTests {
         #expect(conversion.trailingOnset == nil)
     }
 
-    @Test("rejects the apostrophe shapes the forward path never prints")
-    func apostropheShapesForwardNeverPrints() {
+    @Test("rejects the apostrophe shapes the forward path never prints", arguments: [
         // A leading apostrophe before a single consonant is punctuation.
-        #expect(KanaRomaji.convert("'cause") == nil)
+        ("'cause", nil as String?),
         // `tch` is a typed Hepburn convention; the forward path prints a
         // doubled consonant (cch), so an apostrophe before it is not the
         // converter's marker.
-        #expect(KanaRomaji.convert("a'tcha")?.kana == "あ")
+        ("a'tcha", "あ"),
         // An `n` that starts a な行 mora is not the moraic ん the forward path
         // prints as `n`.
-        #expect(KanaRomaji.convert("a'na")?.kana == "あ")
+        ("a'na", "あ")
+    ])
+    func apostropheShapesForwardNeverPrints(romaji: String, kana: String?) {
+        #expect(KanaRomaji.convert(romaji)?.kana == kana)
     }
 
-    @Test("records the display strings the copied-display promise does not cover")
-    func apostropheResiduals() {
+    @Test("records the display strings the copied-display promise does not cover", arguments: [
         // ん+っ prints "n'", and the n-apostrophe is the moraic-n marker: the
         // string reads back as ん and reaches its entry through the prefix scan.
-        #expect(KanaRomaji.convert("byun'")?.kana == "びゅん")
-        #expect(KanaRomaji.convert("gin'")?.kana == "ぎん")
+        ("byun'", "びゅん"), ("gin'", "ぎん"),
         // Small ぁ/ぃ flatten in the forward path before the sokuon, so only
         // the full-size vowel can be rebuilt.
-        #expect(KanaRomaji.convert("yarii'")?.kana == "やりいっ")
-        #expect(KanaRomaji.convert("haa'")?.kana == "はあっ")
+        ("yarii'", "やりいっ"), ("haa'", "はあっ")
+    ])
+    func apostropheResiduals(romaji: String, kana: String) {
+        #expect(KanaRomaji.convert(romaji)?.kana == kana)
     }
 
     // MARK: Moraic n
@@ -169,42 +168,42 @@ struct KanaRomajiReverseTests {
 
     // MARK: Long vowels
 
-    @Test("reads the macrons and circumflexes real IMEs accept")
-    func macronAndCircumflex() throws {
-        let macron = try #require(KanaRomaji.convert("tōkyō"))
-        #expect(macron.kana == "とうきょう")
-        #expect(macron.variants.contains("とおきょう"))
-        let circumflex = try #require(KanaRomaji.convert("tôkyô"))
-        #expect(circumflex.kana == "とうきょう")
-        let longU = try #require(KanaRomaji.convert("kū"))
-        #expect(longU.kana == "くう")
-        let longUcircumflex = try #require(KanaRomaji.convert("kû"))
-        #expect(longUcircumflex.kana == "くう")
+    @Test("reads the macrons and circumflexes real IMEs accept", arguments: [
+        ("tōkyō", "とうきょう", "とおきょう"),
+        ("tôkyô", "とうきょう", nil as String?),
+        ("kū", "くう", nil as String?),
+        ("kû", "くう", nil as String?)
+    ])
+    func macronAndCircumflex(romaji: String, kana: String, variant: String?) throws {
+        let conversion = try #require(KanaRomaji.convert(romaji))
+
+        #expect(conversion.kana == kana)
+        if let variant {
+            #expect(conversion.variants.contains(variant))
+        }
     }
 
-    @Test("reads the ā ī ē and â ê î long vowels that used to void the whole query")
-    func aieLongVowels() throws {
-        let chiizu = try #require(KanaRomaji.convert("chīzu"))
-        #expect(chiizu.kana == "ちいず")
-        #expect(chiizu.fullyConsumed)
-        #expect(chiizu.variants.contains("ちーず"))
+    /// e takes the mark, so the え of せえ is the one it can stand for; the ee
+    /// spelling bridges to ei, so せいふ rides beside the dash form.
+    @Test("reads the ā ī ē and â ê î long vowels that used to void the whole query", arguments: [
+        ("chīzu", "ちいず", ["ちーず"], true),
+        ("chāhan", "ちゃあはん", ["ちゃーはん"], true),
+        ("sēfu", "せえふ", ["せーふ", "せいふ"], true),
+        ("chîzu", "ちいず", [], nil as Bool?),
+        ("sêfu", "せえふ", [], nil as Bool?),
+        ("kâ", "かあ", [], nil as Bool?),
+        ("ī", "いい", [], nil as Bool?)
+    ])
+    func aieLongVowels(romaji: String, kana: String, contained: [String], consumed: Bool?) throws {
+        let conversion = try #require(KanaRomaji.convert(romaji))
 
-        let chahan = try #require(KanaRomaji.convert("chāhan"))
-        #expect(chahan.kana == "ちゃあはん")
-        #expect(chahan.fullyConsumed)
-        #expect(chahan.variants.contains("ちゃーはん"))
-
-        // e takes the mark, so the え of せえ is the one it can stand for.
-        let seefu = try #require(KanaRomaji.convert("sēfu"))
-        #expect(seefu.kana == "せえふ")
-        #expect(seefu.variants.contains("せーふ"))
-        // The ee spelling bridges to ei, so せいふ rides beside the dash form.
-        #expect(seefu.variants.contains("せいふ"))
-
-        #expect(KanaRomaji.convert("chîzu")?.kana == "ちいず")
-        #expect(KanaRomaji.convert("sêfu")?.kana == "せえふ")
-        #expect(KanaRomaji.convert("kâ")?.kana == "かあ")
-        #expect(KanaRomaji.convert("ī")?.kana == "いい")
+        #expect(conversion.kana == kana)
+        if let consumed {
+            #expect(conversion.fullyConsumed == consumed)
+        }
+        for variant in contained {
+            #expect(conversion.variants.contains(variant), "\(romaji)")
+        }
     }
 
     @Test("keeps both readings of an ambiguous long o, whichever way it is typed")
@@ -235,19 +234,17 @@ struct KanaRomajiReverseTests {
         #expect(!both.variants.contains(both.kana))
     }
 
-    @Test("keeps both readings of an ambiguous long e, whichever way it is typed")
-    func longEBothReadings() throws {
-        // Hepburn `ee` and wapuro `ei` are the same long e, and neither
-        // reading can win: the word is せんせい (先生), セーフ is せえふ.
-        let sensee = try #require(KanaRomaji.convert("sensee"))
-        #expect(sensee.kana == "せんせえ")
-        #expect(sensee.fullyConsumed)
-        #expect(sensee.variants.contains("せんせい"))
+    /// Hepburn `ee` and wapuro `ei` are the same long e, and neither
+    /// reading can win: the word is せんせい (先生), セーフ is せえふ.
+    @Test("keeps both readings of an ambiguous long e, whichever way it is typed", arguments: [
+        ("sensee", "せんせえ", "せんせい"), ("sensei", "せんせい", "せんせえ")
+    ])
+    func longEBothReadings(romaji: String, kana: String, otherReading: String) throws {
+        let conversion = try #require(KanaRomaji.convert(romaji))
 
-        let sensei = try #require(KanaRomaji.convert("sensei"))
-        #expect(sensei.kana == "せんせい")
-        #expect(sensei.fullyConsumed)
-        #expect(sensei.variants.contains("せんせえ"))
+        #expect(conversion.kana == kana)
+        #expect(conversion.fullyConsumed)
+        #expect(conversion.variants.contains(otherReading))
     }
 
     // MARK: Loanword digraphs
@@ -291,26 +288,28 @@ struct KanaRomajiReverseTests {
         #expect(wookason.variants == ["うぉうかそん", "うぉおかそん", "うぉーかそん", "をうかそん"])
     }
 
-    @Test("keeps the wapuro reading primary where a loanword key lands")
-    func wapuroStaysPrimary() {
-        #expect(KanaRomaji.convert("tuki")?.kana == "つき")
-        #expect(KanaRomaji.convert("tuki")?.variants == ["とぅき"])
-        #expect(KanaRomaji.convert("hati")?.kana == "はち")
-        #expect(KanaRomaji.convert("hati")?.variants == ["はてぃ"])
-        #expect(KanaRomaji.convert("duku")?.kana == "づく")
-        #expect(KanaRomaji.convert("duku")?.variants == ["どぅく"])
+    @Test("keeps the wapuro reading primary where a loanword key lands", arguments: [
+        ("tuki", "つき", "とぅき"), ("hati", "はち", "はてぃ"), ("duku", "づく", "どぅく")
+    ])
+    func wapuroStaysPrimary(romaji: String, plain: String, loanword: String) {
+        let conversion = KanaRomaji.convert(romaji)
+
+        #expect(conversion?.kana == plain)
+        #expect(conversion?.variants == [loanword])
     }
 
-    @Test("carries the loanword pass through sokuon and moraic n")
-    func loanwordScannerInterplay() {
-        // The geminate consumes its doubled consonant before the table sees
-        // "ti"; `n` resolves to ん before "t", which starts no な行 mora.
-        #expect(KanaRomaji.convert("chotti")?.kana == "ちょっち")
-        #expect(KanaRomaji.convert("chotti")?.variants == ["ちょってぃ"])
-        #expect(KanaRomaji.convert("konti")?.kana == "こんち")
-        #expect(KanaRomaji.convert("konti")?.variants == ["こんてぃ"])
-        // No loanword key lands, so nothing new is offered.
-        #expect(KanaRomaji.convert("makeru")?.variants.isEmpty == true)
+    /// The geminate consumes its doubled consonant before the table sees
+    /// "ti"; `n` resolves to ん before "t", which starts no な行 mora.
+    /// No loanword key lands for makeru, so nothing new is offered there.
+    @Test("carries the loanword pass through sokuon and moraic n", arguments: [
+        ("chotti", "ちょっち", ["ちょってぃ"]), ("konti", "こんち", ["こんてぃ"]),
+        ("makeru", "まける", [])
+    ])
+    func loanwordScannerInterplay(romaji: String, kana: String, variants: [String]) {
+        let conversion = KanaRomaji.convert(romaji)
+
+        #expect(conversion?.kana == kana)
+        #expect(conversion?.variants == variants)
     }
 
     // MARK: Prolonged-sound mark
@@ -333,27 +332,23 @@ struct KanaRomajiReverseTests {
         #expect(KanaRomaji.convert("uchiagepaatii")?.variants.contains("うちあげぱーてぃー") == true)
     }
 
-    @Test("rewrites only the successors each mora's mark can stand for")
-    func prolongedSuccessorDiscipline() {
-        // e takes え and い, o takes お and う; a, i, and u take their own
-        // vowel alone.
-        #expect(KanaRomaji.prolongedSoundVariants(of: "けい") == ["けー"])
-        #expect(KanaRomaji.prolongedSoundVariants(of: "こお") == ["こー"])
-        #expect(KanaRomaji.prolongedSoundVariants(of: "こう") == ["こー"])
-        #expect(KanaRomaji.prolongedSoundVariants(of: "あい").isEmpty)
-        #expect(KanaRomaji.prolongedSoundVariants(of: "ちゅう") == ["ちゅー"])
-        // A digraph is one mora: the small kana names its vowel.
-        #expect(KanaRomaji.prolongedSoundVariants(of: "きょう") == ["きょー"])
-        #expect(KanaRomaji.prolongedSoundVariants(of: "てぃい") == ["てぃー"])
-        // っ and ん never prolong.
-        #expect(KanaRomaji.prolongedSoundVariants(of: "まんう").isEmpty)
-        #expect(KanaRomaji.prolongedSoundVariants(of: "うっう").isEmpty)
-        // Neither do を (no row vowel — the reason wookason never offers
-        // をーかそん even though the forward path prints `woo` for をお) or
-        // the small vowel kana.
-        #expect(KanaRomaji.prolongedSoundVariants(of: "をお").isEmpty)
-        #expect(KanaRomaji.prolongedSoundVariants(of: "ぁ").isEmpty)
-        // More than four runs: singles plus the full set only.
+    /// e takes え and い, o takes お and う; a, i, and u take their own
+    /// vowel alone. A digraph is one mora: the small kana names its vowel.
+    /// っ and ん never prolong. Neither do を (no row vowel — the reason
+    /// wookason never offers をーかそん even though the forward path prints
+    /// `woo` for をお) or the small vowel kana.
+    @Test("rewrites only the successors each mora's mark can stand for", arguments: [
+        ("けい", ["けー"]), ("こお", ["こー"]), ("こう", ["こー"]),
+        ("あい", []), ("ちゅう", ["ちゅー"]),
+        ("きょう", ["きょー"]), ("てぃい", ["てぃー"]),
+        ("まんう", []), ("うっう", []), ("をお", []), ("ぁ", [])
+    ])
+    func prolongedSuccessorDiscipline(kana: String, expected: [String]) {
+        #expect(KanaRomaji.prolongedSoundVariants(of: kana) == expected)
+    }
+
+    @Test("more than four prolonged runs offer singles plus the full set only")
+    func prolongedRunCap() {
         #expect(KanaRomaji.prolongedSoundVariants(of: "おおおおおお").count == 6)
     }
 
@@ -371,60 +366,132 @@ struct KanaRomajiReverseTests {
         #expect(KanaRomaji.scriptSwitchProbes(of: "うべふろんてぃあだいがく").contains("うべフ"))
     }
 
-    @Test("kanji-bearing, katakana, and too-short forms issue nothing")
-    func scriptSwitchGuards() {
-        // All-katakana readings are already covered by the whole-string
-        // mirror; a mixed head matches nothing; one scalar has no position
-        // past the first.
-        #expect(KanaRomaji.scriptSwitchProbes(of: "アパート").isEmpty)
-        #expect(KanaRomaji.scriptSwitchProbes(of: "負ける").isEmpty)
-        #expect(KanaRomaji.scriptSwitchProbes(of: "か").isEmpty)
-        #expect(KanaRomaji.scriptSwitchProbes(of: "").isEmpty)
+    /// All-katakana readings are already covered by the whole-string
+    /// mirror; a mixed head matches nothing; one scalar has no position
+    /// past the first.
+    @Test("kanji-bearing, katakana, and too-short forms issue nothing", arguments: [
+        "アパート", "負ける", "か", ""
+    ])
+    func scriptSwitchGuards(kana: String) {
+        #expect(KanaRomaji.scriptSwitchProbes(of: kana).isEmpty)
     }
 
     // MARK: IME rows
 
-    @Test("reads the c row the Japanese IMEs spell, with ci and ce as し and せ")
-    func cRow() {
-        #expect(KanaRomaji.convert("ca")?.kana == "か")
-        #expect(KanaRomaji.convert("ci")?.kana == "し")
-        #expect(KanaRomaji.convert("cu")?.kana == "く")
-        #expect(KanaRomaji.convert("ce")?.kana == "せ")
-        #expect(KanaRomaji.convert("co")?.kana == "こ")
+    @Test("reads the c row the Japanese IMEs spell, with ci and ce as し and せ", arguments: [
+        ("ca", "か"), ("ci", "し"), ("cu", "く"),
+        ("ce", "せ"), ("co", "こ"),
         // The digraph still wins over the bare consonant: chi is ち, not c + hi.
-        #expect(KanaRomaji.convert("chi")?.kana == "ち")
-        #expect(KanaRomaji.convert("koca")?.kana == "こか")
-        #expect(KanaRomaji.convert("koca")?.fullyConsumed == true)
-        #expect(KanaRomaji.convert("ice")?.kana == "いせ")
+        ("chi", "ち"), ("koca", "こか"), ("ice", "いせ")
+    ])
+    func cRow(romaji: String, kana: String) {
+        let conversion = KanaRomaji.convert(romaji)
+
+        #expect(conversion?.kana == kana)
+        #expect(conversion?.fullyConsumed == true)
     }
 
-    @Test("reads the l row as the small vowel kana")
-    func lRow() {
-        #expect(KanaRomaji.convert("la")?.kana == "ぁ")
-        #expect(KanaRomaji.convert("li")?.kana == "ぃ")
-        #expect(KanaRomaji.convert("lu")?.kana == "ぅ")
-        #expect(KanaRomaji.convert("le")?.kana == "ぇ")
-        #expect(KanaRomaji.convert("lo")?.kana == "ぉ")
-        // A lone small vowel offers nothing beside itself.
+    @Test("reads the l row as the small vowel kana", arguments: [
+        ("la", "ぁ"), ("li", "ぃ"), ("lu", "ぅ"), ("le", "ぇ"), ("lo", "ぉ")
+    ])
+    func lRow(romaji: String, kana: String) {
+        #expect(KanaRomaji.convert(romaji)?.kana == kana)
+    }
+
+    @Test("a lone small vowel offers nothing beside itself")
+    func lRowStandaloneHasNoVariants() {
         #expect(KanaRomaji.convert("la")?.variants.isEmpty == true)
     }
 
-    @Test("reads the x small kana, with xu as ぅ and the y-digraphs as small ゃゅょ")
-    func xSmallKana() {
-        #expect(KanaRomaji.convert("xa")?.kana == "ぁ")
-        #expect(KanaRomaji.convert("xi")?.kana == "ぃ")
-        #expect(KanaRomaji.convert("xu")?.kana == "ぅ")
-        #expect(KanaRomaji.convert("xe")?.kana == "ぇ")
-        #expect(KanaRomaji.convert("xo")?.kana == "ぉ")
-        #expect(KanaRomaji.convert("xya")?.kana == "ゃ")
-        #expect(KanaRomaji.convert("xyu")?.kana == "ゅ")
-        #expect(KanaRomaji.convert("xyo")?.kana == "ょ")
+    @Test("reads the x small kana, with xu as ぅ and the y-digraphs as small ゃゅょ", arguments: [
+        ("xa", "ぁ"), ("xi", "ぃ"), ("xu", "ぅ"),
+        ("xe", "ぇ"), ("xo", "ぉ"), ("xya", "ゃ"),
+        ("xyu", "ゅ"), ("xyo", "ょ")
+    ])
+    func xSmallKana(romaji: String, kana: String) {
+        #expect(KanaRomaji.convert(romaji)?.kana == kana)
+    }
+}
+
+// MARK: - Onset expansions
+
+extension KanaRomajiReverseTests {
+
+    // What a consonant promise is worth is exactly what the syllable tables
+    // can read back, so the onset contract is pinned beside them here.
+
+    @Test("promises a c, l, or x onset the way it promises k")
+    func cAndLOnsets() throws {
+        let koc = try #require(KanaRomaji.convert("koc"))
+        #expect(koc.kana == "こ")
+        #expect(koc.fullyConsumed == false)
+        #expect(koc.trailingOnset == "c")
+        #expect(KanaRomaji.onsetExpansions("c") == ["か", "し", "く", "せ", "こ"])
+        #expect(KanaRomaji.onsetExpansions("l") == ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"])
+        // `x` promises the same small vowels as `l`; `xy` the small ゃゅょ.
+        #expect(KanaRomaji.onsetExpansions("x") == ["ぁ", "ぃ", "ぅ", "ぇ", "ぉ"])
+        #expect(KanaRomaji.onsetExpansions("xy") == ["ゃ", "ゅ", "ょ"])
+        let box = try #require(KanaRomaji.convert("box"))
+        #expect(box.kana == "ぼ")
+        #expect(box.fullyConsumed == false)
+        #expect(box.trailingOnset == "x")
+        let dol = try #require(KanaRomaji.convert("dol"))
+        #expect(dol.kana == "ど")
+        #expect(dol.fullyConsumed == false)
+        #expect(dol.trailingOnset == "l")
+        // A lone consonant converts nothing, c and l included.
+        #expect(KanaRomaji.convert("c") == nil)
+        #expect(KanaRomaji.convert("l") == nil)
     }
 
-    // The onset table's own contract — plain rows, digraphs, c/l/x, the w and
-    // ゔ rows, sokuon-bearing clusters — lives in
-    // `KanaRomajiReverseOnsetTests.swift` as a continuation of this suite:
-    // the type body here sat at the lint ceiling.
+    @Test("promises the w row's historical morae and the ゔ y-digraph")
+    func wAndVYOnsets() throws {
+        // `w` was already a promise, but it answered わ alone: wi, we and wo
+        // are real keys — the kana the forward path prints under them — so the
+        // typed onset can land any of the four.
+        #expect(KanaRomaji.onsetExpansions("w") == ["わ", "ゐ", "ゑ", "を"])
+        // `vy` promised nothing at all, although vya/vyu/vyo are keys the
+        // forward path prints (ゔゅ → "vyu"), so typing `vy` dropped morae it
+        // could name — the same gap the c/l/x rows had.
+        #expect(KanaRomaji.onsetExpansions("vy") == ["ゔゃ", "ゔゅ", "ゔょ"])
+        let kovy = try #require(KanaRomaji.convert("kovy"))
+        #expect(kovy.kana == "こ")
+        #expect(kovy.fullyConsumed == false)
+        #expect(kovy.trailingOnset == "vy")
+    }
+
+    @Test("expands a plain consonant into its row's five morae", arguments: [
+        ("k", ["か", "き", "く", "け", "こ"]), ("s", ["さ", "し", "す", "せ", "そ"]),
+        ("n", ["な", "に", "ぬ", "ね", "の"]), ("t", ["た", "ち", "つ", "て", "と"]),
+        ("y", ["や", "ゆ", "よ"]),
+        // Case folds, like the rest of the converter.
+        ("K", ["か", "き", "く", "け", "こ"])
+    ])
+    func plainOnsetExpansions(onset: String, expected: [String]) {
+        #expect(KanaRomaji.onsetExpansions(onset) == expected)
+    }
+
+    @Test("expands a digraph onset into its digraph set, never the bare kana", arguments: [
+        ("sh", ["しゃ", "しゅ", "しぇ", "しょ"]), ("ch", ["ちゃ", "ちゅ", "ちぇ", "ちょ"]),
+        ("j", ["じゃ", "じゅ", "じぇ", "じょ"]), ("ky", ["きゃ", "きゅ", "きょ"]),
+        ("ts", ["つ", "つぁ", "つぃ", "つぇ", "つぉ"])
+    ])
+    func digraphOnsetExpansions(onset: String, expected: [String]) {
+        #expect(KanaRomaji.onsetExpansions(onset) == expected)
+    }
+
+    @Test("carries the sokuon through a geminating expansion", arguments: [
+        ("kk", ["っか", "っき", "っく", "っけ", "っこ"]),
+        ("tch", ["っちゃ", "っちゅ", "っちぇ", "っちょ"]),
+        ("ssh", ["っしゃ", "っしゅ", "っしぇ", "っしょ"]),
+        // `nn` is moraic, not a geminate.
+        ("nn", []),
+        // Neither is an unknown cluster, an empty onset, or a lone consonant.
+        ("", []), ("q", [])
+    ])
+    func sokuonOnsetExpansions(onset: String, expected: [String]) {
+        #expect(KanaRomaji.onsetExpansions(onset) == expected)
+    }
 
     // MARK: Partial input
 
@@ -480,40 +547,35 @@ struct KanaRomajiReverseTests {
         #expect(partial.trailingOnset == nil)
     }
 
-    @Test("converts nothing at all when nothing converts")
-    func nothingConverts() {
-        #expect(KanaRomaji.convert("mk") == nil)
-        #expect(KanaRomaji.convert("") == nil)
-        #expect(KanaRomaji.convert("x") == nil)
-        // An English spelling is not a romaji stem: `sq` and `th` are not
-        // onsets, so there is no kana to return and no promise to name.
-        #expect(KanaRomaji.convert("squid") == nil)
-        #expect(KanaRomaji.convert("th") == nil)
+    /// An English spelling is not a romaji stem: `sq` and `th` are not
+    /// onsets, so there is no kana to return and no promise to name.
+    @Test("converts nothing at all when nothing converts", arguments: [
+        "mk", "", "x", "squid", "th"
+    ])
+    func nothingConverts(romaji: String) {
+        #expect(KanaRomaji.convert(romaji) == nil)
     }
 
     // MARK: Katakana mirror
 
-    @Test("mirrors the paired hiragana range to katakana")
-    func katakanaMirror() {
-        #expect(KanaRomaji.katakanaMirror("まける") == "マケル")
-        #expect(KanaRomaji.katakanaMirror("ゃ") == "ャ")
-        #expect(KanaRomaji.katakanaMirror("ゔ") == "ヴ")
-        #expect(KanaRomaji.katakanaMirror("") == "")
+    @Test("mirrors the paired hiragana range to katakana", arguments: [
+        ("まける", "マケル"), ("ゃ", "ャ"), ("ゔ", "ヴ"), ("", "")
+    ])
+    func katakanaMirror(input: String, expected: String) {
+        #expect(KanaRomaji.katakanaMirror(input) == expected)
     }
 
-    @Test("leaves every scalar outside the paired range untouched")
-    func mirrorPassthrough() {
-        // 0x309B (゛) and 0x309C (゜) sit *inside* the hiragana block but have no
-        // katakana counterpart; a block-wide +0x60 would map them onto ・ (0x30FB)
-        // and turn a decomposed か゛ into garbage the dictionary never stores.
-        #expect(KanaRomaji.katakanaMirror("か\u{309B}") == "カ\u{309B}")
-        #expect(KanaRomaji.katakanaMirror("\u{309C}") == "゜")
-        // Kanji passes through; the kana around it is still mirrored — which is
-        // why `writingVariants(of:)` only mirrors a pure-kana spelling.
-        #expect(KanaRomaji.katakanaMirror("負ける") == "負ケル")
-        // The prolonged-sound mark, the middle dot, and Latin pass through.
-        #expect(KanaRomaji.katakanaMirror("コー") == "コー")
-        #expect(KanaRomaji.katakanaMirror("・") == "・")
-        #expect(KanaRomaji.katakanaMirror("a1 ") == "a1 ")
+    /// 0x309B (゛) and 0x309C (゜) sit *inside* the hiragana block but have no
+    /// katakana counterpart; a block-wide +0x60 would map them onto ・ (0x30FB)
+    /// and turn a decomposed か゛ into garbage the dictionary never stores.
+    /// Kanji passes through; the kana around it is still mirrored — which is
+    /// why `writingVariants(of:)` only mirrors a pure-kana spelling. The
+    /// prolonged-sound mark, the middle dot, and Latin pass through.
+    @Test("leaves every scalar outside the paired range untouched", arguments: [
+        ("か\u{309B}", "カ\u{309B}"), ("\u{309C}", "゜"), ("負ける", "負ケル"),
+        ("コー", "コー"), ("・", "・"), ("a1 ", "a1 ")
+    ])
+    func mirrorPassthrough(input: String, expected: String) {
+        #expect(KanaRomaji.katakanaMirror(input) == expected)
     }
 }

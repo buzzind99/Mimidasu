@@ -179,19 +179,22 @@ struct LookupPresentationTests {
         #expect(presentation.entryIndex == expected)
     }
 
-    @Test("the pager is inert without display entries")
+    @Test("the pager is inert without display entries, at open and when stepped")
     func pagerInertWithoutEntries() {
-        var notFound = LookupPresentation(
+        var notFound = LookupPresentation.initial(
             content: .notFound(surface: "雨尾", related: [result(["雨"])]),
-            entryIndex: 0
+            entryIndex: 9
         )
-        var empty = LookupPresentation(
+        var empty = LookupPresentation.initial(
             content: .found(
                 result: LookupResult(matched: "無", entries: []),
                 also: [], origin: .tappedSurface
             ),
-            entryIndex: 0
+            entryIndex: 4
         )
+
+        #expect(notFound.entryIndex == 0)
+        #expect(empty.entryIndex == 0)
 
         notFound.stepEntry(to: 42)
         empty.stepEntry(to: 42)
@@ -240,24 +243,6 @@ struct LookupPresentationTests {
         )
 
         #expect(presentation.entryIndex == expected)
-    }
-
-    @Test("initial opens at zero without display entries")
-    func initialWithoutDisplayEntries() {
-        let notFound = LookupPresentation.initial(
-            content: .notFound(surface: "雨尾", related: [result(["雨"])]),
-            entryIndex: 9
-        )
-        let empty = LookupPresentation.initial(
-            content: .found(
-                result: LookupResult(matched: "無", entries: []),
-                also: [], origin: .tappedSurface
-            ),
-            entryIndex: 4
-        )
-
-        #expect(notFound.entryIndex == 0)
-        #expect(empty.entryIndex == 0)
     }
 
     @Test("a promotion starts the pager at zero and leaves its source value untouched")

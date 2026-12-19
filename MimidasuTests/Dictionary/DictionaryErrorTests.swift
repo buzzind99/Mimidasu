@@ -63,15 +63,6 @@ struct DictionaryErrorTests {
         #expect(DictionaryError(storeError) == expected)
     }
 
-    @Test("an already-typed error passes through untouched")
-    func typedPassthrough() {
-        let error = DictionaryError.sqliteError(code: 11, message: "boom")
-
-        let mapped = DictionaryError(error as any Error)
-
-        #expect(mapped == error)
-    }
-
     @Test("each engine error maps onto itself through the total map", arguments: [
         (DictionaryError.databaseMissing, DictionaryError.databaseMissing),
         (DictionaryError.databaseClosed, DictionaryError.databaseClosed),
@@ -85,12 +76,8 @@ struct DictionaryErrorTests {
         let mapped = DictionaryError(error)
 
         #expect(mapped == expected)
-    }
-
-    @Test("a store error reaches its typed case through the total map")
-    func storeErrorMapping() {
+        // The total map also routes a store failure onto its typed case.
         let storeError: any Error = SQLiteDatabase.Error.unavailable
-
         #expect(DictionaryError(storeError) == .databaseMissing)
     }
 

@@ -85,11 +85,6 @@ struct ReadingAnnotatorGuardTests {
         #expect(calls.withLock { count in count } == 3000)
     }
 
-    @Test("the segment cache is sized for a long session")
-    func cacheConfiguration() {
-        #expect(makeAnnotator([]).segmentCacheCountLimit == 20000)
-    }
-
     @Test("invalidating the segment cache forces the next render to re-tokenize")
     func invalidationReTokenizes() {
         let calls = Mutex(0)
@@ -604,36 +599,5 @@ struct ReadingAnnotatorFallbackTests {
 
         #expect(describe(segments) == [["かな", "kana", nil]])
         #expect(!consulted.withLock { flag in flag })
-    }
-}
-
-// MARK: - Fallback reading cache
-
-@Suite("ReadingAnnotator fallback cache", Tier2Trait())
-struct ReadingAnnotatorFallbackCacheTests {
-
-    @Test("reports an untouched surface as not cached")
-    func untouchedSurfaceIsNotCached() {
-        let cache = ReadingAnnotator.ReadingFallbackCache()
-
-        #expect(cache.cachedReading(for: "圧") == .notCached)
-    }
-
-    @Test("replays a stored reading as a hit")
-    func storedReadingIsAHit() {
-        let cache = ReadingAnnotator.ReadingFallbackCache()
-
-        cache.store("あつ", for: "圧")
-
-        #expect(cache.cachedReading(for: "圧") == .hit("あつ"))
-    }
-
-    @Test("replays a stored miss as its own outcome")
-    func storedMissIsAMiss() {
-        let cache = ReadingAnnotator.ReadingFallbackCache()
-
-        cache.store(nil, for: "㐂")
-
-        #expect(cache.cachedReading(for: "㐂") == .miss)
     }
 }

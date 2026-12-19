@@ -468,16 +468,3 @@ final class JMDictLookupTests {
         }
     }
 }
-
-// MARK: - Typed error mapping
-
-extension JMDictLookupTests {
-    @Test("maps SQLite errors onto the typed lookup errors")
-    func sqliteErrorMapping() {
-        #expect(DictionaryError(SQLiteDatabase.Error.unavailable) == .databaseMissing)
-        #expect(
-            DictionaryError(SQLiteDatabase.Error.sqlite(code: 11, message: "corrupt"))
-                == .sqliteError(code: 11, message: "corrupt")
-        )
-    }
-}

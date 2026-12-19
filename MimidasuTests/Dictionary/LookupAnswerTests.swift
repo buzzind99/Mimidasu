@@ -16,8 +16,8 @@ struct LookupAnswerTests {
 
     // MARK: - Equality
 
-    @Test("each case round-trips through equality")
-    func equatableRoundTrips() {
+    @Test("each case round-trips through equality and distinguishes its payloads")
+    func equatableRoundTripsAndDistinguishesPayloads() {
         #expect(
             LookupAnswer.found(
                 result: result("お"), also: [result("お土産")], origin: .join
@@ -29,10 +29,6 @@ struct LookupAnswerTests {
         )
         #expect(LookupAnswer.noHit(surface: "雨尾") == .noHit(surface: "雨尾"))
         #expect(LookupAnswer.failure(.databaseClosed) == .failure(.databaseClosed))
-    }
-
-    @Test("answers with different payloads or cases never compare equal")
-    func distinguishesPayloads() {
         #expect(LookupAnswer.noHit(surface: "雨") != .noHit(surface: "尾"))
         #expect(LookupAnswer.failure(.databaseClosed) != .failure(.databaseMissing))
         #expect(
@@ -44,45 +40,36 @@ struct LookupAnswerTests {
 
     // MARK: - Accessors
 
-    @Test("a found answer exposes its display, its also-fallbacks, and both combined")
-    func foundAccessors() {
+    @Test("accessors expose each case's results per its contract")
+    func accessorContracts() {
         let display = result("お")
         let firstFallback = result("お土産")
         let secondFallback = result("土産")
-        let answer = LookupAnswer.found(
+        let found = LookupAnswer.found(
             result: display, also: [firstFallback, secondFallback], origin: .tappedSurface
         )
 
-        #expect(answer.displayResult == display)
-        #expect(answer.fallbackResults == [firstFallback, secondFallback])
-        #expect(answer.allResults == [display, firstFallback, secondFallback])
-    }
+        #expect(found.displayResult == display)
+        #expect(found.fallbackResults == [firstFallback, secondFallback])
+        #expect(found.allResults == [display, firstFallback, secondFallback])
 
-    @Test("a not-found answer exposes no display and demotes its related hits")
-    func notFoundAccessors() {
         let related = result("雨")
-        let answer = LookupAnswer.notFound(surface: "雨尾", related: [related])
+        let notFound = LookupAnswer.notFound(surface: "雨尾", related: [related])
 
-        #expect(answer.displayResult == nil)
-        #expect(answer.fallbackResults == [related])
-        #expect(answer.allResults == [related])
-    }
+        #expect(notFound.displayResult == nil)
+        #expect(notFound.fallbackResults == [related])
+        #expect(notFound.allResults == [related])
 
-    @Test("a bare miss exposes no results at all")
-    func noHitAccessors() {
-        let answer = LookupAnswer.noHit(surface: "雨尾")
+        let miss = LookupAnswer.noHit(surface: "雨尾")
 
-        #expect(answer.displayResult == nil)
-        #expect(answer.fallbackResults.isEmpty)
-        #expect(answer.allResults.isEmpty)
-    }
+        #expect(miss.displayResult == nil)
+        #expect(miss.fallbackResults.isEmpty)
+        #expect(miss.allResults.isEmpty)
 
-    @Test("a failure exposes no results at all")
-    func failureAccessors() {
-        let answer = LookupAnswer.failure(.sqliteError(code: 11, message: "boom"))
+        let failure = LookupAnswer.failure(.sqliteError(code: 11, message: "boom"))
 
-        #expect(answer.displayResult == nil)
-        #expect(answer.fallbackResults.isEmpty)
-        #expect(answer.allResults.isEmpty)
+        #expect(failure.displayResult == nil)
+        #expect(failure.fallbackResults.isEmpty)
+        #expect(failure.allResults.isEmpty)
     }
 }

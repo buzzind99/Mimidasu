@@ -13,14 +13,10 @@ struct KanaRomajiTests {
     // MARK: - Plain morae
 
     @Test("maps plain morae to their romaji spellings", arguments: [
-        ("さくら", "sakura"),
-        ("あいうえお", "aiueo"),
-        ("し", "shi"),
-        ("ち", "chi"),
-        ("つ", "tsu"),
-        ("ひと", "hito"),
-        ("を", "wo"),
-        ("サクラ", "sakura"),
+        ("さくら", "sakura"), ("あいうえお", "aiueo"),
+        ("し", "shi"), ("ち", "chi"),
+        ("つ", "tsu"), ("ひと", "hito"),
+        ("を", "wo"), ("サクラ", "sakura"),
         ("ヴ", "vu")
     ])
     func plainMorae(kana: String, expected: String) {
@@ -30,20 +26,11 @@ struct KanaRomajiTests {
     // MARK: - Digraphs
 
     @Test("maps y-digraphs and foreign forms to their spellings", arguments: [
-        ("しゃ", "sha"),
-        ("りゃ", "rya"),
-        ("ぴょ", "pyo"),
-        ("ファ", "fa"),
-        ("ヴァ", "va"),
-        ("ティ", "ti"),
-        ("とぅ", "tu"),
-        ("ウォ", "wo"),
-        ("クァ", "kwa"),
-        ("くぁ", "kwa"),
-        ("くぃ", "kwi"),
-        ("くぇ", "kwe"),
-        ("くぉ", "kwo"),
-        ("くゎ", "kwa"),
+        ("しゃ", "sha"), ("りゃ", "rya"), ("ぴょ", "pyo"),
+        ("ファ", "fa"), ("ヴァ", "va"), ("ティ", "ti"),
+        ("とぅ", "tu"), ("ウォ", "wo"), ("クァ", "kwa"),
+        ("くぁ", "kwa"), ("くぃ", "kwi"), ("くぇ", "kwe"),
+        ("くぉ", "kwo"), ("くゎ", "kwa")
     ])
     func digraphs(kana: String, expected: String) {
         #expect(KanaRomaji.romaji(fromKana: kana) == expected)

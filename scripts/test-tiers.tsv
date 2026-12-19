@@ -124,14 +124,12 @@ suite	DictionaryDefinitionPlanTests	2	UI
 suite	DictionaryEngineLiveTests	3	Dictionary
 suite	DictionaryEngineTests	2	Dictionary
 suite	DictionaryErrorTests	2	Dictionary
-suite	DictionaryEvalTests	3	Dictionary
 suite	DictionaryFFITests	2	Dictionary
 suite	DictionaryFilterTransitionTests	2	Dictionary
 suite	DictionarySearchAssembleDiffTests	2	Dictionary
 suite	DictionarySearchEngineBadgeTests	2	Dictionary
 suite	DictionarySearchEngineInternalsTests	2	Dictionary
 suite	DictionarySearchEngineLemmaGatingTests	2	Dictionary
-suite	DictionarySearchEngineLemmaScopeTests	2	Dictionary
 suite	DictionarySearchEngineLemmaTests	2	Dictionary
 suite	DictionarySearchEngineLiveTests	3	Dictionary
 suite	DictionarySearchEngineProlongedTests	2	Dictionary
@@ -139,7 +137,6 @@ suite	DictionarySearchEngineSpellingTests	2	Dictionary
 suite	DictionarySearchEngineTests	2	Dictionary
 suite	DictionarySearchFilterStateTests	2	UI
 suite	DictionarySearchFilterTests	2	Dictionary
-suite	DictionarySearchPOSFilterTests	2	Dictionary
 suite	DictionarySearchPageTests	2	Dictionary
 suite	DictionarySearchPagingTests	2	Dictionary
 suite	DictionarySearchStateFaultTests	2	UI
@@ -233,12 +230,10 @@ suite	OverlaySettingsTests	2	UI
 suite	PreparedJMDictTests	2	Dictionary
 suite	ProductionWriteSiteSpecTests	2	Session
 suite	ProviderCatalogTests	2	Translation
-suite	ReadingAlignmentFoldedKanaTests	2	Text
 suite	ReadingAlignmentTests	2	Text
 suite	ReadingAnnotatorAnnotationTests	2	Text
 suite	ReadingAnnotatorCollapseSweepLiveTests	3	Text
 suite	ReadingAnnotatorDigitTests	2	Text
-suite	ReadingAnnotatorFallbackCacheTests	2	Text
 suite	ReadingAnnotatorFallbackLiveTests	3	Text
 suite	ReadingAnnotatorFallbackTests	2	Text
 suite	ReadingAnnotatorFragmentationLiveTests	3	Text
@@ -334,10 +329,9 @@ test	FileImportJobTests/noSpeechRestages	0	State
 test	FileImportJobTests/preflightCancelledProbeAborts	0	State
 test	HTTPTranslationTransportTests/plainHTTPRejected	0	Translation
 test	HostCompatTests/archiveSchemaExecutes	0	Compatibility
-test	HostCompatTests/libraryVersionNumberMatchesVersionString	0	Compatibility
 test	HostCompatTests/provenanceMigrationUpgradesOldShape	0	Compatibility
-test	HostCompatTests/resolverMapsCapabilityToDeclaration	0	Compatibility
 test	JMDictFTSIndexCapabilityTests/fallbackDeclarationIsAccepted	0	Dictionary
+test	JMDictFTSIndexCapabilityTests/libraryVersionMatchesSQLite	0	Dictionary
 test	JMDictFTSIndexCapabilityTests/resolutionMatchesCapability	0	Dictionary
 test	JMDictLookupTests/kanaRestrictedSenseKept	0	Dictionary
 test	JMDictLookupTests/lemmaHit	0	Dictionary

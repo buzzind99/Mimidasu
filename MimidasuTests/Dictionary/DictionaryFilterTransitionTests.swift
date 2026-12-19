@@ -205,13 +205,6 @@ struct DictionaryFilterTransitionTests {
         #expect(updated == DictionarySearchFilters())
     }
 
-    @Test("toggling COMMON under Names is a net no-op")
-    func toggleCommonUnderNamesIsNoOp() {
-        let names = DictionarySearchFilters(scope: .names)
-
-        #expect(names.apply(.toggleCommonOnly) == names)
-    }
-
     @Test("toggling COMMON sets it under All and clears it again")
     func toggleCommonFlipsUnderAll() {
         let on = DictionarySearchFilters().apply(.toggleCommonOnly)
@@ -223,8 +216,12 @@ struct DictionaryFilterTransitionTests {
         #expect(off == DictionarySearchFilters())
     }
 
-    @Test("toggling COMMON cannot park it under Names")
+    @Test("toggling COMMON under Names never parks it")
     func toggleCommonCannotParkUnderNames() {
+        let names = DictionarySearchFilters(scope: .names)
+
+        #expect(names.apply(.toggleCommonOnly) == names)
+
         let parked = DictionarySearchFilters(scope: .names, commonOnly: true)
 
         let updated = parked.apply(.toggleCommonOnly)
@@ -233,18 +230,7 @@ struct DictionaryFilterTransitionTests {
         #expect(updated.commonOnly == false)
     }
 
-    @Test("COMMON cleared entering Names stays cleared back under All")
-    func commonStaysClearedReturningToAll() {
-        let back = DictionarySearchFilters()
-            .apply(.toggleCommonOnly)
-            .apply(.setScope(.names))
-            .apply(.setScope(.all))
-
-        #expect(back.scope == .all)
-        #expect(back.commonOnly == false)
-    }
-
-    @Test("entering Names clears COMMON, directly and through normalization")
+    @Test("entering Names clears COMMON, directly, through normalization, and round-trip")
     func normalizationClearsCommonUnderNames() {
         let entered = DictionarySearchFilters(commonOnly: true).apply(.setScope(.names))
 
@@ -256,6 +242,14 @@ struct DictionaryFilterTransitionTests {
         #expect(normalized.commonOnly == false)
         #expect(normalized.scope == .names)
         #expect(normalized.normalized == normalized)
+
+        let back = DictionarySearchFilters()
+            .apply(.toggleCommonOnly)
+            .apply(.setScope(.names))
+            .apply(.setScope(.all))
+
+        #expect(back.scope == .all)
+        #expect(back.commonOnly == false)
     }
 
     // MARK: - Scope capability table

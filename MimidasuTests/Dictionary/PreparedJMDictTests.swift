@@ -97,47 +97,36 @@ struct PreparedJMDictTests {
         defer { built.remove() }
 
         #expect(PreparedJMDict.isAdoptable(at: built.url))
+        // The capability explains a missing index, it does not override one
+        // that already works: re-staging here would decompress the database
+        // again for an index it already has.
+        #expect(PreparedJMDict.isAdoptable(at: built.url, available: false))
     }
 
-    @Test("rejects a database whose gloss index was dropped on a host that can build it")
-    func rejectsIndexlessDatabase() throws {
+    @Test("an index-less database's adoptability follows the host's index capability",
+          arguments: [(available: true, adoptable: false), (available: false, adoptable: true)])
+    func indexlessAdoptabilityFollowsCapability(available: Bool, adoptable: Bool) throws {
         let built = try JMDictFixtureDatabase.build()
         defer { built.remove() }
         let indexless = try makeIndexlessCopy(of: built)
 
         // The capability is injected rather than read from the process, so
-        // the verdict is exercised by both branches on any host.
-        #expect(PreparedJMDict.isAdoptable(at: indexless, available: true) == false)
+        // both branches are exercised on any host: a capable host re-stages
+        // the index-less database, an incapable one adopts it rather than
+        // re-decompressing a database it could never index on every launch.
+        #expect(PreparedJMDict.isAdoptable(at: indexless, available: available) == adoptable)
     }
 
-    @Test("adopts an index-less database on a host that cannot build the index")
-    func adoptsIndexlessDatabaseWhenHostCannotBuild() throws {
-        let built = try JMDictFixtureDatabase.build()
-        defer { built.remove() }
-        let indexless = try makeIndexlessCopy(of: built)
-
-        // The adopt branch is what stops a floor host from re-decompressing a
-        // database it could never index on every single launch.
-        #expect(PreparedJMDict.isAdoptable(at: indexless, available: false))
-    }
-
-    @Test("rejects a missing file")
-    func rejectsMissingFile() {
-        let missing = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-prepared-missing-\(UUID().uuidString).sqlite")
-
-        #expect(PreparedJMDict.isAdoptable(at: missing, available: true) == false)
-    }
-
-    @Test("rejects a missing file on a host that cannot build the index")
-    func rejectsMissingFileWhenHostCannotBuild() {
+    @Test("a missing file is never adoptable, whatever the host's index capability",
+          arguments: [true, false])
+    func missingFileIsNeverAdoptable(available: Bool) {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-prepared-missing-\(UUID().uuidString).sqlite")
 
         // The incapable-host branch rescues a database this host could not
         // index, never a path that is not there: a missing file has to be
         // staged.
-        #expect(PreparedJMDict.isAdoptable(at: missing, available: false) == false)
+        #expect(PreparedJMDict.isAdoptable(at: missing, available: available) == false)
     }
 
     @Test("rejects a file that is not SQLite on a host that cannot build the index")
@@ -183,17 +172,6 @@ struct PreparedJMDictTests {
         // to tell "no index because this host cannot build one" apart from
         // "this file is not the dictionary".
         #expect(PreparedJMDict.isAdoptable(at: url, available: false) == false)
-    }
-
-    @Test("adopts a usable index on a host that cannot build one")
-    func adoptsUsableIndexWhenHostCannotBuild() throws {
-        let built = try JMDictFixtureDatabase.build()
-        defer { built.remove() }
-
-        // The capability explains a missing index, it does not override one
-        // that already works: re-staging here would decompress the database
-        // again for an index it already has.
-        #expect(PreparedJMDict.isAdoptable(at: built.url, available: false))
     }
 
     @Test("a present-but-empty index is not adoptable and opens without the gloss capability")

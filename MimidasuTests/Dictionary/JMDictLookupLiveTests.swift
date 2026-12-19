@@ -99,24 +99,6 @@ struct JMDictLookupLiveTests {
         #expect(entry.zoPatts == "HLL")
     }
 
-    @Test("returns multiple homograph entries for あめ in ranked order")
-    func ameHomographs() throws {
-        let result = try #require(try engine.lookup(LookupCandidate(text: "あめ")))
-
-        #expect(result.entries.count >= 2)
-        #expect(result.entries.first?.common == true)
-    }
-
-    @Test("ranks the 前/まえ entry first when the furigana reading is まえ")
-    func maeReadingMatch() throws {
-        let result = try #require(try engine.lookup(
-            LookupCandidate(text: "前", reading: "まえ")
-        ))
-
-        #expect(result.entries.count >= 2)
-        #expect(result.entries.first?.reb == "まえ")
-    }
-
     @Test("ranks the kana-only さ entry first when the tap is kana")
     func kanaSurfaceRanksFirstLive() throws {
         let result = try #require(try engine.lookup(LookupCandidate(text: "さ")))

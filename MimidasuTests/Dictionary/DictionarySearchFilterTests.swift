@@ -34,10 +34,6 @@ final class DictionarySearchFilterTests {
 
         #expect(only.admits(matchKind: kind))
         #expect(!rest.admits(matchKind: kind))
-    }
-
-    @Test("labels every match group")
-    func matchGroupLabels() {
         #expect(DictionarySearchFilters.MatchGroup.allCases.map(\.label) == ["Exact", "Prefix", "Gloss"])
     }
 
@@ -168,30 +164,31 @@ final class DictionarySearchFilterTests {
         #expect(filtered.isFloor == false)
     }
 
-    @Test("labels every POS group")
-    func posGroupLabels() {
-        #expect(DictionarySearchFilters.POSGroup.allCases.map(\.label) == [
-            "VERB", "ADJECTIVE", "NOUN", "ADVERB", "EXPRESSION",
-            "PARTICLE", "CONJUNCTION", "INTERJECTION", "AFFIX",
-            "AUXILIARY", "UNCLASSIFIED"
-        ])
-        #expect(Set(DictionarySearchFilters.POSGroup.allCases.map(\.label)).count == 11)
-    }
-
     @Test("maps raw tags to POS groups", arguments: zip(
-        ["v5s", "adj-i", "n", "pn", "exp", "prt", "conj", "int", "ctr", "cop", "unc", "adv-to", "aux-v"],
+        ["v5s", "adj-i", "n", "pn", "exp", "prt", "conj", "int", "ctr", "cop", "unc", "adv-to", "aux-v",
+         "aux-adj", "adv", "aux", "pref", "suf", "n-pref", "n-suf", "num", "vi", "vt", "vs", "v1", "adj-na", "adj-no"],
         [
-            DictionarySearchFilters.POSGroup.verb, .adjective, .noun, .noun, .expression,
-            .particle, .conjunction, .interjection, .affix, .auxiliary, .unclassified,
-            .adverb, .verb
+            DictionarySearchFilters.POSGroup.verb, .adjective, .noun, .noun, .expression, .particle,
+            .conjunction, .interjection, .affix, .auxiliary, .unclassified, .adverb, .verb, .adjective,
+            .adverb, .auxiliary, .affix, .affix, .noun, .noun, .noun, .verb, .verb, .verb, .verb,
+            .adjective, .adjective
         ]
     ))
     func posGroupMapping(tag: String, group: DictionarySearchFilters.POSGroup) {
+        // `aux-adj` is the load-bearing exact entry the `adj` prefix cannot
+        // cover; `vi`/`vt`/`vs` pin the transitivity markers the `v` prefix
+        // absorbs; the rest pin each closed-vocabulary member.
         #expect(DictionarySearchFilters.posGroupsPresent(posTokens: [tag]) == [group])
+        #expect(DictionarySearchFilters.POSGroup.allCases.map(\.label) == [
+            "VERB", "ADJECTIVE", "NOUN", "ADVERB", "EXPRESSION", "PARTICLE",
+            "CONJUNCTION", "INTERJECTION", "AFFIX", "AUXILIARY", "UNCLASSIFIED"
+        ])
     }
 
-    @Test("maps no name entity type to any POS group", arguments: ["surname", "given", "place"])
-    func posGroupMappingIgnoresNameTypes(tag: String) {
+    @Test("maps no name entity type or case variant to any POS group",
+          arguments: ["surname", "given", "place", "V1", "N", "ADJ-I", "Exp", "PRT"])
+    func posGroupMappingRejectsNameTypesAndCaseVariants(tag: String) {
+        // Upstream tags are lowercase; the match is case-sensitive by design.
         #expect(DictionarySearchFilters.posGroupsPresent(posTokens: [tag]).isEmpty)
     }
 
@@ -334,4 +331,143 @@ final class DictionarySearchFilterTests {
 
         #expect(plain == explicit)
     }
+
+    @Test("splits stored columns on commas and skips empties")
+    func posGroupsPresentSplitsColumns() {
+        #expect(DictionarySearchFilters.posGroupsPresent(posTokens: [""]).isEmpty)
+        #expect(DictionarySearchFilters.posGroupsPresent(posTokens: [" "]).isEmpty)
+        #expect(DictionarySearchFilters.posGroupsPresent(posTokens: ["n,,vs"]) == [.noun, .verb])
+        #expect(DictionarySearchFilters.posGroupsPresent(posTokens: ["n", "v1"]) == [.noun, .verb])
+        #expect(DictionarySearchFilters.posGroupsPresent(posTokens: [" v1 , vt "]) == [.verb])
+    }
+
+    @Test("admitsPOS unions a multi-select across groups")
+    func admitsPOSMultiSelectUnion() {
+        var selected = DictionarySearchFilters()
+        selected.posGroups = [.verb, .adverb]
+
+        #expect(selected.admitsPOS(tokens: ["adv"]))
+        #expect(selected.admitsPOS(tokens: ["v1"]))
+        #expect(selected.admitsPOS(tokens: ["n,vs,vt"]))
+        #expect(!selected.admitsPOS(tokens: ["n"]))
+    }
+
+    @Test("a POS selection filters under Words")
+    func posFiltersUnderWords() throws {
+        let fixture = try DictionarySearchFixture(extraWords: JMDictFixtureDatabase.SyntheticWords.posHomographs)
+        let unfiltered = try fixture.outcome("ぽすも", scope: .words)
+
+        #expect(unfiltered.hits.map(\.entSeq) == [9_990_185, 9_990_186])
+
+        let verbs = try fixture.outcome("ぽすも", scope: .words, posGroups: [.verb])
+
+        #expect(verbs.hits.map(\.entSeq) == [9_990_185])
+        #expect(verbs.matchedCount == 1)
+        #expect(verbs.isFloor == false)
+    }
+
+    @Test("POS coexists with COMMON")
+    func posCoexistsWithCommon() throws {
+        // あめむら pairs the common 雨村 word (`n`) with its surname
+        // homograph: COMMON keeps the word, POS keeps the noun, and the
+        // conjunction keeps exactly the word.
+        let fixture = try DictionarySearchFixture()
+        let commonNoun = try fixture.outcome("あめむら", commonOnly: true, posGroups: [.noun])
+
+        #expect(commonNoun.hits.map(\.entSeq) == [9_990_100])
+        #expect(commonNoun.matchedCount == 1)
+        #expect(commonNoun.isFloor == false)
+
+        let commonVerb = try fixture.outcome("あめむら", commonOnly: true, posGroups: [.verb])
+
+        #expect(commonVerb.isEmpty)
+        #expect(commonVerb.matchedCount == 0)
+        #expect(commonVerb.isFloor == false)
+    }
+
+    @Test("POS coexists with JLPT")
+    func posCoexistsWithJLPT() throws {
+        // Two level-5 homographs sharing ぽすじ — a verb and a noun — so the
+        // conjunction narrows on entries the suite itself owns.
+        let fixture = try DictionarySearchFixture(extraWords: Self.jlptPOSHomographs)
+        let levelled = try fixture.outcome("ぽすじ", jlptLevels: [5])
+
+        #expect(levelled.hits.map(\.entSeq) == [9_990_187, 9_990_188])
+        #expect(levelled.matchedCount == 2)
+
+        let verbs = try fixture.outcome("ぽすじ", jlptLevels: [5], posGroups: [.verb])
+
+        #expect(verbs.hits.map(\.entSeq) == [9_990_187])
+        #expect(verbs.matchedCount == 1)
+        #expect(verbs.isFloor == false)
+
+        let wrongLevel = try fixture.outcome("ぽすじ", jlptLevels: [4], posGroups: [.verb])
+
+        #expect(wrongLevel.isEmpty)
+        #expect(wrongLevel.matchedCount == 0)
+        #expect(wrongLevel.isFloor == false)
+    }
+
+    @Test("POS coexists with the exact tier")
+    func posCoexistsWithMatchGroups() throws {
+        let fixture = try DictionarySearchFixture(extraWords: JMDictFixtureDatabase.SyntheticWords.posHomographs)
+        let verbs = try fixture.outcome("ぽすも", matchGroups: [.exact], posGroups: [.verb])
+
+        #expect(verbs.hits.map(\.entSeq) == [9_990_185])
+        #expect(verbs.matchedCount == 1)
+        #expect(verbs.isFloor == false)
+    }
+
+    @Test("POS and name types conjoin to nothing under All")
+    func posAndNameTypesConjunctionIsEmpty() throws {
+        // The transition prevents this pairing; the model still allows raw
+        // construction: the word fails the badge check, the name fails POS,
+        // and the shared single fetch still answers exactly. Covers the
+        // both-effective engine path.
+        let fixture = try DictionarySearchFixture()
+
+        let verbs = try fixture.outcome("あめむら", nameTypes: ["SURNAME"], posGroups: [.verb])
+
+        #expect(verbs.isEmpty)
+        #expect(verbs.matchedCount == 0)
+        #expect(verbs.isFloor == false)
+
+        let nouns = try fixture.outcome("あめむら", nameTypes: ["SURNAME"], posGroups: [.noun])
+
+        #expect(nouns.isEmpty)
+        #expect(nouns.matchedCount == 0)
+        #expect(nouns.isFloor == false)
+    }
+
+    /// Two level-5 kana-only homographs sharing the reading ぽすじ: a verb
+    /// (`v1,vt`) and a noun (`n`), so the JLPT+POS coexistence test can pin
+    /// the conjunction on entries the suite itself owns.
+    private static let jlptPOSHomographs: [JMDictFixtureDatabase.FixtureWord] = [
+        JMDictFixtureDatabase.FixtureWord(
+            id: "9990187",
+            kanji: nil,
+            kana: [JMDictFixtureDatabase.FixtureKana(
+                text: "ぽすじ", common: false, appliesToKanji: nil,
+                jlptLevel: 5, pitchAccent: nil
+            )],
+            sense: [JMDictFixtureDatabase.FixtureSense(
+                partOfSpeech: ["v1", "vt"], appliesToKanji: nil, appliesToKana: nil,
+                misc: nil,
+                gloss: [JMDictFixtureDatabase.FixtureGloss(lang: "eng", text: "to posji")]
+            )]
+        ),
+        JMDictFixtureDatabase.FixtureWord(
+            id: "9990188",
+            kanji: nil,
+            kana: [JMDictFixtureDatabase.FixtureKana(
+                text: "ぽすじ", common: false, appliesToKanji: nil,
+                jlptLevel: 5, pitchAccent: nil
+            )],
+            sense: [JMDictFixtureDatabase.FixtureSense(
+                partOfSpeech: ["n"], appliesToKanji: nil, appliesToKana: nil,
+                misc: nil,
+                gloss: [JMDictFixtureDatabase.FixtureGloss(lang: "eng", text: "a posji")]
+            )]
+        )
+    ]
 }
