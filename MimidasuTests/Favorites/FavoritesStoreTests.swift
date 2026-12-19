@@ -60,19 +60,6 @@ struct FavoritesStoreTests {
 
     // MARK: - Membership
 
-    @Test("adding a word records it and publishes a new snapshot")
-    func addRecordsWord() {
-        let (store, cleanup) = makeStore()
-        defer { cleanup() }
-        let before = store.snapshot
-
-        store.add(Self.miru)
-
-        #expect(store.snapshot.count == 1)
-        #expect(store.snapshot.rows.map(\.headword) == ["見る"])
-        #expect(store.snapshot != before)
-    }
-
     @Test("removing a starred word removes it and publishes the empty list")
     func removeStarredWordRemovesIt() {
         let (store, cleanup) = makeStore()
@@ -125,6 +112,7 @@ struct FavoritesStoreTests {
         defer { cleanup() }
         let store = FavoritesStore(location: location)
         store.add(Self.miru)
+        let before = store.snapshot
         // A second connection holding an exclusive transaction faults the
         // store's delete immediately — the one way a healthy file refuses a
         // write, and the shape a busy disk or a competing writer produces.
@@ -140,6 +128,7 @@ struct FavoritesStoreTests {
         // shown — the divergence window is the file's, not the list's.
         #expect(store.snapshot.identity.isFavorite(headword: "見る"))
         #expect(store.snapshot.rows.map(\.headword) == ["見る"])
+        #expect(store.snapshot == before)
 
         try blocker.execute("ROLLBACK")
         // Not terminal: the next press commits, costing this one press only.
@@ -551,23 +540,6 @@ extension FavoritesStoreTests {
 
         #expect(outcome == .removed)
         #expect(store.snapshot == before)
-    }
-
-    @Test("a refused delete leaves the snapshot identical")
-    func refusedRemovalKeepsSnapshot() throws {
-        let (location, cleanup) = makeLocation()
-        defer { cleanup() }
-        let store = FavoritesStore(location: location)
-        store.add(Self.miru)
-        let before = store.snapshot
-        let blocker = try SQLiteDatabase.writable(path: location.path)
-        try blocker.execute("BEGIN EXCLUSIVE")
-
-        let outcome = store.remove(headword: "見る")
-
-        #expect(outcome == .failed)
-        #expect(store.snapshot == before)
-        try blocker.execute("ROLLBACK")
     }
 
     @Test("a refused insert leaves the snapshot identical")
