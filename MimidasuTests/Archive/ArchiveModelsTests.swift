@@ -9,7 +9,9 @@ import Testing
 struct ArchiveModelsTests {
 
     private func summary(
-        firstSentence: String? = nil, name: String? = nil, startedAt: Date? = nil
+        firstSentence: String? = nil, name: String? = nil, startedAt: Date? = nil,
+        sourceKind: ArchiveSourceKind? = nil, sourceExt: String? = nil,
+        fileSizeBytes: Int64? = nil
     ) -> ArchivedSessionSummary {
         ArchivedSessionSummary(
             id: 1,
@@ -23,7 +25,10 @@ struct ArchiveModelsTests {
             model: "test-model",
             chunkMS: 160,
             name: name,
-            firstSentence: firstSentence
+            firstSentence: firstSentence,
+            sourceKind: sourceKind,
+            sourceExt: sourceExt,
+            fileSizeBytes: fileSizeBytes
         )
     }
 
@@ -66,6 +71,24 @@ struct ArchiveModelsTests {
         #expect(chinese.badgeCode == "ZH", "the badge is the uppercase primary subtag")
         #expect(english.chipText(of: 183) == "EN 40/183")
         #expect(chinese.chipText(of: 3) == "ZH 0/3")
+    }
+
+    // MARK: - Provenance
+
+    @Test("a stored source kind parses its spellings and nothing else")
+    func sourceKindParsesStoredSpellings() {
+        #expect(ArchiveSourceKind(raw: "file") == .file)
+        #expect(ArchiveSourceKind(raw: "live") == .live)
+        #expect(ArchiveSourceKind(raw: nil) == nil, "absent provenance has no kind")
+        #expect(ArchiveSourceKind(raw: "") == nil)
+        #expect(ArchiveSourceKind(raw: "bogus") == nil, "an unknown spelling has no kind")
+    }
+
+    @Test("only a file kind marks an import; live kinds and absent provenance do not")
+    func fileImportFlagFollowsKind() {
+        #expect(summary(sourceKind: .file, sourceExt: "mp3", fileSizeBytes: 10).isFileImport)
+        #expect(!summary(sourceKind: .live).isFileImport)
+        #expect(!summary().isFileImport, "absent provenance reads as live")
     }
 
     // MARK: - Auto title

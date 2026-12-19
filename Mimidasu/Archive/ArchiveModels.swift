@@ -1,5 +1,19 @@
 import Foundation
 
+/// Where a stored session came from (`sessions.source_kind`): recorded live,
+/// or imported from an audio/video file. A summary's nil kind reads as live —
+/// rows stored before provenance existed carry NULL.
+enum ArchiveSourceKind: String, Equatable, Sendable, Codable {
+    case live
+    case file
+
+    /// The stored spelling: unknown or absent text has no kind.
+    init?(raw: String?) {
+        guard let raw, let kind = ArchiveSourceKind(rawValue: raw) else { return nil }
+        self = kind
+    }
+}
+
 /// Stored session lifecycle status (`sessions.status`).
 enum ArchiveStatus: String, Sendable {
     /// A session still running, or one abandoned by an unclean exit until
@@ -79,10 +93,24 @@ struct ArchivedSessionSummary: Identifiable, Equatable, Sendable {
     var name: String?
     /// The first sentence's text, for the auto-title snippet.
     let firstSentence: String?
+    /// The session's origin; nil = live (rows stored before provenance
+    /// existed carry NULL).
+    var sourceKind: ArchiveSourceKind?
+    /// The imported file's container extension as probed; nil for live
+    /// sessions.
+    var sourceExt: String?
+    /// The imported file's size in bytes; nil for live sessions.
+    var fileSizeBytes: Int64?
     /// Every language the archive holds with its translated count, in the
     /// language set's order: stored target first, then membership order,
     /// then translation-only languages.
     var langs: [ArchiveLanguageCount] = []
+
+    /// True when the session was imported from a file rather than recorded
+    /// live.
+    var isFileImport: Bool {
+        sourceKind == .file
+    }
 
     /// The count entry for `lang`, or nil when the language isn't held.
     func languageCount(for lang: String) -> ArchiveLanguageCount? {

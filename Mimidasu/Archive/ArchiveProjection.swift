@@ -151,6 +151,14 @@ final class ArchiveProjection {
         })
     }
 
+    /// A kept interrupted session joins the list: full re-read.
+    @discardableResult
+    func finalizeInterrupted(session: Int64) -> Bool {
+        mutate(refresh: { reload() }, {
+            store.finalizeInterrupted(session: session)
+        })
+    }
+
     /// The sweep flips leftover recording rows to interrupted: full re-read.
     @discardableResult
     func sweepInterrupted() -> Bool {

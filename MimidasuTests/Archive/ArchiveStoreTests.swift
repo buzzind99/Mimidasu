@@ -393,6 +393,7 @@ struct ArchiveStoreTests {
             && store.addLanguage(id: 1, lang: "fr") == false
             && store.rename(id: 1, name: "x") == false)
         #expect(store.sweepInterrupted() == false
+            && store.finalizeInterrupted(session: 1) == false
             && store.summaryResult(id: 1) == .failure(.openFailed)
             && store.sessionResult(id: 1) == .failure(.openFailed))
     }

@@ -62,6 +62,21 @@ final class ArchiveStore: Sendable {
         }
     }
 
+    /// Appends a batch of sentences in one transaction, so a multi-sentence
+    /// write pays one commit. `sessionID` nil inserts the session row with
+    /// the batch and returns its id for the caller to cache. Nil result =
+    /// the batch failed whole (degraded or a transient fault), or the batch
+    /// was empty with no session to return; an empty batch against an
+    /// existing session returns its id unchanged.
+    @discardableResult
+    func appendBatch(sentences: [Sentence], sessionID: Int64?, metadata: SessionMetadata) -> Int64? {
+        do {
+            return try database.appendBatch(sentences: sentences, sessionID: sessionID, metadata: metadata)
+        } catch {
+            return nil
+        }
+    }
+
     /// Stores a landed translation under `(session, index, lang)`.
     @discardableResult
     func upsert(
@@ -91,6 +106,16 @@ final class ArchiveStore: Sendable {
             )
             // A transient cap failure must not mark the landed write as failed.
             try? database.enforceRecentCap(keeping: Self.recentCap)
+        }
+    }
+
+    /// Ends one still-recording session as interrupted (its duration is its
+    /// last sentence's end, taken in the database). No recents cap runs:
+    /// the kept row is not a live recent.
+    @discardableResult
+    func finalizeInterrupted(session: Int64) -> Bool {
+        boolOrFalse {
+            try database.finalizeInterrupted(sessionID: session, endedAt: Date())
         }
     }
 

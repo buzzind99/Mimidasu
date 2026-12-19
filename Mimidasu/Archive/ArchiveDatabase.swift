@@ -40,7 +40,10 @@ final class ArchiveDatabase: Sendable {
             model        TEXT,
             chunk_ms     INTEGER,
             saved        INTEGER NOT NULL DEFAULT 0,
-            name         TEXT
+            name         TEXT,
+            source_kind  TEXT,
+            source_ext   TEXT,
+            file_size_bytes INTEGER
         )
         """,
         """
@@ -97,6 +100,7 @@ final class ArchiveDatabase: Sendable {
             for statement in Self.schema {
                 try db.execute(statement)
             }
+            try Self.addMissingProvenanceColumns(db)
             state = Mutex(.open(db))
         } catch {
             print("archive: database unavailable at \(location.path): \(error)")
@@ -174,19 +178,6 @@ final class ArchiveDatabase: Sendable {
         )
     }
 
-    /// Deletes the oldest finalized recents beyond `keeping`. Recents only:
-    /// Saved rows and an in-flight `recording` row never count and are never
-    /// evicted.
-    func enforceRecentCap(keeping: Int) throws(Error) {
-        try lockedExecute(
-            "DELETE FROM sessions WHERE saved = 0 AND status != 'recording' "
-                + "AND id NOT IN ("
-                + "SELECT id FROM sessions WHERE saved = 0 AND status != 'recording' "
-                + "ORDER BY started_at DESC, id DESC LIMIT :keeping)",
-            binds: [.int(keeping)]
-        )
-    }
-
     /// Flips an abandoned `recording` row to `interrupted`, dating the end at
     /// now. Its duration is the last sentence's engine-relative end when no
     /// finalized duration exists: an interrupted session has no stop
@@ -261,8 +252,9 @@ final class ArchiveDatabase: Sendable {
     // MARK: - Statement execution
 
     /// One typed statement bind, applied at a 1-based position in array
-    /// order — the bind spellings the schema's writes use.
-    private enum Bind {
+    /// order — the bind spellings the schema's writes use. Internal because
+    /// `lockedExecute`'s extension-file callers bind through it.
+    enum Bind {
         case int(Int)
         case text(String)
         case double(Double)
@@ -282,8 +274,9 @@ final class ArchiveDatabase: Sendable {
     /// Prepares `sql`, binds `binds` at positions 1…, and steps once — the
     /// statement→bind→step sequence every write repeats. Lock-free: the
     /// caller holds the mutex (through `lockedExecute`) or the enclosing
-    /// transaction (the static inserts).
-    private static func execute(
+    /// transaction (the static inserts). Internal because the
+    /// extension-file batch write calls it under the same lock.
+    static func execute(
         _ db: SQLiteDatabase, _ sql: String, binds: [Bind]
     ) throws {
         let statement = try db.statement(sql)
@@ -294,8 +287,9 @@ final class ArchiveDatabase: Sendable {
     }
 
     /// `execute` under the mutex, failures mapped onto the degradation case
-    /// like every other locked operation.
-    private func lockedExecute(_ sql: String, binds: [Bind]) throws(Error) {
+    /// like every other locked operation. Internal because the
+    /// extension-file writes call it from outside this file.
+    func lockedExecute(_ sql: String, binds: [Bind]) throws(Error) {
         try locked { db in
             try Self.execute(db, sql, binds: binds)
         }
@@ -305,18 +299,29 @@ final class ArchiveDatabase: Sendable {
 
     /// The `recording` row insert, lock-free: the caller already holds the
     /// mutex and the enclosing transaction, so this must never acquire
-    /// either again. Returns the id recorded on this connection.
-    private static func insertRecordingSession(
+    /// either again. Returns the id recorded on this connection. Internal
+    /// because the extension-file batch write inserts through it.
+    static func insertRecordingSession(
         _ db: SQLiteDatabase, metadata: SessionMetadata
     ) throws -> Int64 {
+        // Absent name/provenance binds the sentinel `NULLIF` converts to a
+        // true NULL, so a live row carries no file columns. `duration_ms`
+        // stays unbound (NULL) like every recording row, whatever the
+        // origin.
         try execute(
             db,
-            "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved) "
-                + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0)",
+            "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved, "
+                + "name, source_kind, source_ext, file_size_bytes) "
+                + "VALUES ('recording', :started_at, 0, :target_lang, :model, :chunk_ms, 0, "
+                + "NULLIF(:name, ''), NULLIF(:source_kind, ''), NULLIF(:source_ext, ''), "
+                + "NULLIF(:file_size_bytes, -1))",
             binds: [
                 .int(Int(metadata.startedAt.timeIntervalSince1970)),
                 .text(metadata.targetLang ?? ""), .text(metadata.model ?? ""),
-                .int(metadata.chunkMS)
+                .int(metadata.chunkMS),
+                .text(metadata.name ?? ""), .text(metadata.sourceKind?.rawValue ?? ""),
+                .text(metadata.sourceExt ?? ""),
+                .int(metadata.fileSizeBytes.map { size in Int(size) } ?? -1)
             ]
         )
         return db.lastInsertRowID()
@@ -343,7 +348,8 @@ final class ArchiveDatabase: Sendable {
     SELECT s.id, s.status, s.saved, s.started_at, s.ended_at, s.duration_ms,
            s.target_lang, s.model, s.chunk_ms, s.name, s.paused_ms,
            (SELECT COUNT(*) FROM sentences WHERE session_id = s.id),
-           (SELECT transcript FROM sentences WHERE session_id = s.id ORDER BY idx ASC LIMIT 1)
+           (SELECT transcript FROM sentences WHERE session_id = s.id ORDER BY idx ASC LIMIT 1),
+           s.source_kind, s.source_ext, s.file_size_bytes
     FROM sessions s
     """
 
@@ -374,7 +380,13 @@ final class ArchiveDatabase: Sendable {
                 model: emptyToNil(statement.optionalText(SummaryColumn.model)),
                 chunkMS: statement.optionalInt(SummaryColumn.chunkMS),
                 name: emptyToNil(statement.optionalText(SummaryColumn.name)),
-                firstSentence: emptyToNil(statement.optionalText(SummaryColumn.firstSentence))
+                firstSentence: emptyToNil(statement.optionalText(SummaryColumn.firstSentence)),
+                sourceKind: ArchiveSourceKind(
+                    raw: emptyToNil(statement.optionalText(SummaryColumn.sourceKind))
+                ),
+                sourceExt: emptyToNil(statement.optionalText(SummaryColumn.sourceExt)),
+                fileSizeBytes: statement.optionalInt(SummaryColumn.fileSizeBytes)
+                    .map { size in Int64(size) }
             ))
         }
         return summaries
@@ -427,8 +439,9 @@ final class ArchiveDatabase: Sendable {
     /// single degradation case: a caller only needs to know the store did
     /// nothing. `Result` rather than a bare `rethrows` because
     /// `Mutex.withLock` throws untyped, which cannot cross a `throws(Error)`
-    /// boundary.
-    private func locked<T>(_ body: (SQLiteDatabase) throws -> T) throws(Error) -> T {
+    /// boundary. Internal because the extension-file batch write runs its
+    /// transaction through it.
+    func locked<T>(_ body: (SQLiteDatabase) throws -> T) throws(Error) -> T {
         let result: Result<T, Error> = state.withLock { current in
             guard case let .open(db) = current else { return .failure(.degraded) }
             do {
@@ -570,4 +583,7 @@ private enum SummaryColumn {
     static let pausedMS: Int32 = 10
     static let sentenceCount: Int32 = 11
     static let firstSentence: Int32 = 12
+    static let sourceKind: Int32 = 13
+    static let sourceExt: Int32 = 14
+    static let fileSizeBytes: Int32 = 15
 }

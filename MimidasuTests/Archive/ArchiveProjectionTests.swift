@@ -312,6 +312,34 @@ extension ArchiveProjectionTests {
         #expect(model.summaries.first { row in row.id == id }?.status == .interrupted)
     }
 
+    @Test("finalizeInterrupted reloads and lists the kept row as interrupted")
+    func finalizeInterruptedReloadsAndLists() {
+        let store = isolatedArchive()
+        var fileMetadata = ArchiveProjectionFixtures.metadata(startedAt: 1000)
+        fileMetadata.name = "Lecture.mp3"
+        fileMetadata.sourceKind = .file
+        fileMetadata.sourceExt = "mp3"
+        fileMetadata.fileSizeBytes = 12345
+        guard let id = store.append(
+            sentence: ArchiveProjectionFixtures.sentence(0), sessionID: nil,
+            metadata: fileMetadata
+        ) else {
+            Issue.record("append should succeed")
+            return
+        }
+        let recorder = LoadRecorder()
+        let model = ArchiveProjectionFixtures.makeProjection(store: store, recorder: recorder)
+        #expect(model.summaries.isEmpty)
+
+        #expect(model.finalizeInterrupted(session: id))
+
+        #expect(recorder.summariesCalls == 2)
+        let listed = model.summaries.first { row in row.id == id }
+        #expect(listed?.status == .interrupted)
+        #expect(listed?.isFileImport == true)
+        #expect(listed?.saved == false)
+    }
+
     @Test("a touch drops a row the store no longer holds")
     func touchDropsRowMissingFromTheStore() {
         let store = isolatedArchive()
