@@ -183,8 +183,8 @@ AVAILABLE_SYMBOLS="$(nm -gU "${VENDOR_DIR}/${BUILD_DIR}/${FULL_REL}" | awk '{pri
 while IFS= read -r symbol; do
   [[ -n "${symbol}" ]] || continue
   macho_symbol="_${symbol}"
-  # Optional symbols (VAD dispatcher, backend detection, shutdown) may be
-  # absent on older runtimes; every required session symbol must be there.
+  # Optional symbols (VAD dispatcher, shutdown) may be absent on older
+  # runtimes; every required session symbol must be there.
   if grep -qx "${macho_symbol}" <<<"${AVAILABLE_SYMBOLS}"; then
     printf '%s\n' "${macho_symbol}" >> "${EXPORTS_FILE}"
   fi
@@ -193,7 +193,8 @@ done < <(sed -n 's/.*fn("\([A-Za-z0-9_]*\)".*/\1/p' \
 for required in crispasr_set_gpu_backend crispasr_session_open_explicit \
   crispasr_session_close crispasr_session_transcribe_lang \
   crispasr_session_result_n_segments crispasr_session_result_segment_text \
-  crispasr_session_result_free; do
+  crispasr_session_result_segment_t0 crispasr_session_result_segment_t1 \
+  crispasr_session_result_free crispasr_detect_backend_from_gguf; do
   if ! grep -qx "_${required}" "${EXPORTS_FILE}"; then
     echo "ERROR: required symbol ${required} is missing from ${FULL_REL}" >&2
     exit 1

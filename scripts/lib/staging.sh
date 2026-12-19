@@ -50,9 +50,9 @@ staged_crispasr_files() {
 
 # The app-sized runtime is relinked from the dlsym manifest in
 # CrispASRLibrary; a stale copy from an older build can exist at the expected
-# path and still package. Check the required session exports rather than
-# existence alone. Backend detection is deliberately not required: the engine
-# falls back to the GGUF file name, so a pre-detection runtime still runs.
+# path and still package. Check the required session exports — including
+# backend detection and the segment timings — rather than existence alone:
+# the app binds them as required, so a runtime without them must not ship.
 app_runtime_has_symbols() {
   local dylib="$1" exported symbol
   exported="$(nm -gU "${dylib}" 2>/dev/null | awk '{print $3}')" || return 1
@@ -64,6 +64,9 @@ app_runtime_has_symbols() {
     _crispasr_session_transcribe_lang \
     _crispasr_session_result_n_segments \
     _crispasr_session_result_segment_text \
+    _crispasr_session_result_segment_t0 \
+    _crispasr_session_result_segment_t1 \
+    _crispasr_detect_backend_from_gguf \
     _crispasr_session_result_free; do
     grep -qx "${symbol}" <<<"${exported}" || return 1
   done
@@ -832,6 +835,19 @@ require_dmg_minos_floor() {
     # exit from skipping the detach below.
     if ! ( require_bundled_minos_floor "${app}" ); then
       echo "ERROR: ${dmg} contains an app that does not satisfy the macOS ${MACOS_FLOOR} floor." >&2
+      status=1
+    fi
+    # The shipped runtime, under its bundled name, must also carry the
+    # required session exports: a reused DMG never passed this run's
+    # packaging gate, and a missing dylib must fail here rather than be
+    # skipped the way a missing minos candidate is. Runs before the detach
+    # below like the floor gate, so the volume is always detached.
+    local shipped_runtime="${app}/Contents/Frameworks/crispasr/libcrispasr.dylib"
+    if [[ ! -f "${shipped_runtime}" ]]; then
+      echo "ERROR: ${dmg} contains no ASR runtime at Contents/Frameworks/crispasr/libcrispasr.dylib; cannot verify its required symbols." >&2
+      status=1
+    elif ! app_runtime_has_symbols "${shipped_runtime}"; then
+      echo "ERROR: ${dmg} contains an ASR runtime missing required session symbols (stale or incomplete). Rebuild with scripts/build_runtime.sh and repackage." >&2
       status=1
     fi
   fi
