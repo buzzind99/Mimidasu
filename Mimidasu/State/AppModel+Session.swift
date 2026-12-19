@@ -93,7 +93,7 @@ extension AppModel {
         }
         // A failed begin ends `.starting` without a teardown: the release
         // drain that stopped at the live phase would otherwise never run
-        // again. Resume queued model adopts and the warm-up re-arm here.
+        // again. Run the deferred refresh tail and the warm-up re-arm here.
         spawnDeferredModelDrain()
         // Freeze the SESSION duration at the failure: a capture that died
         // mid-start would otherwise leave the endedAt anchor nil and the frozen
@@ -467,14 +467,6 @@ extension AppModel {
         modelAvailabilityPassesInFlight -= 1
         isCheckingModel = modelAvailabilityPassesInFlight > 0
         guard generation == modelAvailabilityGeneration else { return }
-        // The whole tail defers atomically under the import lock:
-        // publication, the phase move, and the warm-up are dropped as one
-        // unit and re-run as one fresh pass at lock release.
-        guard !importLockActive else {
-            pendingModelRefresh = true
-            return
-        }
-        let selected = asrModelSettings.selected
         // A pass can resolve a file the delete has just unlinked. A tombstoned
         // path is not a model any more; a re-downloaded file at the same path
         // is real again, so existence decides.
@@ -487,6 +479,17 @@ extension AppModel {
             return false
         }
         modelAvailability = live
+        // Availability publishes even under the import lock — the Settings
+        // rows and the selection gates read it — but the rest of the tail
+        // defers atomically to the lock-release drain's fresh pass: the
+        // `modelURL` swap, the phase move, and the warm-up, which must not
+        // run during an import run (it could evict the checked-out engine
+        // the producer is using).
+        guard !importLockActive else {
+            pendingModelRefresh = true
+            return
+        }
+        let selected = asrModelSettings.selected
         let url = live[selected]
         modelURL = url
         // The machine owns the idle↔needsModel move; the warm-up runs either
@@ -517,22 +520,17 @@ extension AppModel {
 
     /// Called after a Settings download of `choice` completes (the download
     /// button is explicit intent): re-resolves availability so the new file
-    /// is hashed + verified, then auto-selects it.
+    /// is hashed + verified, then auto-selects it. Under the import lock
+    /// the refresh still publishes availability, but selecting is refused
+    /// and the adopt intent is dropped rather than queued — the active
+    /// model does not change.
     func adoptDownloadedModel(_ choice: ASRModelChoice) async {
-        // Under the import lock the adopt queues instead of refreshing or
-        // selecting now; the queued adopt re-runs at lock release, after
-        // the one deferred fresh refresh pass.
-        guard !importLockActive else {
-            queuePendingAdopt(choice)
-            return
-        }
         await refreshModelAvailability()
-        // The lock may have engaged during the refresh: queue instead of
-        // selecting into it, so the adopt survives to the release drain.
-        guard !importLockActive else {
-            queuePendingAdopt(choice)
-            return
-        }
+        // Under the import lock the refresh published availability but deferred
+        // its tail; selecting now is refused by the lock anyway, and the adopt
+        // intent is dropped rather than queued — the active model does not
+        // change (same as a mid-session download, where selectModel refuses).
+        guard !importLockActive else { return }
         selectModel(choice)
         // `selectModel` re-resolves in a tracked task; awaiting it here (one
         // extra pass, never overlapping `refreshModelAvailability`) means the

@@ -360,42 +360,23 @@ extension AppModel {
 
     // MARK: - Deferred model work
 
-    /// Queues a model adopt behind the import lock: a repeat adopt of an
-    /// already-queued choice keeps its original FIFO slot.
-    func queuePendingAdopt(_ choice: ASRModelChoice) {
-        if let index = pendingAdopt.firstIndex(where: { pending in pending.choice == choice }) {
-            pendingAdopt[index].choice = choice
-        } else {
-            pendingAdopt.append((choice: choice, slot: pendingAdoptNextSlot))
-            pendingAdoptNextSlot += 1
-        }
-    }
-
     /// The lock-release drain, always spawned after the terminal stretch
-    /// and never awaited inside it: one fresh availability pass if a
-    /// refresh deferred, then the queued adopts in FIFO slot order.
+    /// and never awaited inside it: one fresh availability pass re-runs
+    /// the tail a locked refresh deferred. If the lock re-engaged during
+    /// that pass, the refresh re-defers (`pendingModelRefresh` is set
+    /// again) and the guard below stops the warm-up re-arm — the next
+    /// release drains again. With nothing pending, the release still
+    /// re-arms the warm-up a cross-model import checkout displaced —
+    /// unless the lock or a live-or-stopping phase still owns the engine,
+    /// in which case the guard skips the re-arm.
     func drainDeferredModelRefresh() async {
-        guard pendingModelRefresh || !pendingAdopt.isEmpty else {
-            // Nothing queued: the lock release still re-arms the Settings
-            // model's warm-up, which a cross-model import checkout displaced.
-            sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
-            return
+        if pendingModelRefresh {
+            pendingModelRefresh = false
+            await refreshModelAvailability()
         }
-        pendingModelRefresh = false
-        await refreshModelAvailability()
-        // Peek-first: a lock engaged mid-drain (a second import staged in
-        // the gap — or a live session started through it) stops the loop
-        // with the remaining queue intact for the next release, instead
-        // of losing adopts `selectModel` would refuse under either guard.
-        while let first = pendingAdopt.first {
-            guard !importLockActive,
-                  !SessionPhaseMachine.isLiveOrStopping(phase)
-            else { return }
-            pendingAdopt.removeFirst()
-            selectModel(first.choice)
-            await modelSelectionRefresh?.value
-        }
-        guard !importLockActive, !SessionPhaseMachine.isLiveOrStopping(phase) else { return }
+        guard !importLockActive,
+              !SessionPhaseMachine.isLiveOrStopping(phase)
+        else { return }
         sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
     }
 

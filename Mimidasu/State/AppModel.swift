@@ -321,15 +321,11 @@ final class AppModel {
     /// probe to finish.
     @ObservationIgnored var importProbeGeneration = 0
 
-    /// An availability refresh deferred by the import lock; drained once
-    /// at lock release as one fresh pass.
+    /// An availability refresh whose tail deferred behind the import lock.
+    /// Availability publishes immediately even under lock; the tail
+    /// (`modelURL`, the phase move, and the warm-up) defers and drains
+    /// once at lock release as one fresh pass.
     @ObservationIgnored var pendingModelRefresh = false
-
-    /// Model adopts queued behind the import lock, FIFO by slot; a repeat
-    /// adopt of a queued choice keeps its original slot.
-    @ObservationIgnored var pendingAdopt: [(choice: ASRModelChoice, slot: Int)] = []
-
-    @ObservationIgnored var pendingAdoptNextSlot = 0
 
     /// Latest resolve result per choice (bundled → downloaded → dev, SHA-256
     /// verified). The Settings Model section reads it to enable selection;

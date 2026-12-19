@@ -75,8 +75,8 @@ struct AppModelFileImportLockTests {
         ))
     }
 
-    @Test("an availability refresh under lock defers its whole tail, then drains on X-cancel")
-    func refreshDefersUnderLockThenDrains() async throws {
+    @Test("an availability refresh under lock publishes the map but defers its tail, then drains on X-cancel")
+    func refreshPublishesUnderLockDefersTailThenDrains() async throws {
         let directory = try TemporaryDirectory()
         let url = directory.fileURL("tone.wav")
         try writeFileImportWAV(url: url, seconds: 0.5, tone: true)
@@ -85,25 +85,29 @@ struct AppModelFileImportLockTests {
         model.phase = .idle
         let sentinel = AppModelFileImportLockFixtures.tempFileURL()
         model.modelAvailability = [.lite: sentinel]
+        model.modelURL = sentinel
 
         model.stageImportedFile(url: url, securityScoped: false)
         #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
         await model.refreshModelAvailability()
 
-        #expect(model.modelAvailability == [.lite: sentinel], "nothing publishes under lock")
+        #expect(model.modelAvailability.isEmpty, "availability publishes under lock (nil stub resolves nothing)")
         #expect(model.pendingModelRefresh)
+        #expect(model.modelURL == sentinel, "the tail is deferred under lock")
+        #expect(model.phase == .idle)
 
         model.cancelStaging()
 
         #expect(await pollUntil(timeout: 5) {
-            !model.pendingModelRefresh && model.modelAvailability.isEmpty
+            !model.pendingModelRefresh && model.modelURL == nil && model.phase == .needsModel
         }, "X-cancel spawns the drain unprompted")
         #expect(!model.pendingModelRefresh)
         #expect(model.modelAvailability.isEmpty, "the deferred pass resolves fresh (nil stub)")
+        #expect(model.modelURL == nil)
     }
 
-    @Test("adopts under lock queue coalesced by original slot and drain FIFO")
-    func adoptsQueueAndDrainFIFO() async throws {
+    @Test("adopts under lock refresh availability without selecting, before or after release")
+    func adoptsUnderLockRefreshWithoutSelecting() async throws {
         let temporary = try TemporaryDirectory()
         let directory = temporary.url
         let wav = temporary.fileURL("tone.wav")
@@ -121,25 +125,38 @@ struct AppModelFileImportLockTests {
 
         model.stageImportedFile(url: wav, securityScoped: false)
         #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        model.modelAvailability = [:]
+        #expect(model.modelAvailability.isEmpty, "cleared so the adopts' own publication is what the assertions below read")
         await model.adoptDownloadedModel(.lite)
         await model.adoptDownloadedModel(.haas)
         await model.adoptDownloadedModel(.lite)
 
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite, .haas],
-                "a repeat adopt keeps its original slot")
         #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
+        #expect(model.modelAvailability[.lite]
+            == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+            "availability publishes under lock")
+        #expect(model.modelAvailability[.haas]
+            == directory.appendingPathComponent(ASRModelChoice.haas.ggufFileName))
+        #expect(model.modelAvailability[.full]
+            == directory.appendingPathComponent(ASRModelChoice.full.ggufFileName))
+        #expect(model.resolvedModelURL(for: .lite) != nil)
+        #expect(model.importStaging?.picks.modelChoice == .haas)
 
         model.cancelStaging()
 
         #expect(await pollUntil(timeout: 5) {
-            model.pendingAdopt.isEmpty && model.asrModelSettings.selected == .haas
+            !model.pendingModelRefresh && !model.isCheckingModel
+                && model.asrModelSettings.selected == .haas
         }, "X-cancel spawns the drain unprompted")
-        #expect(model.pendingAdopt.isEmpty)
-        #expect(model.asrModelSettings.selected == .haas, "FIFO order ends on the last adopt")
+        #expect(model.asrModelSettings.selected == .haas,
+                "the release does not select either — the adopt intent was dropped")
+        #expect(model.modelAvailability[.lite]
+            == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+            "availability stays published after the drain")
     }
 
-    @Test("X-cancel of a staged import drains the deferred refresh and queued adopt unprompted")
-    func cancelStagingDrainsDeferredRefreshAndAdopt() async throws {
+    @Test("X-cancel of a staged import drains the deferred refresh tail without selecting")
+    func cancelStagingDrainsDeferredRefreshTailWithoutSelecting() async throws {
         let directory = try TemporaryDirectory()
         let directoryURL = directory.url
         let wav = directory.fileURL("tone.wav")
@@ -163,22 +180,23 @@ struct AppModelFileImportLockTests {
         await model.refreshModelAvailability()
         await model.adoptDownloadedModel(.lite)
 
-        #expect(model.pendingModelRefresh, "the refresh deferred under lock")
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
+        #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
         #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
+        #expect(model.modelAvailability[.lite]
+            == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+            "availability already published under lock")
 
         model.cancelStaging()
 
         #expect(model.importStaging == nil)
         #expect(await pollUntil(timeout: 5) {
-            !model.pendingModelRefresh && model.pendingAdopt.isEmpty
-                && model.asrModelSettings.selected == .lite
+            !model.pendingModelRefresh && !model.isCheckingModel
+                && model.asrModelSettings.selected == .haas
+                && model.modelAvailability[.lite]
+                == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName)
+                && model.modelURL
+                == directoryURL.appendingPathComponent(ASRModelChoice.haas.ggufFileName)
         }, "the abandoned staging releases the lock into the drain")
-        #expect(
-            model.modelAvailability[.lite]
-                == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
-            "the deferred pass re-published fresh availability"
-        )
     }
 
     @Test("staging and run cancels outside their states are no-ops")
@@ -310,10 +328,11 @@ struct AppModelFileImportLockTests {
         #expect(model.modelURL == selected)
     }
 
-    @Test("a queued adopt resumes after a begin failure")
-    func drainResumesQueuedAdoptAfterBeginFailure() async throws {
+    @Test("a deferred refresh drained through a failed begin leaves the failed phase and selection alone")
+    func drainThroughFailedBeginLeavesPhaseAndSelectionAlone() async throws {
         let directory = try TemporaryDirectory()
         let directoryURL = directory.url
+        let liteURL = directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf")
         let gate = AsyncGate()
         let log = CallLog()
         let engine = ScriptedASREngine(
@@ -345,8 +364,11 @@ struct AppModelFileImportLockTests {
         model.phase = .idle
         let url = AppModelFileImportLockFixtures.tempFileURL()
         model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
+        model.modelAvailability = [:]
         await model.adoptDownloadedModel(.lite)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
+        #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
+        #expect(model.modelAvailability[.lite] == liteURL, "availability published under lock")
+        #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
         model.importStaging = nil
         defer { gate.open() }
 
@@ -356,23 +378,20 @@ struct AppModelFileImportLockTests {
             "begin parks in capture start inside the starting phase"
         )
         #expect(model.phase == .starting)
-        // The release drain racing this begin stops at the starting phase and
-        // leaves the adopt queued for the next drain.
+        // The release drain racing this begin runs the deferred tail's fresh
+        // pass, but must not disturb the starting phase or the selection.
         await model.drainDeferredModelRefresh()
         #expect(model.asrModelSettings.selected == .haas)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
+        #expect(model.phase == .starting)
+        #expect(!model.pendingModelRefresh)
 
         gate.open()
         #expect(
             await pollUntil { model.phase == .failed(message) },
             "the prepare failure fails the start"
         )
-        #expect(
-            await pollUntil(timeout: 5) {
-                model.asrModelSettings.selected == .lite && model.pendingAdopt.isEmpty
-            },
-            "the begin-failure drain applies the preserved adopt"
-        )
-        #expect(model.phase == .failed(message), "the adopt drain leaves the failed phase alone")
+        #expect(model.phase == .failed(message), "the begin-failure drain leaves the failed phase alone")
+        #expect(model.asrModelSettings.selected == .haas, "the begin-failure drain selects nothing")
+        #expect(model.modelAvailability[.lite] == liteURL, "published availability survives")
     }
 }

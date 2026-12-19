@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 
 /// Regression tests for the review fixes: staging entry refusals, the
-/// manual-kick lock card, adopt survival across a mid-refresh lock, the
+/// manual-kick lock card, availability publishing under a mid-refresh lock, the
 /// prompt-keep failure toast, and the job-side identity/quit/classify
 /// semantics.
 @MainActor
@@ -132,10 +132,10 @@ struct AppModelFileImportReviewFixTests {
         #expect(!model.archiveTranslationJob.activity.isBusy)
     }
 
-    // MARK: - Adopt survival
+    // MARK: - Deferred refresh under lock
 
-    @Test("an adopt whose refresh races the lock queues and drains after release")
-    func adoptRacingLockDuringRefreshQueuesThenDrains() async throws {
+    @Test("an adopt whose refresh races the lock refreshes availability without selecting")
+    func adoptRacingLockDuringRefreshRefreshesWithoutSelecting() async throws {
         let directory = try TemporaryDirectory()
         let directoryURL = directory.url
         let gate = DispatchSemaphore(value: 0)
@@ -158,6 +158,7 @@ struct AppModelFileImportReviewFixTests {
         model.phase = .idle
         model.asrModelSettings.select(.haas)
 
+        model.modelAvailability = [:]
         let adopt = Task { await model.adoptDownloadedModel(.lite) }
         #expect(await pollUntil { calls.withLock { current in current } >= 4 })
 
@@ -169,8 +170,10 @@ struct AppModelFileImportReviewFixTests {
         }
         await adopt.value
 
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite])
         #expect(model.asrModelSettings.selected == .haas, "nothing selected under lock")
+        #expect(model.modelAvailability[.lite]
+            == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
+            "availability published under lock")
         #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
 
         model.importStaging = nil
@@ -179,59 +182,52 @@ struct AppModelFileImportReviewFixTests {
         }
         await model.drainDeferredModelRefresh()
 
-        #expect(model.pendingAdopt.isEmpty)
-        #expect(model.asrModelSettings.selected == .lite)
+        #expect(!model.pendingModelRefresh)
+        #expect(model.asrModelSettings.selected == .haas,
+                "the drained release selects nothing — the adopt intent was dropped")
     }
 
-    @Test("a drain interrupted by a second staging preserves the remaining adopts")
-    func drainInterruptedBySecondStagingPreservesQueue() async throws {
+    @Test("a drain under a second staging re-defers its tail")
+    func drainUnderSecondStagingRedefersTail() async throws {
         let directory = try TemporaryDirectory()
         let directoryURL = directory.url
-        let gate = DispatchSemaphore(value: 0)
-        let calls = Mutex(0)
         let model = makeIdleModel(
             suite: "test.AppModelFileImportReviewFix.drainbreak",
             archive: isolatedArchive(),
             initialModelResolve: { choice in
-                let call = calls.withLock { current -> Int in
-                    current += 1
-                    return current
-                }
-                if (7 ... 9).contains(call) {
-                    gate.wait()
-                }
-                return directoryURL.appendingPathComponent("\(choice.rawValue).gguf")
+                directoryURL.appendingPathComponent("\(choice.rawValue).gguf")
             }
         )
         await model.initialModelCheck?.value
         model.phase = .idle
 
+        let sentinel = AppModelFileImportLockFixtures.tempFileURL()
+        model.modelAvailability = [.lite: sentinel]
+        model.modelURL = sentinel
         let url = AppModelFileImportLockFixtures.tempFileURL()
         model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
-        await model.adoptDownloadedModel(.lite)
-        await model.adoptDownloadedModel(.haas)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite, .haas])
+        model.pendingModelRefresh = true
 
-        model.importStaging = nil
-        let drain = Task { await model.drainDeferredModelRefresh() }
-        // The drain's first pass is free; the lite select's refresh parks.
-        #expect(await pollUntil { calls.withLock { current in current } >= 7 })
+        // The drain's fresh pass races the staged import: availability
+        // publishes, but the tail re-defers behind the lock.
+        await model.drainDeferredModelRefresh()
 
-        // A second import stages mid-drain: the parked refresh defers its
-        // tail, and the loop must stop with the haas adopt still queued.
-        model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
-        for _ in 0 ..< 3 {
-            gate.signal()
-        }
-        await drain.value
-
-        #expect(model.asrModelSettings.selected == .lite)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.haas])
+        #expect(model.modelAvailability == [
+            .lite: directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
+            .haas: directoryURL.appendingPathComponent("\(ASRModelChoice.haas.rawValue).gguf"),
+            .full: directoryURL.appendingPathComponent("\(ASRModelChoice.full.rawValue).gguf")
+        ], "availability publishes under lock")
+        #expect(model.pendingModelRefresh, "the tail re-deferred behind the lock")
+        #expect(model.modelURL == sentinel, "the tail is deferred under lock")
+        #expect(model.phase == .idle)
+        #expect(model.asrModelSettings.selected == .haas)
 
         model.importStaging = nil
         await model.drainDeferredModelRefresh()
-        #expect(model.asrModelSettings.selected == .haas)
-        #expect(model.pendingAdopt.isEmpty)
+
+        #expect(!model.pendingModelRefresh)
+        #expect(model.modelURL
+            == directoryURL.appendingPathComponent("\(ASRModelChoice.haas.rawValue).gguf"))
     }
 
     // MARK: - Prompt-keep failure surfacing
@@ -296,24 +292,15 @@ struct AppModelFileImportReviewFixTests {
         #expect(model.archiveTranslationJob.lastRun == nil)
     }
 
-    @Test("a drain interrupted by a live phase preserves the remaining adopts")
-    func drainPreservedWhenLivePhaseInterrupts() async throws {
+    @Test("a deferred refresh drained through a live phase publishes without selecting")
+    func deferredRefreshThroughLivePhasePublishesWithoutSelecting() async throws {
         let directory = try TemporaryDirectory()
         let directoryURL = directory.url
-        let gate = DispatchSemaphore(value: 0)
-        let calls = Mutex(0)
         let model = makeIdleModel(
             suite: "test.AppModelFileImportReviewFix.drainlive",
             archive: isolatedArchive(),
             initialModelResolve: { choice in
-                let call = calls.withLock { current -> Int in
-                    current += 1
-                    return current
-                }
-                if (7 ... 9).contains(call) {
-                    gate.wait()
-                }
-                return directoryURL.appendingPathComponent("\(choice.rawValue).gguf")
+                directoryURL.appendingPathComponent("\(choice.rawValue).gguf")
             }
         )
         await model.initialModelCheck?.value
@@ -321,34 +308,36 @@ struct AppModelFileImportReviewFixTests {
 
         let url = AppModelFileImportLockFixtures.tempFileURL()
         model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
+        model.modelAvailability = [:]
         await model.adoptDownloadedModel(.lite)
-        await model.adoptDownloadedModel(.haas)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.lite, .haas])
+        #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
+        #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
 
         model.importStaging = nil
-        let drain = Task { await model.drainDeferredModelRefresh() }
-        #expect(await pollUntil { calls.withLock { current in current } >= 7 })
-
-        // A live session starts through the drain gap: the parked refresh
-        // completes, then the peek guard must stop before popping haas.
         model.phase = .starting
-        for _ in 0 ..< 3 {
-            gate.signal()
-        }
-        await drain.value
+        await model.drainDeferredModelRefresh()
 
-        #expect(model.asrModelSettings.selected == .lite)
-        #expect(model.pendingAdopt.map { pending in pending.choice } == [.haas])
+        #expect(!model.pendingModelRefresh)
+        #expect(model.asrModelSettings.selected == .haas)
+        #expect(model.phase == .starting)
+        #expect(model.modelAvailability[.lite]
+            == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
+            "availability published")
 
-        // The live phase ends: teardown-complete spawns the deferred drain
-        // that applies the adopt preserved through the interruption.
+        // The live phase ends: teardown-complete spawns the deferred drain,
+        // whose fresh pass runs the deferred tail — observable here as the
+        // sentinel `modelURL` returning to the haas URL — and selects nothing.
+        let sentinel = AppModelFileImportLockFixtures.tempFileURL()
+        model.pendingModelRefresh = true
+        model.modelURL = sentinel
         model.phase = .stopping
         model.sessionTeardownDidFinish(at: ContinuousClock.now)
 
         #expect(await pollUntil(timeout: 5) {
-            model.asrModelSettings.selected == .haas && model.pendingAdopt.isEmpty
-        }, "the teardown-complete drain applies the preserved adopt")
-        #expect(model.phase == .idle)
+            model.phase == .idle && !model.pendingModelRefresh
+                && model.modelURL == directoryURL.appendingPathComponent("\(ASRModelChoice.haas.rawValue).gguf")
+                && model.asrModelSettings.selected == .haas
+        }, "the teardown-complete drain runs its fresh pass and leaves the idle phase and selection alone")
     }
 }
 

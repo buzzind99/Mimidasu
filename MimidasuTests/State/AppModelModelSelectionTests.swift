@@ -107,4 +107,32 @@ struct AppModelModelSelectionTests {
         #expect(model.modelURL == fullURL)
         #expect(model.modelAvailability[.full] == fullURL)
     }
+
+    @Test("adoptDownloadedModel mid-session refreshes availability without changing the active model")
+    func adoptDownloadedModelMidSessionRefreshesWithoutSelecting() async {
+        let liteURL = URL(fileURLWithPath: "/tmp/lite.gguf")
+        let haasURL = URL(fileURLWithPath: "/tmp/haas.gguf")
+        let fullURL = URL(fileURLWithPath: "/tmp/full.gguf")
+        let model = await makeSUT(resolve: { choice in
+            switch choice {
+            case .lite: liteURL
+            case .haas: haasURL
+            case .full: fullURL
+            }
+        })
+
+        for phase in [
+            SessionPhase.starting, .running, .sourceLost, .paused, .stopping
+        ] {
+            model.phase = phase
+            model.modelAvailability.removeValue(forKey: .lite)
+
+            await model.adoptDownloadedModel(.lite)
+
+            #expect(model.asrModelSettings.selected == .haas, "selection must be gated on \(phase)")
+            #expect(model.modelAvailability[.lite] == liteURL)
+            #expect(model.modelURL == haasURL, "the refresh must not disturb the active model on \(phase)")
+            #expect(model.phase == phase, "the refresh's phase move must not touch \(phase)")
+        }
+    }
 }
