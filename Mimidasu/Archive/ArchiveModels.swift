@@ -1,8 +1,9 @@
 import Foundation
 
 /// Where a stored session came from (`sessions.source_kind`): recorded live,
-/// or imported from an audio/video file. A summary's nil kind reads as live —
-/// rows stored before provenance existed carry NULL.
+/// or imported from an audio/video file. New rows persist their kind; a
+/// summary's nil kind reads as live — legacy rows stored before provenance
+/// existed carry NULL.
 enum ArchiveSourceKind: String, Equatable, Sendable, Codable {
     case live
     case file
@@ -93,8 +94,8 @@ struct ArchivedSessionSummary: Identifiable, Equatable, Sendable {
     var name: String?
     /// The first sentence's text, for the auto-title snippet.
     let firstSentence: String?
-    /// The session's origin; nil = live (rows stored before provenance
-    /// existed carry NULL).
+    /// The session's origin; nil reads as live — legacy rows stored before
+    /// provenance existed carry NULL, while new live rows persist `"live"`.
     var sourceKind: ArchiveSourceKind?
     /// The imported file's container extension as probed; nil for live
     /// sessions.

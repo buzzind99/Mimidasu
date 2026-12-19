@@ -122,7 +122,7 @@ struct ArchiveStoreFileImportTests {
             Issue.record("live session should load")
             return
         }
-        #expect(live.sourceKind == nil)
+        #expect(live.sourceKind == .live, "a new live row persists explicit live provenance")
         #expect(!live.isFileImport)
         #expect(live.sourceExt == nil)
         #expect(live.fileSizeBytes == nil)
@@ -229,8 +229,16 @@ struct ArchiveStoreFileImportTests {
         let listed = store.requireSummaries()
         let fileListed = listed.filter { summary in summary.isFileImport }.map(\.id)
         #expect(fileListed == Array(fileIDs.dropLast().reversed()) + [keptID])
+        #expect(
+            listed.filter { summary in summary.sourceKind == .file }.count == fileIDs.count,
+            "file rows keep their explicit provenance"
+        )
         let liveRecentCount = listed.filter { summary in !summary.saved && !summary.isFileImport }.count
         #expect(liveRecentCount == ArchiveStore.recentCap)
+        #expect(
+            listed.filter { summary in summary.sourceKind == .live }.count == ArchiveStore.recentCap,
+            "the kept live recents persist explicit live provenance and stay under the cap"
+        )
         #expect(store.requireSummary(id: keptID)?.status == .interrupted)
         #expect(store.requireSummary(id: keptID)?.durationS == 9)
     }

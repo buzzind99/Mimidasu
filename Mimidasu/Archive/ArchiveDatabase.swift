@@ -304,10 +304,11 @@ final class ArchiveDatabase: Sendable {
     static func insertRecordingSession(
         _ db: SQLiteDatabase, metadata: SessionMetadata
     ) throws -> Int64 {
-        // Absent name/provenance binds the sentinel `NULLIF` converts to a
-        // true NULL, so a live row carries no file columns. `duration_ms`
-        // stays unbound (NULL) like every recording row, whatever the
-        // origin.
+        // An absent name and absent file provenance bind the sentinel
+        // `NULLIF` converts to a true NULL, so a live row stores
+        // `source_kind = 'live'` with no file columns; legacy rows keep
+        // NULL there and still read as live. `duration_ms` stays unbound
+        // (NULL) like every recording row, whatever the origin.
         try execute(
             db,
             "INSERT INTO sessions (status, started_at, paused_ms, target_lang, model, chunk_ms, saved, "
@@ -319,7 +320,8 @@ final class ArchiveDatabase: Sendable {
                 .int(Int(metadata.startedAt.timeIntervalSince1970)),
                 .text(metadata.targetLang ?? ""), .text(metadata.model ?? ""),
                 .int(metadata.chunkMS),
-                .text(metadata.name ?? ""), .text(metadata.sourceKind?.rawValue ?? ""),
+                .text(metadata.name ?? ""),
+                .text((metadata.sourceKind ?? .live).rawValue),
                 .text(metadata.sourceExt ?? ""),
                 .int(metadata.fileSizeBytes.map { size in Int(size) } ?? -1)
             ]
