@@ -26,7 +26,7 @@ struct ArchiveTranslationJobActivityTests {
         on job: ArchiveTranslationJob
     ) async throws -> ArchiveTranslationJob.LastRun {
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         try #require(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
         await job.run()
         return try #require(job.lastRun, "the seed run leaves a record")
@@ -58,7 +58,7 @@ struct ArchiveTranslationJobActivityTests {
     func refusedClaimKeepsTheAcceptedRequest() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         job.land = { _, _, _ in .stored(displayed: true) }
         let original = ArchiveTranslationJobFixtures.makeRequest()
 
@@ -102,7 +102,7 @@ struct ArchiveTranslationJobActivityTests {
         let engine = ScriptedEngine(gate: engineGate)
         job.resolveEngine = { _, _ in
             await resolutionGate.wait()
-            return .ready(engine: engine, kind: .google)
+            return .ready(engine: engine, kind: .google, capturedCredential: nil)
         }
         job.land = { _, _, _ in .stored(displayed: true) }
         let request = ArchiveTranslationJobFixtures.makeRequest()
@@ -156,7 +156,7 @@ struct ArchiveTranslationJobActivityTests {
         let gate = PermitGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         engine.fail(on: ["s1"])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         job.land = { _, _, _ in .stored(displayed: true) }
         let request = ArchiveTranslationJobFixtures.makeRequest(scope: .all)
 
@@ -236,7 +236,7 @@ struct ArchiveTranslationJobActivityTests {
         let engine = ScriptedEngine()
         job.resolveEngine = { _, _ in
             await resolutionGate.wait()
-            return .ready(engine: engine, kind: .google)
+            return .ready(engine: engine, kind: .google, capturedCredential: nil)
         }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
@@ -284,7 +284,7 @@ struct ArchiveTranslationJobActivityTests {
     func secondRunSnapshotsFreshLastRun() async {
         let job = makeJob()
         let firstEngine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: firstEngine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: firstEngine, kind: .google, capturedCredential: nil) }
         job.land = { _, _, _ in .stored(displayed: true) }
         let first = ArchiveTranslationJobFixtures.makeRequest()
 
@@ -296,7 +296,7 @@ struct ArchiveTranslationJobActivityTests {
 
         let engineGate = AsyncGate()
         let secondEngine = ScriptedEngine(gate: engineGate)
-        job.resolveEngine = { _, _ in .ready(engine: secondEngine, kind: .deepl) }
+        job.resolveEngine = { _, _ in .ready(engine: secondEngine, kind: .deepl, capturedCredential: nil) }
         let second = ArchiveTranslationJobFixtures.makeRequest(sentenceCount: 1, scope: .all, engine: .deepl, lang: "de")
 
         #expect(job.claim(second))

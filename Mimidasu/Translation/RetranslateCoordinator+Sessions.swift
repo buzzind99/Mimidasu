@@ -42,7 +42,9 @@ extension RetranslateCoordinator {
     private func archiveExternalResolution(
         for provider: TranslationProvider, target: TargetLanguage
     ) -> ArchiveTranslationJob.EngineResolution {
-        guard let engine = laneExternalEngine(for: provider, target: target) else {
+        guard let built = laneExternalEngineCapturingCredential(
+            for: provider, target: target
+        ) else {
             return .unavailable(
                 reason: TranslationUnavailableCopy.engineBuildFailed(
                     providerName: provider.displayName
@@ -50,8 +52,9 @@ extension RetranslateCoordinator {
             )
         }
         return .ready(
-            engine: engine,
-            kind: TranslationEngineKind(provider: provider) ?? .appleFast
+            engine: built.engine,
+            kind: TranslationEngineKind(provider: provider) ?? .appleFast,
+            capturedCredential: built.capturedCredential
         )
     }
 
@@ -76,7 +79,7 @@ extension RetranslateCoordinator {
             for: kind, target: target.code, timeout: laneArmTimeout, laneOwned: false
         ) {
         case let .ready(engine):
-            return .ready(engine: engine, kind: kind)
+            return .ready(engine: engine, kind: kind, capturedCredential: nil)
         case .timedOut:
             return .unavailable(
                 reason: TranslationUnavailableCopy.sessionStillStarting(

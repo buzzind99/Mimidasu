@@ -59,7 +59,7 @@ struct ArchiveTranslationJobResponseTests {
     func malformedAnswerCountsAsFailure(result: [String]) async {
         let job = ArchiveTranslationJob()
         let engine = FixedResultEngine(result: result)
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding

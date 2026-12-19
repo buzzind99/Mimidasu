@@ -137,7 +137,7 @@ struct AppModelArchiveRunGateTests {
         let gate = CountingGate()
         let engine = ScriptedArchiveEngine(gate: gate)
         sut.model.archiveTranslationJob.resolveEngine = { _, _ in
-            .ready(engine: engine, kind: .deepl)
+            .ready(engine: engine, kind: .deepl, capturedCredential: nil)
         }
 
         sut.model.beginArchiveTranslation(engine: .google, lang: "de")
@@ -302,7 +302,7 @@ extension AppModelArchiveRunGateTests {
         await model.initialModelCheck?.value
         let engine = ScriptedArchiveEngine()
         model.archiveTranslationJob.resolveEngine = { _, _ in
-            .ready(engine: engine, kind: .google)
+            .ready(engine: engine, kind: .google, capturedCredential: nil)
         }
         #expect(model.archiveTranslationJob.claim(
             ArchiveTranslationJobFixtures.makeRequest(sessionID: 999)
@@ -345,7 +345,7 @@ extension AppModelArchiveRunGateTests {
     func cancelWhileClaimedTripsTheRun() async {
         let sut = await makeSUT()
         let engine = ScriptedArchiveEngine()
-        let gate = parkArchiveClaim(on: sut, resolution: .ready(engine: engine, kind: .google))
+        let gate = parkArchiveClaim(on: sut, resolution: .ready(engine: engine, kind: .google, capturedCredential: nil))
         #expect(sut.model.archiveTranslationRunning, "the run is claimed")
 
         sut.model.cancelArchiveTranslation()

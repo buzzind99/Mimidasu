@@ -555,12 +555,21 @@ extension TranslationSessionCoordinator {
     func makeExternalEngine(
         for provider: TranslationProvider, target: TargetLanguage
     ) -> (any TranslationEngine)? {
+        makeExternalEngineCapturingCredential(for: provider, target: target)?.engine
+    }
+
+    /// Builds the provider's engine and reports the exact credential it
+    /// was built with, so a bulk run can compare later stored keys
+    /// against the built one instead of a re-read.
+    func makeExternalEngineCapturingCredential(
+        for provider: TranslationProvider, target: TargetLanguage
+    ) -> (engine: any TranslationEngine, capturedCredential: String)? {
         guard provider.isExternal, let key = settings.key(for: provider) else {
             return nil
         }
         let model = settings.effectiveModel(for: provider)
         let settings = settings
-        return TranslationEngineFactory.make(
+        let engine = TranslationEngineFactory.make(
             provider: provider,
             key: key,
             model: model,
@@ -571,6 +580,8 @@ extension TranslationSessionCoordinator {
                 await settings?.recordLiveCompatibleMode(for: provider, model: model, probedKey: key)
             }
         )
+        guard let engine else { return nil }
+        return (engine: engine, capturedCredential: key)
     }
 
     /// The settings-target spelling, for the activation path.

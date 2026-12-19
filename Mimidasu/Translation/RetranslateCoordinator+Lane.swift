@@ -128,14 +128,28 @@ extension RetranslateCoordinator {
     func laneExternalEngine(
         for provider: TranslationProvider, target: TargetLanguage
     ) -> (any TranslationEngine)? {
+        laneExternalEngineCapturingCredential(for: provider, target: target)?.engine
+    }
+
+    /// The lane engine with the credential it was built with: the bulk
+    /// job's resolution captures this exact key for its per-sentence
+    /// revocation comparison. The test-factory path reports the currently
+    /// stored key (the factory builds its own engine); a nil credential
+    /// there falls back to the job's first-sentence capture.
+    func laneExternalEngineCapturingCredential(
+        for provider: TranslationProvider, target: TargetLanguage
+    ) -> (engine: any TranslationEngine, capturedCredential: String?)? {
         if let factory = retranslateEngineFactory {
-            return factory(provider, target)
+            guard let engine = factory(provider, target) else { return nil }
+            return (engine: engine, capturedCredential: settings.key(for: provider))
         }
         // A nil `live` is unreachable behind the caller's live-phase guard
         // (a live phase implies the host, which owns both coordinators); in
         // archive mode `live` exists with any app model.
-        guard let live else { return nil }
-        return live.makeExternalEngine(for: provider, target: target)
+        guard let live, let built = live.makeExternalEngineCapturingCredential(
+            for: provider, target: target
+        ) else { return nil }
+        return (engine: built.engine, capturedCredential: built.capturedCredential)
     }
 
     // MARK: - Lane runner

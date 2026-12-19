@@ -31,6 +31,17 @@ extension AppModel {
         archiveTranslationJob.onEvent = { [weak self] event in
             self?.handleArchiveTranslationEvent(event)
         }
+        // Credential-equality revocation: the walk captures the stored key
+        // at its first sentence and re-reads it before each send, so a
+        // rotation or deletion stops the run instead of sending on a
+        // credential the user already replaced.
+        archiveTranslationJob.captureCredential = { [weak self] provider in
+            self?.translationSettings.key(for: provider)
+        }
+        archiveTranslationJob.credentialStillValid = { [weak self] provider, captured in
+            guard let self else { return true }
+            return translationSettings.key(for: provider) == captured
+        }
     }
 
     // MARK: - Commands
@@ -273,7 +284,30 @@ extension AppModel {
                 key: ToastKey.archiveTranslation, style: .yellowAuto,
                 title: "Archive translation unavailable", body: reason
             )
+        case let .revoked(provider, translated):
+            postTranslationRevokedCard(provider: provider, translated: translated)
         }
+    }
+
+    /// The sticky revocation card: the run's progress card dismisses, and
+    /// a closable standing card names the provider, the landed count, and
+    /// the resume step. Keyed per session so a later run's card replaces
+    /// only its own.
+    private func postTranslationRevokedCard(provider: TranslationProvider?, translated: Int) {
+        toasts.dismiss(key: ToastKey.archiveTranslation)
+        guard let run = archiveTranslationJob.lastRun else { return }
+        let notice = FileImportCopy.translationRevoked(
+            providerName: provider?.displayName ?? "Provider",
+            translated: translated,
+            total: run.total
+        )
+        toasts.post(
+            key: "translationRevoked-\(run.request.sessionID)",
+            style: .yellowPersistent,
+            title: notice.title,
+            body: notice.body,
+            isClosable: true
+        )
     }
 
     /// The keyed progress card: per-key dedup replaces it in place, so the

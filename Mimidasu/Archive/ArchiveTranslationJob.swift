@@ -34,8 +34,18 @@ final class ArchiveTranslationJob {
 
     /// The run's engine, resolved once per run; `kind` stamps every landed
     /// result so the row's provenance marker follows.
+    /// `capturedCredential` is the exact external credential the engine was
+    /// built with, captured at resolution: the revocation check compares
+    /// the currently stored credential against this value per sentence.
+    /// Nil for on-device engines (and for test doubles that build no real
+    /// credential — the walk then falls back to capturing at its first
+    /// sentence through the injected closure).
     enum EngineResolution: Sendable {
-        case ready(engine: any TranslationEngine, kind: TranslationEngineKind)
+        case ready(
+            engine: any TranslationEngine,
+            kind: TranslationEngineKind,
+            capturedCredential: String?
+        )
         case unavailable(reason: String)
         /// The wait was cut short by the run's own cancellation: no job
         /// starts and nothing reports — the surface that would have shown
@@ -51,6 +61,10 @@ final class ArchiveTranslationJob {
         case finished(translated: Int, failedIndexes: [Int])
         case cancelled(translated: Int)
         case unavailable(reason: String)
+        /// The run's external credential changed under it: sending stopped
+        /// with the landed translations kept. Exactly one terminal event
+        /// posts per run — a revocation is never also a finish or cancel.
+        case revoked(provider: TranslationProvider?, translated: Int)
     }
 
     /// The job's transition state: idle, claimed, or running. Assigned only
@@ -116,6 +130,30 @@ final class ArchiveTranslationJob {
     /// Progress/finish notifications; nil stays silent (tests).
     @ObservationIgnored var onEvent: (@MainActor (Event) -> Void)?
 
+    /// Reads the provider's currently stored credential. Wired by the app
+    /// model alongside `credentialStillValid`; nil on either closure leaves
+    /// the walk unrevoked, which is the pre-wiring behavior tests drive.
+    @ObservationIgnored var captureCredential: (@MainActor (TranslationProvider) -> String?)?
+
+    /// Compares the credential captured at the walk's first sentence
+    /// against the currently stored one. A rotation stops the run exactly
+    /// like a deletion. The walk calls this once per sentence, so the
+    /// comparison costs one secure-store read per sentence — accepted
+    /// until a measurement says otherwise.
+    @ObservationIgnored var credentialStillValid:
+        (@MainActor (TranslationProvider, String?) -> Bool)?
+
+    /// The credential the walk compares against: captured at resolution
+    /// when the resolution carries one, else at the first sentence through
+    /// the injected closure. Outer nil means not yet captured; inner nil
+    /// means captured while unreadable (nothing to revoke against).
+    @ObservationIgnored private var capturedCredential: String??
+    /// The external provider this run sends through, when it has one.
+    @ObservationIgnored private var runProvider: TranslationProvider?
+    /// Set when the credential check trips; dispatched ahead of cancel and
+    /// finish in `finishRun` so exactly one terminal event posts.
+    @ObservationIgnored private var isRevoked = false
+
     /// Claims the job slot synchronously for `request` — the run is visible
     /// as claimed from this instant (engine resolution included). Refused
     /// while another run is claimed or executing. Clears a cancel left over
@@ -159,10 +197,12 @@ final class ArchiveTranslationJob {
         }
         let engine: any TranslationEngine
         let resolvedKind: TranslationEngineKind
+        let resolutionCredential: String?
         switch resolution {
-        case let .ready(resolvedEngine, engineKind):
+        case let .ready(resolvedEngine, engineKind, captured):
             engine = resolvedEngine
             resolvedKind = engineKind
+            resolutionCredential = captured
         case let .unavailable(reason):
             endActivity()
             onEvent?(.unavailable(reason: reason))
@@ -172,6 +212,12 @@ final class ArchiveTranslationJob {
             return
         }
         beginRun(request, kind: resolvedKind, total: indexes.count)
+        // Capture at resolution, before the walk's first check: a rotation
+        // landing between resolution and the first sentence then revokes
+        // before anything is sent on the replaced credential.
+        if let resolutionCredential {
+            capturedCredential = .some(resolutionCredential)
+        }
         await translateAll(indexes, of: request, through: engine, kind: resolvedKind)
         finishRun()
     }
@@ -190,6 +236,9 @@ final class ArchiveTranslationJob {
         lastRun = LastRun(request: request, kind: kind, total: total, processed: 0)
         translatedCount = 0
         failureIndexes = []
+        capturedCredential = nil
+        isRevoked = false
+        runProvider = kind.provider
         activity = .running(RunStatus(request))
         runProgress = RunProgress(kind: kind, processed: 0, total: total)
         onEvent?(.started(total: total))
@@ -207,6 +256,9 @@ final class ArchiveTranslationJob {
         let total = indexes.count
         for index in indexes {
             if isCancelled || Task.isCancelled {
+                break
+            }
+            if credentialRevoked() {
                 break
             }
             guard let sentence = sentenceByIndex[index] else { continue }
@@ -265,12 +317,35 @@ final class ArchiveTranslationJob {
         }
     }
 
+    /// The per-sentence credential recheck (external runs only, both
+    /// closures wired): compares the currently stored credential against
+    /// the one captured at resolution (see `EngineResolution`), falling
+    /// back to a first-sentence capture through the injected closure for
+    /// resolutions that carry none. A captured-but-unreadable credential
+    /// never revokes — there is nothing to compare against.
+    private func credentialRevoked() -> Bool {
+        guard let provider = runProvider,
+              let captureCredential, let credentialStillValid
+        else { return false }
+        if capturedCredential == nil {
+            capturedCredential = .some(captureCredential(provider))
+        }
+        guard let captured = capturedCredential ?? nil else { return false }
+        guard !credentialStillValid(provider, captured) else { return false }
+        isRevoked = true
+        return true
+    }
+
     private func finishRun() {
         if let progress = runProgress {
             lastRun?.processed = progress.processed
         }
         endActivity()
-        if isCancelled || Task.isCancelled {
+        // Revocation dispatches first: exactly one terminal event posts,
+        // and a credential trip is never reported as a finish or a cancel.
+        if isRevoked {
+            onEvent?(.revoked(provider: runProvider, translated: translatedCount))
+        } else if isCancelled || Task.isCancelled {
             onEvent?(.cancelled(translated: translatedCount))
         } else {
             onEvent?(.finished(translated: translatedCount, failedIndexes: failureIndexes))

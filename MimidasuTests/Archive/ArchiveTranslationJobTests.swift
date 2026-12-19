@@ -60,7 +60,7 @@ struct ArchiveTranslationJobTests {
         job.resolveEngine = { engine, target in
             #expect(engine == .google)
             #expect(target.code == "en")
-            return .ready(engine: scriptedEngine, kind: .google)
+            return .ready(engine: scriptedEngine, kind: .google, capturedCredential: nil)
         }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
@@ -98,7 +98,7 @@ struct ArchiveTranslationJobTests {
         let job = makeJob()
         let engine = ScriptedEngine()
         engine.fail(on: ["s1", "s2"])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .deepl) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .deepl, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding
@@ -123,7 +123,7 @@ struct ArchiveTranslationJobTests {
     func lostWriteCountsAsFailure() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         recorder.unlandedIndexes = [1]
         job.onEvent = recorder.recordEvent
@@ -144,7 +144,7 @@ struct ArchiveTranslationJobTests {
         let job = makeJob()
         let engine = ScriptedEngine()
         engine.cancel(on: ["s1"])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding
@@ -167,7 +167,7 @@ struct ArchiveTranslationJobTests {
     func cancelFromLandingHookStopsBeforeTheNextSentence() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         recorder.cancelAfterLandings = 2
         recorder.cancel = { [weak job] in job?.cancel() }
@@ -254,7 +254,7 @@ struct ArchiveTranslationJobTests {
         let gate = AsyncGate()
         let engine = ScriptedEngine(gate: gate)
         engine.cancel(on: ["s0"])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding
@@ -278,7 +278,7 @@ struct ArchiveTranslationJobTests {
     func missingRerunAfterCancelResumesWithRemainingIndexes() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         recorder.cancelAfterLandings = 2
         recorder.cancel = { [weak job] in job?.cancel() }
@@ -304,7 +304,7 @@ struct ArchiveTranslationJobTests {
     func allScopeRerunAfterCancelStartsOver() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .appleFast) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .appleFast, capturedCredential: nil) }
         let recorder = Recorder()
         recorder.cancelAfterLandings = 2
         recorder.cancel = { [weak job] in job?.cancel() }
@@ -335,7 +335,7 @@ struct ArchiveTranslationJobTests {
         let job = makeJob()
         let engine = ScriptedEngine()
         engine.fail(on: ["s1", "s2"])
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .openrouter) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .openrouter, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding
@@ -366,7 +366,7 @@ extension ArchiveTranslationJobTests {
     func unpreparedRunIsRefused() async {
         let job = makeJob()
         let engine = ScriptedEngine()
-        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google) }
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
         job.land = recorder.recordLanding
@@ -386,7 +386,7 @@ extension ArchiveTranslationJobTests {
         let gate = AsyncGate()
         job.resolveEngine = { _, _ in
             await gate.wait()
-            return .ready(engine: engine, kind: .google)
+            return .ready(engine: engine, kind: .google, capturedCredential: nil)
         }
         let recorder = Recorder()
         job.onEvent = recorder.recordEvent
@@ -423,5 +423,127 @@ extension ArchiveTranslationJobTests {
         #expect(recorder.landedIndexes.isEmpty)
         #expect(job.activity == .idle)
         #expect(!job.activity.isRunning)
+    }
+}
+
+/// The credential-revocation cases: the walk re-reads the external
+/// credential per sentence by equality against the captured one, so a
+/// rotation or deletion stops the run with landed work kept — and posts
+/// exactly the revoked terminal, never a finish alongside it.
+extension ArchiveTranslationJobTests {
+
+    @Test("a key rotated mid-walk stops the run with only the revoked terminal")
+    func keyRotationRevokesMidWalk() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let rotated = Mutex(false)
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
+        job.captureCredential = { _ in "key-one" }
+        job.credentialStillValid = { _, _ in !rotated.withLock { current in current } }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = { sessionID, index, translation in
+            let landing = recorder.recordLanding(sessionID, index, translation)
+            rotated.withLock { current in current = true }
+            return landing
+        }
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(recorder.landedIndexes == [0], "the first sentence landed before the rotation")
+        #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
+        #expect(!recorder.events.contains { event in
+            if case .finished = event {
+                return true
+            }
+            return false
+        }, "a revocation never also posts finished")
+        #expect(!recorder.events.contains { event in
+            if case .cancelled = event {
+                return true
+            }
+            return false
+        }, "a revocation is not a user cancel")
+        #expect(engine.recordedBatches == [["s0"]])
+    }
+
+    @Test("an unchanged credential lets a manual run complete normally")
+    func unchangedCredentialCompletes() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
+        job.captureCredential = { _ in "key-one" }
+        job.credentialStillValid = { _, captured in captured == "key-one" }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(recorder.landedIndexes == [0, 1, 2])
+        #expect(recorder.events.last == .finished(translated: 3, failedIndexes: []))
+        #expect(!recorder.events.contains { event in
+            if case .revoked = event {
+                return true
+            }
+            return false
+        })
+    }
+
+    @Test("an on-device run never captures a credential")
+    func appleRunNeverCapturesCredential() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let captures = Mutex(0)
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .appleFast, capturedCredential: nil) }
+        job.captureCredential = { _ in
+            captures.withLock { current in current += 1 }
+            return "key-one"
+        }
+        job.credentialStillValid = { _, _ in false }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest(engine: .appleFast)))
+        await job.run()
+
+        #expect(recorder.landedIndexes == [0, 1, 2])
+        #expect(captures.withLock { current in current } == 0)
+        #expect(recorder.events.last == .finished(translated: 3, failedIndexes: []))
+    }
+
+    @Test("a key rotated between resolution and the first sentence revokes before any send")
+    func resolutionCaptureRevokesBeforeFirstSend() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let currentKey = Mutex("key-one")
+        job.resolveEngine = { _, _ in
+            // The rotation lands after the engine was built with key-one
+            // but before the walk's first send.
+            currentKey.withLock { current in current = "key-two" }
+            return .ready(engine: engine, kind: .google, capturedCredential: "key-one")
+        }
+        // The first-sentence fallback would capture key-two here and never
+        // revoke; the resolution capture must win instead.
+        job.captureCredential = { _ in
+            currentKey.withLock { current in current }
+        }
+        job.credentialStillValid = { _, captured in
+            captured == currentKey.withLock { current in current }
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = recorder.recordLanding
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(engine.recordedBatches.isEmpty, "nothing sends on the replaced credential")
+        #expect(recorder.landedIndexes.isEmpty)
+        #expect(recorder.events.contains(.revoked(provider: .google, translated: 0)))
+        #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
     }
 }
