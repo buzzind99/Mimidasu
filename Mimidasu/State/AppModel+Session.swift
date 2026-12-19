@@ -467,7 +467,7 @@ extension AppModel {
         // The machine owns the idle↔needsModel move; the warm-up runs either
         // way — it is not gated on the phase.
         reducePhase(.modelResolved(resolved: url != nil))
-        sessionController.warmUpIfNeeded(modelURL: url)
+        await sessionController.warmUpIfNeeded(modelURL: url)
     }
 
     // MARK: - Selection

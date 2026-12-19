@@ -1,0 +1,241 @@
+import Foundation
+@testable import Mimidasu
+import Synchronization
+import Testing
+
+/// Edge branches of the checkout facade and warm-up joining that the main
+/// checkout suite does not reach: a joining warm-up call, a prepare failure
+/// during checkout, the engine-error wiring, the idle-drain timeout, the
+/// retirement latch passthrough, and the default-constructed controller.
+@MainActor
+@Suite("SessionController checkout edges")
+struct SessionControllerCheckoutEdgeTests {
+
+    private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")
+
+    private func settle() async {
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// A real `CrispASREngine` over the fake library, backed by a throwaway
+    /// model file — the checkout facade requires the concrete engine type.
+    /// The caller removes the file.
+    private func makeCrispEngine(
+        library: FakeCrispASRLibrary
+    ) throws -> (engine: CrispASREngine, url: URL) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-checkout-\(UUID().uuidString).gguf")
+        try Data("gguf".utf8).write(to: url)
+        return try (CrispASREngine(modelPath: url, library: library), url)
+    }
+
+    private func makeController(
+        log: CallLog,
+        makeEngine: @escaping @Sendable (URL?, Bool) -> ASREngineBuild
+    ) -> SessionController {
+        SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: makeEngine,
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true }
+        )
+    }
+
+    // MARK: - Warm-up joining
+
+    @Test("a second warm-up call joins the in-flight warm-up instead of loading again")
+    func warmUpIfNeededJoinsInFlightWarmUp() async {
+        let log = CallLog()
+        let release = DispatchSemaphore(value: 0)
+        let factoryCalls = Mutex(0)
+        let engine = ScriptedASREngine(log: log)
+        let controller = makeController(log: log) { _, _ in
+            let call = factoryCalls.withLock { count in count += 1; return count }
+            log.record("factory")
+            if call == 1 {
+                release.wait()
+            }
+            return ASREngineBuild(engine: engine)
+        }
+        defer { release.signal() }
+
+        let first = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
+        #expect(
+            await pollUntil { log.names.contains("factory") },
+            "the first warm-up factory call is in flight"
+        )
+        let second = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
+        await settle()
+        #expect(log.names == ["factory"], "the joining call waits instead of loading again")
+
+        release.signal()
+        _ = await first.value
+        _ = await second.value
+
+        #expect(
+            log.names == ["factory", "engine.prepare"],
+            "one load served both calls"
+        )
+    }
+
+    @Test("checkout aborts after the idle wait without latching finishing")
+    func checkoutAbortsAfterIdleWait() async throws {
+        let library = FakeCrispASRLibrary()
+        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
+        let log = CallLog()
+        let checkpoints = Mutex(0)
+        let controller = makeController(log: log) { _, _ in
+            ASREngineBuild(engine: crispEngine)
+        }
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) {
+                checkpoints.withLock { count in count += 1; return count < 5 }
+            }
+        }
+
+        #expect(checkpoints.withLock { count in count } == 5, "the aborting checkpoint is the post-idle one")
+        #expect(library.openSessionCount == 1, "prepare ran before the aborting checkpoint")
+        #expect(
+            !crispEngineState(crispEngine) { current in current.finishing },
+            "finishing is not latched when the checkpoint aborts"
+        )
+    }
+
+    // MARK: - Checkout failure branches
+
+    @Test("a failed checkout prepare clears the warmed path and surfaces the failure")
+    func checkoutPrepareFailureClearsWarmedPath() async throws {
+        let goodLibrary = FakeCrispASRLibrary()
+        let (goodEngine, modelFileURL) = try makeCrispEngine(library: goodLibrary)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
+        let badLibrary = FakeCrispASRLibrary()
+        badLibrary.openSessionResult = nil
+        let badEngine = try CrispASREngine(modelPath: modelFileURL, library: badLibrary)
+        let log = CallLog()
+        let factoryCalls = Mutex(0)
+        let controller = makeController(log: log) { _, _ in
+            let call = factoryCalls.withLock { count in count += 1; return count }
+            return ASREngineBuild(engine: call == 1 ? goodEngine : badEngine)
+        }
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+
+        // Warm the path with the good engine so the checkout failure below
+        // has a recorded warmed path to clear.
+        await controller.warmUpIfNeeded(modelURL: modelFileURL)
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
+        }
+        let error = try #require(thrown)
+        guard case .createFailed = error else {
+            Issue.record("expected .createFailed, got \(error)")
+            return
+        }
+        #expect(unavailable == [error])
+
+        // The warmed path was cleared: the next warm-up for the same path
+        // loads again (a third factory call) instead of trusting the path.
+        await controller.warmUpIfNeeded(modelURL: modelFileURL)
+        #expect(factoryCalls.withLock { count in count } == 3)
+    }
+
+    @Test("a checked-out engine's error callback reaches the controller channel")
+    func checkoutWiresEngineErrorChannel() async throws {
+        let library = FakeCrispASRLibrary()
+        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
+        let log = CallLog()
+        let controller = makeController(log: log) { _, _ in
+            ASREngineBuild(engine: crispEngine)
+        }
+        var messages: [String] = []
+        controller.onEngineError = { message in messages.append(message) }
+
+        let engine = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
+        engine.onEngineError?("vad warning")
+
+        #expect(
+            await pollUntil { messages == ["vad warning"] },
+            "the wired callback hops to the controller channel"
+        )
+    }
+
+    @Test("checkout throws when engine work outlives the idle drain")
+    func checkoutIdleTimeoutThrows() async throws {
+        let library = FakeCrispASRLibrary()
+        library.transcribeSegmentReplies = [[DecodedSegment(text: "span。", t0cs: 0, t1cs: 1)]]
+        library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
+        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
+        try crispEngine.prepare()
+        crispEngine.drainTimeout = 0.05
+        defer {
+            library.transcribeHoldSemaphore?.signal()
+            library.transcribeHoldSemaphore = nil
+        }
+        let spanPcm = [Float](repeating: 0.1, count: CrispASREngine.sampleRate)
+        let span = Task.detached {
+            try crispEngine.decodeSpan(pcm: spanPcm, languageCode: "ja")
+        }
+        #expect(
+            await pollUntil { library.transcribeEntered },
+            "the span decode entered the fake and is held"
+        )
+
+        let log = CallLog()
+        let controller = makeController(log: log) { _, _ in
+            ASREngineBuild(engine: crispEngine)
+        }
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
+        }
+        let error = try #require(thrown)
+        guard case .createFailed = error else {
+            Issue.record("expected .createFailed, got \(error)")
+            return
+        }
+
+        library.transcribeHoldSemaphore?.signal()
+        library.transcribeHoldSemaphore = nil
+        let segments = try await span.value
+        #expect(segments.first?.text == "span。", "the held span completes after the timeout")
+    }
+
+    // MARK: - Retirement latch and defaults
+
+    @Test("the controller latch passthrough retires the factory without handing out engines")
+    func latchRetiredWithoutClosePassthrough() {
+        defer { ASREngineFactory.rearmWarmCacheForTesting() }
+        let log = CallLog()
+        let controller = makeController(log: log) { _, _ in ASREngineBuild() }
+
+        controller.latchRetiredWithoutClose()
+
+        let build = ASREngineFactory.makeEngine(
+            modelURL: warmUpModelURL,
+            allowMock: true,
+            policy: .mock,
+            makeNative: { url in try CrispASREngine(modelPath: url, library: FakeCrispASRLibrary()) }
+        )
+        #expect(build.engine == nil && build.failure == nil, "a retired factory hands out nothing")
+    }
+
+    @Test("a default-constructed controller resolves its engine through the factory default")
+    func defaultControllerCheckoutUsesFactoryDefault() async throws {
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue()
+        )
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        let missingURL = URL(fileURLWithPath: "/tmp/mimidasu-default-checkout-missing.gguf")
+
+        await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: missingURL) { true }
+        }
+
+        #expect(unavailable.count == 1, "the failure surfaces on the unavailable channel")
+    }
+}

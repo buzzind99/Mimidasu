@@ -4,7 +4,7 @@ import OSLog
 private let sessionLog = Logger(subsystem: "mimidasu.app", category: "session")
 
 /// DEBUG-only diagnostic line for session control.
-private func debugLog(_ message: @autoclosure () -> String) {
+func sessionDebugLog(_ message: @autoclosure () -> String) {
     #if DEBUG
         let message = message()
         sessionLog.debug("\(message, privacy: .public)")
@@ -39,9 +39,9 @@ final class SessionController {
     /// `AudioPresenceHandoff`).
     private let audioPresence = AudioPresenceHandoff()
     private let translationQueue: TranslationQueue
-    private let makeEngine: @Sendable (URL?, Bool) -> ASREngineBuild
+    let makeEngine: @Sendable (URL?, Bool) -> ASREngineBuild
     private let makeCapture: () -> any AudioCapturing
-    private let warmUpEnabled: () -> Bool
+    let warmUpEnabled: () -> Bool
 
     /// A session is about to run: clear transcript state.
     var onSessionBegin: (() -> Void)?
@@ -53,6 +53,11 @@ final class SessionController {
     /// native load, or a chosen engine failed to prepare or open its stream.
     /// `begin()` fails with this reason.
     var onEngineUnavailable: ((ASREngineError) -> Void)?
+    /// A checkout resolved its engine: its mock-ness (always false —
+    /// checkout rejects mock engines) and the model URL checked out. Lets
+    /// the owner clear engine-failure and mock state without
+    /// `onEngineChosen`, which belongs to live session begins.
+    var onCheckoutResolved: ((_ isMock: Bool, _ modelURL: URL?) -> Void)?
     /// A sentence left the buffer (append to transcript + enqueue translation).
     var onSentence: ((Sentence) -> Void)?
     /// The engine surfaced an internal error.
@@ -99,9 +104,26 @@ final class SessionController {
     /// Path of the model the warm-up last loaded (nil = none yet). Keyed on
     /// path so the warm-up re-arms when the user switches models: the new
     /// GGUF gets prepared in the background instead of loading synchronously
-    /// inside the first `begin` after the switch. Repeat calls with the same
-    /// path are no-ops.
-    private var warmedModelPath: String?
+    /// inside the first `begin` after the switch. Set only after a
+    /// successful prepare (warm-up or checkout) and cleared on failure for
+    /// that path, so repeat calls retry a load that never landed. Repeat
+    /// calls with the same warmed path are no-ops.
+    var warmedModelPath: String?
+    /// The retained warm-up task, while its creator has not awaited it to
+    /// completion. Later warm-up calls and checkout join it instead of
+    /// racing a parallel load.
+    var warmUpTask: Task<Void, Never>?
+    /// Identity of the retained task's creator: only that creator clears
+    /// the retained storage, so a late-finishing creator never drops a
+    /// successor's task.
+    var warmUpTaskToken: UUID?
+    /// True while a checkout facade owns the factory engine. A warm-up
+    /// requested in that window is swallowed instead of spawning: its load
+    /// for another path would swap the engine out from under the
+    /// checkout's prepare. Swallowing is safe — the checkout syncs
+    /// `warmedModelPath` for its own path on success, and a skipped
+    /// warm-up for the selected path simply re-spawns at the next refresh.
+    var checkoutInProgress = false
     #if DEBUG
         private var debugIngressChunks = 0
     #endif
@@ -140,25 +162,6 @@ final class SessionController {
         self.warmUpEnabled = warmUpEnabled
         self.silenceGracePeriod = silenceGracePeriod
         self.translationDrainTimeout = translationDrainTimeout
-    }
-
-    // MARK: - Warm-up
-
-    /// Loads the ASR model + compiles the Metal pipelines in the background
-    /// (at app launch, when a model becomes available, or after a model
-    /// switch) so the first session start is instant. Safe against racing
-    /// `begin`: the engine's `prepare` is serialized, and a second opener
-    /// reuses the already-open session.
-    func warmUpIfNeeded(modelURL: URL?) {
-        guard warmUpEnabled(), let url = modelURL, warmedModelPath != url.path else { return }
-        warmedModelPath = url.path
-        debugLog("[warmup] preparing ASR engine in background")
-        let makeEngine = makeEngine
-        Task.detached(priority: .utility) {
-            if let engine = makeEngine(url, false).engine {
-                try? engine.prepare()
-            }
-        }
     }
 
     // MARK: - Session control
@@ -231,7 +234,7 @@ final class SessionController {
             // UI must name the engine, not imply the capture rig broke.
             // Capture failures and cancellation keep their own paths.
             if let engineError = error as? ASREngineError {
-                debugLog("[session] engine unavailable: \(engineError.localizedDescription)")
+                sessionDebugLog("[session] engine unavailable: \(engineError.localizedDescription)")
                 onEngineUnavailable?(engineError)
             }
             throw error
@@ -300,7 +303,7 @@ final class SessionController {
         disarmNoAudioWatchdog()
         clearAudioStaging()
 
-        debugLog("[session] start: whole-system process-tap audio capture")
+        sessionDebugLog("[session] start: whole-system process-tap audio capture")
         try await capture.start()
     }
 
@@ -478,7 +481,7 @@ final class SessionController {
             debugIngressChunks += 1
             guard debugIngressChunks % 50 == 0 else { return }
             let rms = AudioLevels.rms(of: chunk.samples)
-            debugLog(
+            sessionDebugLog(
                 "[capture] chunk #\(debugIngressChunks) rms=\(String(format: "%.6f", rms)) " +
                     "t=\(SessionClock.timestamp(SessionClock.seconds(chunk.startSample)))"
             )

@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Synchronization
 import Testing
 
 /// Tests `SessionController` over the injected `makeEngine` / `makeCapture`
@@ -61,14 +62,26 @@ struct SessionControllerTests {
         )
     }
 
+    /// A real `CrispASREngine` over the fake library, backed by a throwaway
+    /// model file — the checkout facade requires the concrete engine type.
+    /// The caller removes the file.
+    private func makeCrispEngine(
+        library: FakeCrispASRLibrary
+    ) throws -> (engine: CrispASREngine, url: URL) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-checkout-\(UUID().uuidString).gguf")
+        try Data("gguf".utf8).write(to: url)
+        return try (CrispASREngine(modelPath: url, library: library), url)
+    }
+
     // MARK: - warmUpIfNeeded
 
     @Test("warm-up with no model URL does nothing")
-    func warmUpNoModelURLDoesNothing() {
+    func warmUpNoModelURLDoesNothing() async {
         let sut = makeSUT()
 
-        sut.controller.warmUpIfNeeded(modelURL: nil)
-        sut.controller.warmUpIfNeeded(modelURL: nil)
+        await sut.controller.warmUpIfNeeded(modelURL: nil)
+        await sut.controller.warmUpIfNeeded(modelURL: nil)
 
         #expect(sut.log.names.isEmpty)
         #expect(sut.live.partial == "")
@@ -79,12 +92,12 @@ struct SessionControllerTests {
     func warmUpPreparesOnce() async {
         let sut = makeSUT()
 
-        sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
 
-        #expect(
-            await pollUntil { sut.log.names == ["factory allowMock=false", "engine.prepare"] }
-        )
+        // The calls are awaited, so the single prepare has fully landed —
+        // the second call found the warmed path recorded and did nothing.
+        #expect(sut.log.names == ["factory allowMock=false", "engine.prepare"])
         #expect(sut.live.partial == "")
         #expect(sut.controller.sessionMetadata == nil)
     }
@@ -96,20 +109,39 @@ struct SessionControllerTests {
         let sut = makeSUT()
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
-        sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(
-            await pollUntil { sut.log.names == ["factory allowMock=false", "engine.prepare"] }
-        )
-        sut.controller.warmUpIfNeeded(modelURL: otherURL)
+        await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(sut.log.names == ["factory allowMock=false", "engine.prepare"])
+        await sut.controller.warmUpIfNeeded(modelURL: otherURL)
 
-        #expect(
-            await pollUntil {
-                sut.log.names == [
-                    "factory allowMock=false", "engine.prepare",
-                    "factory allowMock=false", "engine.prepare"
-                ]
-            }
+        #expect(sut.log.names == [
+            "factory allowMock=false", "engine.prepare",
+            "factory allowMock=false", "engine.prepare"
+        ])
+    }
+
+    /// A prepare failure must not record the warmed path: the next call for
+    /// the same path retries the load instead of trusting it.
+    @Test("a failed warm-up prepare clears the warmed path so the next call retries")
+    func warmUpFailureRetriesOnNextCall() async {
+        let log = CallLog()
+        let engine = ScriptedASREngine(log: log, prepareError: .createFailed("no session"))
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                log.record("factory")
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true }
         )
+
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+
+        #expect(log.names == [
+            "factory", "engine.prepare",
+            "factory", "engine.prepare"
+        ])
     }
 
     /// Pins the production default: inside the unit-test host the warm-up is
@@ -127,8 +159,8 @@ struct SessionControllerTests {
             }
         )
 
-        controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
         await settle()
 
         #expect(log.names.isEmpty)
