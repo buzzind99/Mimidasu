@@ -10,7 +10,7 @@ import Testing
 /// silently. Scripted engine doubles and the arm-wait seam make each
 /// resolution park deterministic.
 @MainActor
-@Suite("AppModelArchiveTranslation boundaries")
+@Suite("AppModelArchiveTranslation boundaries", Tier2Trait())
 struct AppModelArchiveTranslationBoundaryTests {
 
     /// The pane boundary under test: opening another archive swaps the pane;

@@ -7,7 +7,7 @@ import Testing
 /// suites, split from the main declaration at the type-body-length gate.
 /// Fixtures live in `FileImportJobFixtures`.
 @MainActor
-@Suite("AppModel file import run gates")
+@Suite("AppModel file import run gates", Tier2Trait())
 struct AppModelFileImportRunGateTests {
 
     @Test("press while a bulk run holds the slot gates on confirmation; decline keeps both")
@@ -381,7 +381,7 @@ struct AppModelFileImportRunGateTests {
 /// cancel from an active state without a progress snapshot, and the default
 /// high-fidelity probe and model-removal seams.
 @MainActor
-@Suite("AppModel file import seam edges")
+@Suite("AppModel file import seam edges", Tier2Trait())
 struct AppModelFileImportSeamEdgeTests {
 
     @Test("production seams decode a real file and append, finalize, and delete rows")

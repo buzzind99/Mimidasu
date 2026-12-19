@@ -6,10 +6,10 @@ import Testing
 /// lowered mid-run or a quota stop — where the finished card must name
 /// the sentences never attempted instead of reading as a full success.
 @MainActor
-@Suite("Archive translation partial summary")
+@Suite("Archive translation partial summary", Tier1Trait())
 struct ArchiveTranslationPartialSummaryTests {
 
-    @Test("a run stopped by a lowered bound names its unattempted remainder and Continue fills it")
+    @Test("a run stopped by a lowered bound names its unattempted remainder and Continue fills it", Tier0Trait())
     func loweredBoundPartialSummaryContinueFillsRemainder() async {
         let sut = await makeSUT()
         sut.model.translationSettings.archiveConcurrencyLevel = .two
@@ -59,7 +59,7 @@ struct ArchiveTranslationPartialSummaryTests {
         )
     }
 
-    @Test("a quota-stopped run names its failed and unattempted sentences")
+    @Test("a quota-stopped run names its failed and unattempted sentences", Tier0Trait())
     func quotaStoppedSummaryNamesFailedAndUnattempted() async {
         let sut = await makeSUT(
             sentences: ["こんにちは", "さようなら", "おはよう", "ありがとう", "すみません"]

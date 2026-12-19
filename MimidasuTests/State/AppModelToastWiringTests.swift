@@ -9,7 +9,7 @@ import Testing
 /// `session.failed`, `asr.warning`, stop clearing) live in `AppModelTests`
 /// and `AppModelSessionTests`.
 @MainActor
-@Suite("AppModel translation toast wiring")
+@Suite("AppModel translation toast wiring", Tier2Trait())
 struct AppModelToastWiringTests {
 
     // MARK: - Fixtures

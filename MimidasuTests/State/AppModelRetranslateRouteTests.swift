@@ -9,7 +9,7 @@ import Testing
 /// teardown at stop, the high-fidelity probe an external activation fires,
 /// and the cloud disclosure that holds an external selection.
 @MainActor
-@Suite("AppModel re-translate routes")
+@Suite("AppModel re-translate routes", Tier2Trait())
 struct AppModelRetranslateRouteTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateRoute")

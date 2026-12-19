@@ -5,7 +5,7 @@ import Testing
 /// the 0.05 boundary rounds up, equal rounded values never re-fire, and
 /// `reset()` is a no-op at zero.
 @MainActor
-@Suite("LatencyState")
+@Suite("LatencyState", Tier2Trait())
 struct LatencyStateTests {
 
     // MARK: - Helpers

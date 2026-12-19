@@ -10,7 +10,7 @@ import Testing
 /// engine/capture doubles; everything else runs against default factories
 /// with a stubbed model check.
 @MainActor
-@Suite("AppModel export")
+@Suite("AppModel export", Tier2Trait())
 struct AppModelExportTests {
 
     // MARK: - Fixtures

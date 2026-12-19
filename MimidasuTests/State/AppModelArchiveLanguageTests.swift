@@ -8,7 +8,7 @@ import Testing
 /// exclusion data), and the language set's send-count/completeness reads after
 /// an add or a per-row delivery.
 @MainActor
-@Suite("AppModelArchiveLanguage")
+@Suite("AppModelArchiveLanguage", Tier2Trait())
 struct AppModelArchiveLanguageTests {
 
     private struct SUT {

@@ -10,7 +10,7 @@ import Testing
 /// (a run over a session the pane is not showing), and a deleted session
 /// reports instead of claiming.
 @MainActor
-@Suite("AppModelArchiveTranslation row starts")
+@Suite("AppModelArchiveTranslation row starts", Tier2Trait())
 struct AppModelArchiveTranslationRowStartTests {
 
     @Test("a row start over a non-open session lands in its own store and refreshes its summary")
@@ -205,7 +205,7 @@ struct AppModelArchiveTranslationRowStartTests {
 /// the open pane), and that the archive window's close declines only its
 /// own intent.
 @MainActor
-@Suite("AppModelArchiveTranslation row disclosures")
+@Suite("AppModelArchiveTranslation row disclosures", Tier2Trait())
 struct ArchiveTranslationRowDisclosureTests {
 
     @Test("a row request stages an archive-window intent for its own session")

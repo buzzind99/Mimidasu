@@ -6,7 +6,7 @@ import Testing
 /// notice it posts, a refused build, and the reason surviving the stop
 /// teardown.
 @MainActor
-@Suite("AppModel engine failure state")
+@Suite("AppModel engine failure state", Tier2Trait())
 struct AppModelEngineFailureTests {
 
     private let runtimeFailure = ASREngineError.runtimeNotFound(

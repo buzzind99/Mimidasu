@@ -10,7 +10,7 @@ import Testing
 /// under any live engine. The probe is the injected seam, so outcomes don't
 /// depend on the host's Apple Intelligence state.
 @MainActor
-@Suite("AppModel high-fidelity probe")
+@Suite("AppModel high-fidelity probe", Tier2Trait())
 struct AppModelTranslationHighFidelityTests {
 
     // MARK: - Fixtures

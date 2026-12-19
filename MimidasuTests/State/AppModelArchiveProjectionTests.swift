@@ -7,7 +7,7 @@ import Testing
 /// the open summary move together from one refresh, a live recording write
 /// never joins the window list, and a failed command leaves both alone.
 @MainActor
-@Suite("AppModel archive projection")
+@Suite("AppModel archive projection", Tier2Trait())
 struct AppModelArchiveProjectionTests {
 
     private struct SUT {

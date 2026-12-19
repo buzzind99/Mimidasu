@@ -10,7 +10,7 @@ import Testing
 /// unconfigured selected provider degrades to Apple with a note, and a model
 /// Save probes the draft before the caller persists it.
 @MainActor
-@Suite("AppModel engine selection + fallback")
+@Suite("AppModel engine selection + fallback", Tier2Trait())
 struct AppModelTranslationEngineTests {
 
     // MARK: - Fixtures

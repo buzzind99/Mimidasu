@@ -7,7 +7,7 @@ import Testing
 /// clear-if-owner contract the add-language chooser follows. Summaries only
 /// carry the identity the slot reads.
 @MainActor
-@Suite("Archive window translation picker slot")
+@Suite("Archive window translation picker slot", Tier2Trait())
 struct ArchiveWindowStateTranslationPickerTests {
 
     /// The exact target `summary(id: 7)` with `fr` owns while staged.
@@ -84,7 +84,7 @@ struct ArchiveWindowStateTranslationPickerTests {
 /// terms: a live phase, a claimed or running job, and a held disclosure.
 /// Each term is pinned alone; the fresh idle model pins the all-clear row.
 @MainActor
-@Suite("Archive translation picker gate")
+@Suite("Archive translation picker gate", Tier2Trait())
 struct ArchiveTranslationPickerGateTests {
 
     @Test("a fresh idle model leaves every picker gate term clear")

@@ -8,7 +8,7 @@ import Testing
 /// phases, and an unavailable store stop directly. Pure policy — the alert
 /// presentation is the window's (UI) side.
 @MainActor
-@Suite("AppModel stop confirmation")
+@Suite("AppModel stop confirmation", Tier2Trait())
 struct AppModelStopConfirmationTests {
 
     private let livePhases: [SessionPhase] = [.running, .paused, .sourceLost]

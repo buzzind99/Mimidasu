@@ -5,7 +5,7 @@ import Testing
 /// oldest), the dBFS −60…0 → 0…1 mapping with both clamps, the dB readout
 /// formatting ("−∞" for silence), and `reset()`.
 @MainActor
-@Suite("AudioLevelState")
+@Suite("AudioLevelState", Tier2Trait())
 struct AudioLevelStateTests {
 
     // MARK: - Ring

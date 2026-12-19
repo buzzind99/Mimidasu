@@ -9,7 +9,7 @@ import Testing
 /// (`initialModelResolve`): the real locator SHA-256-hashes up to ~1.2 GB —
 /// real blocking work tests must never trigger.
 @MainActor
-@Suite("AppModel model selection")
+@Suite("AppModel model selection", Tier2Trait())
 struct AppModelModelSelectionTests {
 
     // MARK: - Helpers

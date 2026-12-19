@@ -8,7 +8,7 @@ import Testing
 /// mode, the live recording, and bulk runs), plus the agreement case: a
 /// per-row and a bulk lost write leave the same facts behind.
 @MainActor
-@Suite("AppModel archive write-back")
+@Suite("AppModel archive write-back", Tier2Trait())
 struct AppModelArchiveWriteBackTests {
 
     /// The three translations a full `fr` run of the default harness

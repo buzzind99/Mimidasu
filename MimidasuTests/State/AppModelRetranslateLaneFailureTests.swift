@@ -7,7 +7,7 @@ import Testing
 /// runner suite at the type-body-length gate: the failure toast with the
 /// queue's shared copy, and the silent drop of a cancelled flight.
 @MainActor
-@Suite("AppModel re-translate lane failures")
+@Suite("AppModel re-translate lane failures", Tier2Trait())
 struct AppModelRetranslateLaneFailureTests {
 
     // MARK: - Fixtures

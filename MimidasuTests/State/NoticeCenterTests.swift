@@ -8,7 +8,7 @@ import Testing
 /// The manual scheduler records every scheduled firing with a cancellable
 /// token; tests fire pending timers deterministically instead of sleeping.
 @MainActor
-@Suite("NoticeCenter")
+@Suite("NoticeCenter", Tier2Trait())
 struct NoticeCenterTests {
 
     // MARK: - Fixtures

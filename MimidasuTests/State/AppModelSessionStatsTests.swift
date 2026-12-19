@@ -8,7 +8,7 @@ import Testing
 /// counting; a capture death anchors `captureLostAt` until restart/new
 /// session). The mm:ss formatting itself is view logic (`SidebarView`).
 @MainActor
-@Suite("AppModel session stats")
+@Suite("AppModel session stats", Tier2Trait())
 struct AppModelSessionStatsTests {
 
     // MARK: - Fixtures

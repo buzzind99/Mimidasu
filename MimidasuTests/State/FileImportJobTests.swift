@@ -10,12 +10,12 @@ import Testing
 /// latch, the backstop, finalize-lost, progress/ETA publication, and the
 /// quit hook. Every collaborator is injected through the job seams.
 @MainActor
-@Suite("FileImportJob")
+@Suite("FileImportJob", Tier1Trait())
 struct FileImportJobTests {
 
     // MARK: - Happy path and classification
 
-    @Test("mapped sentences persist hidden and a clean pass completes")
+    @Test("mapped sentences persist hidden and a clean pass completes", Tier0Trait())
     func happyPathCompletes() async {
         let asr = FileImportFakeASR()
         asr.configure { state in
@@ -51,7 +51,7 @@ struct FileImportJobTests {
         #expect(summary?.isFileImport == true)
     }
 
-    @Test("zero raw segments restage as no speech with no row")
+    @Test("zero raw segments restage as no speech with no row", Tier0Trait())
     func noSpeechRestages() async {
         let asr = FileImportFakeASR()
         asr.configure { state in
@@ -177,7 +177,7 @@ struct FileImportJobTests {
         #expect(harness.job.staging.jobState == .staged)
     }
 
-    @Test("a cancelled preflight probe reads as aborted with no failure published")
+    @Test("a cancelled preflight probe reads as aborted with no failure published", Tier0Trait())
     func preflightCancelledProbeAborts() async {
         let harness = FileImportJobFixtures.makeHarness(
             asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
@@ -215,7 +215,7 @@ struct FileImportJobTests {
 
     // MARK: - Cancel before transcribing
 
-    @Test("cancel latched while the decoder opens restages without publishing transcribing")
+    @Test("cancel latched while the decoder opens restages without publishing transcribing", Tier0Trait())
     func cancelDuringPreparingRestagesWithoutTranscribing() async {
         let slot = FileImportJobSlot()
         let asr = FileImportFakeASR()

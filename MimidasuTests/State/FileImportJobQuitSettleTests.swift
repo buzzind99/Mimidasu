@@ -8,7 +8,7 @@ import Testing
 /// silently instead of firing a terminal into a terminating model.
 /// Fixtures live in `FileImportJobFixtures`.
 @MainActor
-@Suite("FileImportJob quit settle")
+@Suite("FileImportJob quit settle", Tier2Trait())
 struct FileImportJobQuitSettleTests {
 
     @Test("quit latched as the complete finalize keeps failing settles interrupted silently")

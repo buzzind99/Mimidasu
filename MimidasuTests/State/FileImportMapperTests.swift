@@ -5,7 +5,7 @@ import Testing
 /// Tests the import segment mapper: stable timeline ordering, rebased
 /// centisecond timing, the raw-count rule behind the no-speech
 /// classification, and the Japanese/content gates.
-@Suite("FileImportMapper")
+@Suite("FileImportMapper", Tier2Trait())
 struct FileImportMapperTests {
 
     private func segment(_ text: String, _ t0: Int32, _ t1: Int32) -> DecodedSegment {

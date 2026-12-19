@@ -8,7 +8,7 @@ import Testing
 /// pieces split at the quietest frame near the cap point. Fixtures live
 /// in `FileImportJobFixtures`.
 @MainActor
-@Suite("FileImportJob window carry")
+@Suite("FileImportJob window carry", Tier2Trait())
 struct FileImportJobWindowCarryTests {
 
     @Test("a span reaching the window edge is carried whole into the next window")
@@ -356,7 +356,7 @@ struct FileImportJobWindowCarryTests {
 /// type-body-length gate: carry coverage boundaries and the
 /// VAD-absent degradation over held audio.
 @MainActor
-@Suite("FileImportJob carry edges")
+@Suite("FileImportJob carry edges", Tier2Trait())
 struct FileImportJobCarryEdgeTests {
     @Test("re-VAD ending inside the held prefix stretches back over the held tail")
     func carryTailCoveredWhenReVADEndsInsideCarry() async {

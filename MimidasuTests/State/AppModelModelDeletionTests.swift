@@ -8,7 +8,7 @@ import Testing
 /// hardening. The map is built by a stubbed resolver, so no test touches
 /// Application Support or hashes a real GGUF.
 @MainActor
-@Suite("AppModel model deletion")
+@Suite("AppModel model deletion", Tier2Trait())
 struct AppModelModelDeletionTests {
 
     @Test("a delete is refused for the last installed model")
@@ -191,7 +191,7 @@ struct AppModelModelDeletionTests {
 /// hand-over, a non-selected delete's silence, and the discard of an
 /// availability pass that snapshotted the disk before the unlink.
 @MainActor
-@Suite("AppModel model deletion hand-over")
+@Suite("AppModel model deletion hand-over", Tier2Trait())
 struct AppModelModelDeletionHandoverTests {
 
     @Test("deleting the selected model hands over to the first remaining model")

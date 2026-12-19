@@ -13,7 +13,8 @@ import Testing
 @MainActor
 @Suite(
     "AppModel pause",
-    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil),
+    Tier2Trait()
 )
 struct AppModelPauseTests {
 

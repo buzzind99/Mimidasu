@@ -10,7 +10,7 @@ import Testing
 /// card — all over an isolated archive with scripted import seams, so no
 /// run touches a real file, model, or engine.
 @MainActor
-@Suite("AppModel file import locks")
+@Suite("AppModel file import locks", Tier2Trait())
 struct AppModelFileImportLockTests {
 
     // MARK: - Lock folds

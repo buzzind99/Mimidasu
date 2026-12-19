@@ -7,7 +7,7 @@ import Testing
 /// completeness reads the engine picker leans on. Scripted engine doubles
 /// make every run deterministic; a permit gate parks runs mid-sentence.
 @MainActor
-@Suite("AppModelArchiveTranslation store-backed runs")
+@Suite("AppModelArchiveTranslation store-backed runs", Tier2Trait())
 struct AppModelArchiveTranslationStoreTests {
 
     // MARK: - Lost store writes

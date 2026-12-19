@@ -9,7 +9,7 @@ import Testing
 /// recycled index, and a lane-retried backlog row must survive a later
 /// reconnect replay.
 @MainActor
-@Suite("AppModel re-translate lane ownership")
+@Suite("AppModel re-translate lane ownership", Tier2Trait())
 struct AppModelRetranslateLaneOwnershipTests {
 
     // MARK: - Fixtures

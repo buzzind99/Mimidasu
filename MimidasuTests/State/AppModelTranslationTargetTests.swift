@@ -7,7 +7,7 @@ import Testing
 /// target stamps the queue at engine attach, carries into the rebuilt Apple
 /// config, and reaches the attached LLM engine's system prompt.
 @MainActor
-@Suite("AppModel target language")
+@Suite("AppModel target language", Tier2Trait())
 struct AppModelTranslationTargetTests {
 
     // MARK: - Fixtures

@@ -7,7 +7,7 @@ import Testing
 /// job suites, split from the main declaration at the type-body-length
 /// gate. Fixtures live in `FileImportJobFixtures`.
 @MainActor
-@Suite("FileImportJob run")
+@Suite("FileImportJob run", Tier2Trait())
 struct FileImportJobRunTests {
 
     @Test("cancel with landed sentences prompts by persisted count; keep finalizes interrupted")
@@ -423,7 +423,7 @@ struct FileImportJobRunTests {
 /// recheck, the transcribing publish, and the VAD pass. Fixtures live in
 /// `FileImportJobFixtures`.
 @MainActor
-@Suite("FileImportJob pre-start edges")
+@Suite("FileImportJob pre-start edges", Tier2Trait())
 struct FileImportJobPreStartEdgeTests {
 
     @Test("an abort latched before preflight restores the staged shell with no probe")

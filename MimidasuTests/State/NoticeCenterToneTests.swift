@@ -6,7 +6,7 @@ import Testing
 /// dismissal resets to confirm. The tone→token mapping is asserted one
 /// test per tone.
 @MainActor
-@Suite("NoticeCenter tone")
+@Suite("NoticeCenter tone", Tier2Trait())
 struct NoticeCenterToneTests {
 
     private func makeSUT() -> NoticeCenter {

@@ -2,7 +2,7 @@
 import Testing
 
 @MainActor
-@Suite("RetranslatePlanContextTests")
+@Suite("RetranslatePlanContextTests", Tier2Trait())
 struct RetranslatePlanContextTests {
     private let harness = RetranslateHarness(suite: "test.RetranslatePlanContext")
 

@@ -10,7 +10,7 @@ import Testing
 /// latches that used to live on the model now guard the start and the
 /// resume.
 @MainActor
-@Suite("AppModel phase-machine wiring")
+@Suite("AppModel phase-machine wiring", Tier2Trait())
 struct AppModelPhaseMachineWiringTests {
 
     /// A thread-safe one-shot flag: the observation callback runs outside

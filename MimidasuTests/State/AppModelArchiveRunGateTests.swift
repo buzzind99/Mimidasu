@@ -9,7 +9,7 @@ import Testing
 /// A parked resolution makes the claimed window observable; a permit-gated
 /// engine parks the walk.
 @MainActor
-@Suite("AppModel archive run gates")
+@Suite("AppModel archive run gates", Tier2Trait())
 struct AppModelArchiveRunGateTests {
 
     // MARK: - Delete

@@ -7,7 +7,7 @@ import Testing
 /// unknown, so high-fidelity lanes wait bounded for the landing and the
 /// landing re-routes (session hand-over, degrade-to-fast) or times out.
 @MainActor
-@Suite("AppModel re-translate probe deferral")
+@Suite("AppModel re-translate probe deferral", Tier2Trait())
 struct AppModelRetranslateProbeTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateProbe")

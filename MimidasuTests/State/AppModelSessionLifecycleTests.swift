@@ -11,7 +11,8 @@ import Testing
 @MainActor
 @Suite(
     "AppModel session lifecycle",
-    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil),
+    Tier2Trait()
 )
 struct AppModelSessionLifecycleTests {
 

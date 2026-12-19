@@ -11,7 +11,7 @@ import Testing
 /// failure card — the interruption branch tears down whatever the begin
 /// brought up before the phase falls back.
 @MainActor
-@Suite("AppModel session begin failures")
+@Suite("AppModel session begin failures", Tier2Trait())
 struct AppModelSessionBeginFailureTests {
 
     private func makeSUT(

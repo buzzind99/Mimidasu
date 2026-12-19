@@ -48,7 +48,7 @@ enum UnavailableLaneEngine: String, CaseIterable, Sendable {
 /// ownership vs the queue's terminal `.unavailable` clear, and the lane
 /// toasts.
 @MainActor
-@Suite("AppModel re-translate lane")
+@Suite("AppModel re-translate lane", Tier2Trait())
 struct AppModelRetranslateLaneTests {
 
     // MARK: - Fixtures
@@ -489,7 +489,7 @@ struct AppModelRetranslateLaneTests {
 
 /// Tests the awaited lane-chain idle member the bulk run's resolution uses.
 @MainActor
-@Suite("AppModel re-translate chain wait")
+@Suite("AppModel re-translate chain wait", Tier2Trait())
 struct AppModelRetranslateChainWaitTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateChainWait")

@@ -3,7 +3,7 @@ import Testing
 
 /// Tests `LivePartialState` observed partial set/clear.
 @MainActor
-@Suite("LivePartialState")
+@Suite("LivePartialState", Tier2Trait())
 struct LivePartialStateTests {
 
     // MARK: - Helpers

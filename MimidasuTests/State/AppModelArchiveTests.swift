@@ -23,7 +23,7 @@ private struct StubTapLookupResolver: TapLookupResolving {
 /// poke `phase`; the begin-driven persistence lives in
 /// `AppModelArchivePersistenceTests`.
 @MainActor
-@Suite("AppModel archive mode")
+@Suite("AppModel archive mode", Tier2Trait())
 struct AppModelArchiveTests {
 
     // MARK: - Fixtures

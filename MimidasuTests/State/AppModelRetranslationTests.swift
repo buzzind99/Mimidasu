@@ -10,7 +10,7 @@ import Testing
 /// The gating and clearing tests park a real queue retry, so the marker they
 /// observe was inserted by the same path the app runs.
 @MainActor
-@Suite("AppModel manual re-translation")
+@Suite("AppModel manual re-translation", Tier2Trait())
 struct AppModelRetranslationTests {
 
     // MARK: - Fixtures

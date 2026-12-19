@@ -9,7 +9,7 @@ import Testing
 /// gate). The gate is per-switch, not a persisted one-time acknowledgment:
 /// switching to an external provider raises it every time.
 @MainActor
-@Suite("AppModel cloud disclosure gate")
+@Suite("AppModel cloud disclosure gate", Tier2Trait())
 struct AppModelCloudDisclosureTests {
 
     // MARK: - Fixtures

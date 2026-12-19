@@ -16,7 +16,7 @@ import Testing
 /// Both entry points drive the methods with fake closures — no real store
 /// touched.
 @MainActor
-@Suite("AppModel dictionary preparation")
+@Suite("AppModel dictionary preparation", Tier2Trait())
 struct AppModelDictionaryTests {
 
     /// Stubbed launch check: the real locator hashes the dev GGUF and feeds

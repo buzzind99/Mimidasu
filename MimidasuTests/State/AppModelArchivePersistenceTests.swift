@@ -10,7 +10,8 @@ import Testing
 @MainActor
 @Suite(
     "AppModel archive persistence",
-    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil),
+    Tier2Trait()
 )
 struct AppModelArchivePersistenceTests {
 

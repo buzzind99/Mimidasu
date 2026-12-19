@@ -8,7 +8,7 @@ import Testing
 /// finalize-lost and failed-with-landed terminals, the open-unavailable
 /// card, and both quit-hook branches at shutdown.
 @MainActor
-@Suite("AppModel file import run coverage")
+@Suite("AppModel file import run coverage", Tier2Trait())
 struct AppModelFileImportRunCoverageTests {
 
     /// A staged model whose run parks after its first window persisted
@@ -334,7 +334,7 @@ struct AppModelFileImportRunCoverageTests {
 /// check, the mid-enqueue writer failure, preflight refusal notices,
 /// and a quit landing during checkout.
 @MainActor
-@Suite("FileImport job coverage")
+@Suite("FileImport job coverage", Tier2Trait())
 struct FileImportJobCoverageTests {
 
     @Test("file identity capture reads a real file and misses a gone one")

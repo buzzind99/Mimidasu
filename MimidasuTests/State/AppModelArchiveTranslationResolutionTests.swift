@@ -30,7 +30,7 @@ private final class ResolutionSignal {
 /// bodies under the lint gate. Shares the harness (seeded store, scripted
 /// engine, permit gate) with the `AppModelArchiveTranslation` suite.
 @MainActor
-@Suite("AppModelArchiveTranslationResolution")
+@Suite("AppModelArchiveTranslationResolution", Tier2Trait())
 struct ArchiveTranslationResolutionTests {
 
     @Test("a high-fidelity selection flies the armed high-fidelity session")
@@ -419,7 +419,7 @@ struct ArchiveTranslationResolutionTests {
 /// by the per-row lane, the bulk run, and the external engine factory.
 /// Split into its own suite to keep both type bodies under the lint gate.
 @MainActor
-@Suite("AppModelArchiveTranslationAdoption")
+@Suite("AppModelArchiveTranslationAdoption", Tier2Trait())
 struct ArchiveTranslationAdoptionTests {
 
     /// Marks the instant the run enters engine resolution before forwarding

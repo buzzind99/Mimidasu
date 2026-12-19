@@ -7,7 +7,7 @@ import Testing
 /// session supersedes the stale revocation card, and the engine built
 /// over the saved key reports that exact key as its captured credential.
 @MainActor
-@Suite("AppModel archive translation revoked card")
+@Suite("AppModel archive translation revoked card", Tier2Trait())
 struct ArchiveTranslationRevokedCardTests {
 
     /// One seeded model with the settings, store row, and request
@@ -487,7 +487,7 @@ extension ArchiveTranslationRevokedCardTests {
 /// that exact key, and the bulk resolution carries it through unchanged —
 /// with no test factory short-circuiting the build.
 @MainActor
-@Suite("Archive translation credential capture")
+@Suite("Archive translation credential capture", Tier1Trait())
 struct ArchiveCredentialCaptureTests {
 
     private func makeCoordinators(
@@ -505,7 +505,7 @@ struct ArchiveCredentialCaptureTests {
         return (live, retranslate)
     }
 
-    @Test("the live builder carries the exact credential it built with")
+    @Test("the live builder carries the exact credential it built with", Tier0Trait())
     func liveBuilderCarriesBuiltCredential() throws {
         let settings = isolatedTranslationSettings(suite: "test.ArchiveCredentialCapture.s1")
         try settings.saveKey("sk-live-deepl-1234", for: .deepl)
@@ -541,7 +541,7 @@ struct ArchiveCredentialCaptureTests {
 /// The bulk-start preflight against a healthy store whose reads fault: the
 /// session read surfaces as retryable rather than deleted or open-failed.
 @MainActor
-@Suite("AppModel archive translation read failure")
+@Suite("AppModel archive translation read failure", Tier2Trait())
 struct AppModelArchiveReadFailureTests {
 
     @Test("a faulted session read at bulk start posts the retryable unavailable card")

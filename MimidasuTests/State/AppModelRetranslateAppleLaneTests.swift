@@ -7,7 +7,7 @@ import Testing
 /// hooks, arming, engine-stamped delivery through each armed session, and
 /// the per-kind still-arming toasts.
 @MainActor
-@Suite("AppModel re-translate Apple lanes")
+@Suite("AppModel re-translate Apple lanes", Tier2Trait())
 struct AppModelRetranslateAppleLaneTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateAppleLane")

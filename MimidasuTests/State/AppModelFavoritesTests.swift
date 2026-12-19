@@ -8,7 +8,7 @@ import Testing
 /// add, the refusal, and the fault; the entry form only has to forward to it.
 /// The store's own matching, ordering, and cap live in `FavoritesStoreTests`.
 @MainActor
-@Suite("AppModel favorites")
+@Suite("AppModel favorites", Tier2Trait())
 struct AppModelFavoritesTests {
 
     // MARK: - Fixtures

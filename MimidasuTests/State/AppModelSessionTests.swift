@@ -19,7 +19,8 @@ import Testing
 @MainActor
 @Suite(
     "AppModel session flow",
-    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil)
+    .enabled(if: DictionaryStore.resolve() != nil && InstalledJMDict.url != nil),
+    Tier2Trait()
 )
 struct AppModelSessionTests {
 

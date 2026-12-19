@@ -11,7 +11,7 @@ import Testing
 /// synchronously. macOS 26+ with the pack installed (`Test.cancel`
 /// otherwise).
 @MainActor
-@Suite("AppModel translation pipeline")
+@Suite("AppModel translation pipeline", Tier2Trait())
 struct AppModelTranslationTests {
 
     // MARK: - Fixtures

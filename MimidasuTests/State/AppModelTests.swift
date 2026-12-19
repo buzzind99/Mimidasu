@@ -9,7 +9,7 @@ import Testing
 /// the default factories (real live capture) stay production-only here.
 /// Export delegation lives in `AppModelExportTests`.
 @MainActor
-@Suite("AppModel session control")
+@Suite("AppModel session control", Tier2Trait())
 struct AppModelTests {
 
     // MARK: - Fixtures

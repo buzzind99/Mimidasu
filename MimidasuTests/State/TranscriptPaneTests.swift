@@ -6,7 +6,7 @@ import Testing
 /// choreography, the in-place translation swap, and the archive record's
 /// open/close join over the projection's summary.
 @MainActor
-@Suite("Transcript pane")
+@Suite("Transcript pane", Tier2Trait())
 struct TranscriptPaneTests {
 
     // MARK: - Fixtures

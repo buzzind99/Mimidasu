@@ -8,7 +8,7 @@ import Testing
 /// prompt-keep failure toast, and the job-side identity/quit/classify
 /// semantics.
 @MainActor
-@Suite("AppModel file import review fixes")
+@Suite("AppModel file import review fixes", Tier2Trait())
 struct AppModelFileImportReviewFixTests {
 
     private func wavURL(in directory: TemporaryDirectory, named name: String) throws -> URL {
@@ -345,7 +345,7 @@ struct AppModelFileImportReviewFixTests {
 /// quit-over-discard, interrupted-finalize retry, the silent-window VAD
 /// skip, the post-drain finalizing readout, and the entry-time press date.
 @MainActor
-@Suite("FileImport job review fixes")
+@Suite("FileImport job review fixes", Tier2Trait())
 struct FileImportJobReviewFixTests {
 
     @Test("the press stat is captured before the probe and rechecked after checkout")

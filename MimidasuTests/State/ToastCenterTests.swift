@@ -11,7 +11,7 @@ import Testing
 /// The manual scheduler records every scheduled firing with a cancellable
 /// token; tests fire pending timers deterministically instead of sleeping.
 @MainActor
-@Suite("ToastCenter")
+@Suite("ToastCenter", Tier2Trait())
 struct ToastCenterTests {
 
     // MARK: - Fixtures

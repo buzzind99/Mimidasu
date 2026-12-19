@@ -8,7 +8,7 @@ import Testing
 /// target), the result landing back into the store, the cache-seeding skip,
 /// and the open/close epoch retirement.
 @MainActor
-@Suite("AppModel re-translate archive")
+@Suite("AppModel re-translate archive", Tier2Trait())
 struct AppModelRetranslateArchiveTests {
 
     private let harness = RetranslateHarness(suite: "test.AppModelRetranslateArchive")

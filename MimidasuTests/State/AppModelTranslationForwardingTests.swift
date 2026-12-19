@@ -10,7 +10,7 @@ import Testing
 /// the runtime snapshot — no coordinator→view observation test for it (the
 /// value-level reads live in `AppModelTranslationEngineTests`).
 @MainActor
-@Suite("AppModel translation forwarding")
+@Suite("AppModel translation forwarding", Tier2Trait())
 struct AppModelTranslationForwardingTests {
 
     private func makeModel() async -> AppModel {

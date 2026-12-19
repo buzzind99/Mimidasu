@@ -10,7 +10,7 @@ import Testing
 /// failure, and the checkout-resolved wiring. The run-gate journeys live
 /// in the sibling suite below.
 @MainActor
-@Suite("AppModel file import coverage")
+@Suite("AppModel file import coverage", Tier2Trait())
 struct AppModelFileImportCoverageTests {
 
     private func wavURL(in directory: TemporaryDirectory, named name: String, seconds: Double) throws -> URL {
@@ -396,7 +396,7 @@ struct AppModelFileImportCoverageTests {
 /// Checkout-diagnostics scoping under and around the import lock, plus the
 /// rail-cancel journeys for checkout and decoder preparation.
 @MainActor
-@Suite("AppModel file import checkout and run-state edges")
+@Suite("AppModel file import checkout and run-state edges", Tier2Trait())
 struct AppModelFileImportCheckoutEdgeTests {
 
     @Test("a checkout resolved for a different model leaves the active failure and mock state")

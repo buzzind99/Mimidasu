@@ -8,7 +8,7 @@ import Testing
 /// reads `.appleFast` provisionally until the high-fidelity probe lands, and
 /// only for the pair the probe actually measured.
 @MainActor
-@Suite("AppModel engine kind identity")
+@Suite("AppModel engine kind identity", Tier2Trait())
 struct AppModelTranslationEngineKindTests {
 
     // MARK: - Fixtures

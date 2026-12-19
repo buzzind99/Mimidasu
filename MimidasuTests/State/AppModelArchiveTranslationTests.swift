@@ -14,7 +14,7 @@ import Testing
 /// store-backed runs (lost writes, complete-language re-runs, count reads)
 /// live in the sibling suite.
 @MainActor
-@Suite("AppModelArchiveTranslation")
+@Suite("AppModelArchiveTranslation", Tier2Trait())
 struct AppModelArchiveTranslationTests {
 
     // MARK: - Progress card

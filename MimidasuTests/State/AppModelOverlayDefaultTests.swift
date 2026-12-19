@@ -5,7 +5,7 @@ import Testing
 /// The translation overlay's open-by-default setting, applied at each HUD
 /// appearance through `showHUD()`.
 @MainActor
-@Suite("AppModel overlay defaults")
+@Suite("AppModel overlay defaults", Tier2Trait())
 struct AppModelOverlayDefaultTests {
 
     // MARK: - Helpers

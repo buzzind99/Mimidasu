@@ -10,7 +10,7 @@ import Testing
 /// dispatch, staleness, effect routing, fallback promotion, and paging —
 /// belongs to `TapLookupSessionTests`; verdicts stay behind `LookupDisplay`.
 @MainActor
-@Suite("AppModel dictionary lookup")
+@Suite("AppModel dictionary lookup", Tier2Trait())
 final class AppModelLookupTests {
 
     private let fixture: JMDictFixtureDatabase.Built
