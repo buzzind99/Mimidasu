@@ -10,7 +10,7 @@ import Testing
 /// `LiveDictionaryRuntime`
 /// backs the suite (prepared dictionary, else the fetched model decompressed
 /// once into a temp file).
-@Suite("ReadingAnnotator dictionary corpus", .enabled(if: LiveDictionaryRuntime.isAvailable))
+@Suite("ReadingAnnotator dictionary corpus", .enabled(if: LiveDictionaryRuntime.isAvailable), Tier3Trait())
 struct ReadingAnnotatorLiveTests {
 
     private static let annotator = ReadingAnnotator(tokenize: { text in
@@ -479,7 +479,8 @@ private let fallbackDatabaseURL: URL? = {
 
 @Suite(
     "ReadingAnnotator JMDict fallback corpus",
-    .enabled(if: LiveDictionaryRuntime.isAvailable && fallbackDatabaseURL != nil)
+    .enabled(if: LiveDictionaryRuntime.isAvailable && fallbackDatabaseURL != nil),
+    Tier3Trait()
 )
 struct ReadingAnnotatorFallbackLiveTests {
 
@@ -511,7 +512,8 @@ struct ReadingAnnotatorFallbackLiveTests {
 /// covers whole stays whole, and surfaces still concatenate back.
 @Suite(
     "ReadingAnnotator fragmentation corpus",
-    .enabled(if: LiveDictionaryRuntime.isAvailable && fallbackDatabaseURL != nil)
+    .enabled(if: LiveDictionaryRuntime.isAvailable && fallbackDatabaseURL != nil),
+    Tier3Trait()
 )
 struct ReadingAnnotatorFragmentationLiveTests {
 

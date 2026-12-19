@@ -5,7 +5,7 @@ import Testing
 /// off a rendered segment: the furigana when the annotator aligned one, the
 /// surface when it is kana-only, and nothing at all when there is no kana to
 /// read.
-@Suite("ReadingSegment kana reading")
+@Suite("ReadingSegment kana reading", Tier2Trait())
 struct ReadingSegmentKanaReadingTests {
 
     private func segment(

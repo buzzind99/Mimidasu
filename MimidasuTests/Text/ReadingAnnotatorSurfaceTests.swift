@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Surfaces
 
-@Suite("ReadingAnnotator surfaces")
+@Suite("ReadingAnnotator surfaces", Tier2Trait())
 struct ReadingAnnotatorSurfaceTests {
 
     @Test("surfaces concatenate back to the input across mixed tokens")

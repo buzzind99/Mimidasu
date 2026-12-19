@@ -4,7 +4,7 @@ import Testing
 /// The alternate readings the letters cannot choose between: the ぢ/づ family under
 /// the じ/ず keys, the historical kana, and the loanword reading over every long-o
 /// spelling. Each is offered as a variant beside the primary reading.
-@Suite("KanaRomaji reverse alternates")
+@Suite("KanaRomaji reverse alternates", Tier2Trait())
 struct KanaRomajiReverseAlternateTests {
 
     @Test("reads the ぢ/づ family under the じ/ず keys the forward path prints")

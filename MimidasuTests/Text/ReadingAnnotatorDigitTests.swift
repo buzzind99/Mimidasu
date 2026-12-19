@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Number-table resolution
 
-@Suite("ReadingAnnotator number tables")
+@Suite("ReadingAnnotator number tables", Tier2Trait())
 struct ReadingAnnotatorDigitTests {
 
     @Test("resolves digit-table runs beyond the live corpus (1000/10000/800/300)",

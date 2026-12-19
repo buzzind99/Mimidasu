@@ -5,7 +5,7 @@ import Testing
 /// The annotator's cached reading-fallback wrapper: real readings and
 /// genuine misses cache per surface, an infrastructure throw answers nil
 /// uncached (the reading-path twin of the headword gate's memo contract).
-@Suite("ReadingAnnotator reading fallback wrapper")
+@Suite("ReadingAnnotator reading fallback wrapper", Tier2Trait())
 struct ReadingAnnotatorReadingFallbackTests {
 
     @Test("a second call for the same surface does not re-invoke the probe (misses included)")

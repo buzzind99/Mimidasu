@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Kana folding
 
-@Suite("ReadingAlignment folded kana")
+@Suite("ReadingAlignment folded kana", Tier2Trait())
 struct ReadingAlignmentFoldedKanaTests {
 
     @Test("folds katakana onto hiragana, passing the long-vowel mark through",

@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Numeral → counter fusion
 
-@Suite("ReadingAnnotator numeral fusion")
+@Suite("ReadingAnnotator numeral fusion", Tier2Trait())
 struct ReadingAnnotatorFusionTests {
 
     @Test("fuses an Arabic digit token with a geminating counter (600回 → roppyakkai)")

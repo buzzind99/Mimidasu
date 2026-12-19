@@ -7,7 +7,7 @@ import Testing
 /// the legacy corpus's romaji from its kana readings
 /// (`KanaRomaji(legacy kana reading) == legacy romaji`) for the shared
 /// counter/date/honorific corpus.
-@Suite("Kana → romaji conversion")
+@Suite("Kana → romaji conversion", Tier2Trait())
 struct KanaRomajiTests {
 
     // MARK: - Plain morae

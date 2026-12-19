@@ -10,7 +10,7 @@ import Testing
 /// consulting the table; the dataset-divergent section pins the same table
 /// on plain tokens, and the guards at the bottom pin the counters the table
 /// must leave alone.
-@Suite("ReadingAnnotator numeral overrides")
+@Suite("ReadingAnnotator numeral overrides", Tier2Trait())
 struct ReadingAnnotatorOverridesTests {
 
     // MARK: - Whole-surface overrides reached from the fusion path

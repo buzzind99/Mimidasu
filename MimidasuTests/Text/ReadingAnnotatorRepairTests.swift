@@ -6,7 +6,7 @@ import Testing
 /// Whole-reading repairs applied after the token stream: the dictionary's
 /// etymological or first-listed readings rewritten to the spoken form a
 /// transcript means.
-@Suite("ReadingAnnotator lexical reading repairs")
+@Suite("ReadingAnnotator lexical reading repairs", Tier2Trait())
 struct ReadingAnnotatorRepairTests {
 
     @Test("overrides the single token's date reading of 一日 with the duration reading")

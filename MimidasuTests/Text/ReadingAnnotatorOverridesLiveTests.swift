@@ -8,7 +8,7 @@ import Testing
 /// fusion manufactures, and the whole-surface table has to correct it.
 /// `LiveDictionaryRuntime` backs the suite (prepared dictionary, else the
 /// fetched model decompressed once into a temp file).
-@Suite("ReadingAnnotator numeral overrides corpus", .enabled(if: LiveDictionaryRuntime.isAvailable))
+@Suite("ReadingAnnotator numeral overrides corpus", .enabled(if: LiveDictionaryRuntime.isAvailable), Tier3Trait())
 struct ReadingAnnotatorOverridesLiveTests {
 
     private static let annotator = ReadingAnnotator(tokenize: { text in

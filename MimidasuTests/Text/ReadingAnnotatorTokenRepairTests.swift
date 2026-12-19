@@ -8,7 +8,7 @@ import Testing
 /// The repair's purpose: a run the tokenizer collapsed comes back as the real
 /// word boundaries it hides, each piece annotated and tappable, with nothing
 /// left for the fallback tier to guess at.
-@Suite("ReadingAnnotator collapse repair")
+@Suite("ReadingAnnotator collapse repair", Tier2Trait())
 struct ReadingAnnotatorTokenRepairTests {
 
     private static let threshold = ReadingAnnotator.fragmentLengthThreshold

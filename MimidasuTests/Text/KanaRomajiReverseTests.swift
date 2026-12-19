@@ -5,7 +5,7 @@ import Testing
 /// spellings of the sibilants, sokuon, moraic `n`, the long-vowel ambiguity
 /// that cannot be resolved from the letters alone, and the trailing-consonant
 /// promise an IME makes (`mak` → まか…まこ).
-@Suite("KanaRomaji reverse")
+@Suite("KanaRomaji reverse", Tier2Trait())
 struct KanaRomajiReverseTests {
 
     // MARK: Syllables

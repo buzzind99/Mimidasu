@@ -8,7 +8,7 @@ import Testing
 /// garble bound as one unknown token) into tappable fragments. Canned tokens
 /// plus a fake headword gate drive the annotator; every case also pins the
 /// concatenation invariant the tap path depends on.
-@Suite("ReadingAnnotator fragmentation")
+@Suite("ReadingAnnotator fragmentation", Tier2Trait())
 struct ReadingAnnotatorFragmentationTests {
 
     private func segments(
@@ -353,7 +353,7 @@ struct ReadingAnnotatorFragmentationTests {
 /// Sokuon-merged segments fragment at their original token seams when the
 /// stem is unknown, and halfwidth katakana flows through eligibility,
 /// cutting, rendering, and the gate's folding probe like fullwidth does.
-@Suite("ReadingAnnotator fragmentation seams")
+@Suite("ReadingAnnotator fragmentation seams", Tier2Trait())
 struct ReadingAnnotatorSeamFragmentationTests {
 
     private func segments(
@@ -460,7 +460,7 @@ struct ReadingAnnotatorSeamFragmentationTests {
 
 // MARK: - Headword gate memo
 
-@Suite("ReadingAnnotator headword gate memo")
+@Suite("ReadingAnnotator headword gate memo", Tier2Trait())
 struct ReadingAnnotatorHeadwordGateMemoTests {
 
     @Test("a second call for the same surface does not re-invoke the probe")

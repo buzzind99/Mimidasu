@@ -3,7 +3,8 @@ import Testing
 
 @Suite(
     "ReadingAnnotator collapse corpus sweep",
-    .enabled(if: LiveDictionaryRuntime.isAvailable)
+    .enabled(if: LiveDictionaryRuntime.isAvailable),
+    Tier3Trait()
 )
 struct ReadingAnnotatorCollapseSweepLiveTests {
 

@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Scalar kana/kanji classification
 
-@Suite("Kana classification")
+@Suite("Kana classification", Tier2Trait())
 struct KanaClassificationTests {
 
     @Test("classifies the hiragana block boundaries", arguments: [

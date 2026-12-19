@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - Surface/reading alignment
 
-@Suite("ReadingAlignment")
+@Suite("ReadingAlignment", Tier2Trait())
 struct ReadingAlignmentTests {
 
     private func runs(surface: String, reading: String) -> [ReadingAlignment.Run]? {

@@ -11,7 +11,8 @@ import Testing
 /// lives in the fragmentation suite, which also needs the JMDict gate.
 @Suite(
     "ReadingAnnotator collapse repair corpus",
-    .enabled(if: LiveDictionaryRuntime.isAvailable)
+    .enabled(if: LiveDictionaryRuntime.isAvailable),
+    Tier3Trait()
 )
 struct ReadingAnnotatorTokenRepairLiveTests {
 

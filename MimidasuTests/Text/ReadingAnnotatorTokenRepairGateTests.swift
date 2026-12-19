@@ -14,7 +14,7 @@ import Testing
 /// licence to run ahead of the fallback tier's headword gate — rests on. A wrong
 /// entry in either is invisible to the ladder tests, so they are pinned here
 /// against the code they claim to describe.
-@Suite("ReadingAnnotator collapse gate")
+@Suite("ReadingAnnotator collapse gate", Tier2Trait())
 struct ReadingAnnotatorTokenRepairGateTests {
 
     /// The ladder's numbers, pinned literally. Tautological on its own — it

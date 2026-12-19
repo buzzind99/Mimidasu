@@ -109,7 +109,7 @@ private func sokuonLossSentenceDecodes() -> [String: [DictionaryToken]?] {
 /// aside and re-decoding the rest whole recovers the real segmentation; left to
 /// the fallback tier the same run is cut at a fixed width and every boundary in
 /// it is wrong.
-@Suite("ReadingAnnotator unstartable-opening peel")
+@Suite("ReadingAnnotator unstartable-opening peel", Tier2Trait())
 struct ReadingAnnotatorPeelTests {
 
     private static let threshold = ReadingAnnotator.fragmentLengthThreshold

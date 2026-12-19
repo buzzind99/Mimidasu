@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - Guards and caching
 
-@Suite("ReadingAnnotator input guards")
+@Suite("ReadingAnnotator input guards", Tier2Trait())
 struct ReadingAnnotatorGuardTests {
 
     @Test("returns nil for empty and whitespace-only input", arguments: ["", "   ", "\n\t "], [true, false])
@@ -152,7 +152,7 @@ struct ReadingAnnotatorGuardTests {
 
 // MARK: - Annotations
 
-@Suite("ReadingAnnotator annotations")
+@Suite("ReadingAnnotator annotations", Tier2Trait())
 struct ReadingAnnotatorAnnotationTests {
 
     @Test("omits furigana for kana-only surfaces even when a reading exists")
@@ -452,7 +452,7 @@ struct ReadingAnnotatorAnnotationTests {
 
 // MARK: - Lemma carry-through
 
-@Suite("ReadingAnnotator lemma carry-through")
+@Suite("ReadingAnnotator lemma carry-through", Tier2Trait())
 struct ReadingAnnotatorLemmaTests {
 
     @Test("carries the token's base form and part of speech onto the segment")
@@ -533,7 +533,7 @@ struct ReadingAnnotatorLemmaTests {
 
 /// Kanji surfaces the tokenizer lexicon can't read (IPADIC has no standalone
 /// entry for 圧, 灼, …) consult the injected fallback.
-@Suite("ReadingAnnotator JMDict reading fallback")
+@Suite("ReadingAnnotator JMDict reading fallback", Tier2Trait())
 struct ReadingAnnotatorFallbackTests {
 
     @Test("annotates an entry-less kanji token with the fallback reading")
@@ -609,7 +609,7 @@ struct ReadingAnnotatorFallbackTests {
 
 // MARK: - Fallback reading cache
 
-@Suite("ReadingAnnotator fallback cache")
+@Suite("ReadingAnnotator fallback cache", Tier2Trait())
 struct ReadingAnnotatorFallbackCacheTests {
 
     @Test("reports an untouched surface as not cached")

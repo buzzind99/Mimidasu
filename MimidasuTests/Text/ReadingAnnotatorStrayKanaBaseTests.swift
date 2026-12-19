@@ -8,7 +8,7 @@ import Testing
 /// lemma candidate — an unrelated 散る/句 card for ASR garble — and into the
 /// favorites lemma match. A single kana scalar is never an inflected form, so
 /// its base only survives when it restates the surface.
-@Suite("ReadingAnnotator stray-kana base trust")
+@Suite("ReadingAnnotator stray-kana base trust", Tier2Trait())
 struct ReadingAnnotatorStrayKanaBaseTests {
 
     @Test("a stray single-kana token loses the lexicon's bogus verb base",
