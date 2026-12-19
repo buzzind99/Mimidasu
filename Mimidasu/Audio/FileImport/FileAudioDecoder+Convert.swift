@@ -67,6 +67,7 @@ extension FileAudioDecoder {
         }
         reader.add(output)
         guard reader.startReading() else {
+            reader.cancelReading()
             throw FileDecodeError.readerFailed(
                 "reader failed to start: "
                     + (reader.error?.localizedDescription ?? "unknown failure")
@@ -130,11 +131,22 @@ extension FileAudioDecoder {
         switch route {
         case .asset:
             guard let buffer = try nextReaderBuffer() else { return [] }
-            let extracted = try Self.monoSamples(from: buffer)
-            return try resampledMono(extracted.samples, sourceRate: extracted.sourceRate)
+            do {
+                let extracted = try Self.monoSamples(from: buffer)
+                return try resampledMono(extracted.samples, sourceRate: extracted.sourceRate)
+            } catch {
+                reader?.cancelReading()
+                throw error
+            }
         case .audioFile:
-            guard let extracted = try nextAudioFileMono() else { return [] }
-            return try resampledMono(extracted.samples, sourceRate: extracted.sourceRate)
+            do {
+                guard let extracted = try nextAudioFileMono() else { return [] }
+                return try resampledMono(extracted.samples, sourceRate: extracted.sourceRate)
+            } catch {
+                audioFile?.close()
+                audioFile = nil
+                throw error
+            }
         }
     }
 
@@ -149,9 +161,14 @@ extension FileAudioDecoder {
         if let buffer = output.copyNextSampleBuffer() {
             return buffer
         }
-        if reader.status == .failed {
+        let status = reader.status
+        if status == .failed || status == .cancelled {
+            reader.cancelReading()
+            let fallback = status == .cancelled
+                ? "reader was cancelled"
+                : "unknown reader failure"
             throw FileDecodeError.readerFailed(
-                reader.error?.localizedDescription ?? "unknown reader failure"
+                reader.error?.localizedDescription ?? fallback
             )
         }
         sourceEnded = true

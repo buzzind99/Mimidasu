@@ -93,6 +93,29 @@ public actor FileAudioDecoder {
         }
     }
 
+    /// Stops any in-flight reader read, closes the audio file, releases
+    /// every framework object and buffered sample, and reports the
+    /// stream as ended. Idempotent: repeated calls are harmless, and
+    /// `nextChunk` returns `nil` from then on without handing out more
+    /// samples.
+    public func cancel() async {
+        reader?.cancelReading()
+        asset = nil
+        reader = nil
+        readerOutput = nil
+        pendingSampleBuffer = nil
+        audioFile?.close()
+        audioFile = nil
+        audioFileReadBuffer = nil
+        converter = nil
+        converterInputBuffer = nil
+        converterOutputBuffer = nil
+        converterInputFormat = nil
+        pendingSamples.removeAll()
+        sourceEnded = true
+        converterEnded = true
+    }
+
     /// Hands out the next chunk of at most `maxSamples` samples, or
     /// `nil` once the stream is exhausted and every converted sample
     /// has been delivered. An empty chunk is never returned. Leftover

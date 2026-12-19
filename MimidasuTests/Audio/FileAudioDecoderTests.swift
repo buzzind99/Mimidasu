@@ -118,7 +118,7 @@ struct FileAudioDecoderTests {
         let directory = try fileImportTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("stereo48.wav")
-        try writeStereo48kConstantWAV(url: url)
+        try writeStereo48kMarkerWAV(url: url)
 
         let outcome = await FileProbe.probe(url: url, securityScoped: false)
         guard case let .ready(probeResult, _) = outcome else {
@@ -131,22 +131,73 @@ struct FileAudioDecoderTests {
         )
         let collected = try await drainDecoder(decoder, maxSamples: 1600)
 
-        // Half a second at 48 kHz downmixed and resampled to 16 kHz:
-        // roughly 8000 mono samples once the converter flush lands.
-        #expect(abs(collected.count - 8000) <= 160)
+        // 24000 frames at 48 kHz downmix to a 0.4 mono level and
+        // resample to exactly 8000 samples at 16 kHz once the converter
+        // flush tail lands; dropping even a few tail frames changes
+        // the total.
+        #expect(collected.count == 8000)
         #expect(collected.allSatisfy { sample in sample.isFinite })
-        let mean = collected.reduce(Float(0)) { partial, sample in partial + sample }
-            / Float(max(collected.count, 1))
-        // Left 0.6 and right 0.2 average to a 0.4 mono level.
-        #expect(abs(mean - 0.4) < 0.05, "mono mean \(mean) should sit near 0.4")
-        // The flush tail carries the same level: lost or duplicated
-        // tail samples would pull this segment away from 0.4.
+        // Left 0.6 and right 0.2 average to a 0.4 mono level over the
+        // active first 0.4 s.
+        let active = collected.prefix(5000)
+        let activeMean = active.reduce(Float(0)) { partial, sample in partial + sample }
+            / Float(active.count)
+        #expect(
+            abs(activeMean - 0.4) < 0.02,
+            "active mono mean \(activeMean) should sit near 0.4"
+        )
+        // The last 0.1 s is silence: an end marker that must stay quiet
+        // through the resampled flush tail.
         let tail = collected.suffix(800)
         let tailMean = tail.reduce(Float(0)) { partial, sample in partial + sample }
-            / Float(max(tail.count, 1))
+            / Float(tail.count)
         #expect(
-            abs(tailMean - 0.4) < 0.05,
-            "tail mean \(tailMean) should sit near 0.4"
+            abs(tailMean) < 0.02,
+            "tail mean \(tailMean) should sit near 0"
+        )
+        #expect(await decoder.totalSamplesDecoded == collected.count)
+    }
+
+    @Test("the asset route decodes a non-16 kHz stereo WAV")
+    func stereo48kAssetRouteDecodes() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("stereo48-asset.wav")
+        try writeStereo48kMarkerWAV(url: url)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+        guard case let .ready(probeResult, route) = outcome else {
+            #expect(Bool(false), "expected ready, got \(outcome)")
+            return
+        }
+        guard case let .asset(trackIndex) = route else {
+            #expect(Bool(false), "expected the asset route for WAV, got \(route)")
+            return
+        }
+
+        let decoder = try await FileAudioDecoder(
+            url: url, probe: probeResult, route: .asset(trackIndex: trackIndex)
+        )
+        let collected = try await drainDecoder(decoder, maxSamples: 1600)
+
+        // The reader converts the 48 kHz stereo source to 16 kHz mono;
+        // the half-second length survives and the end marker stays
+        // silent after resampling.
+        #expect(abs(collected.count - 8000) <= 320)
+        #expect(collected.allSatisfy { sample in sample.isFinite })
+        let active = collected.prefix(4000)
+        let activeMean = active.reduce(Float(0)) { partial, sample in partial + sample }
+            / Float(active.count)
+        #expect(
+            abs(activeMean) > 0.2,
+            "active mean \(activeMean) should carry the stereo mix"
+        )
+        let tail = collected.suffix(800)
+        let tailMean = tail.reduce(Float(0)) { partial, sample in partial + sample }
+            / Float(tail.count)
+        #expect(
+            abs(tailMean) < 0.02,
+            "tail mean \(tailMean) should sit near 0"
         )
         #expect(await decoder.totalSamplesDecoded == collected.count)
     }
@@ -185,9 +236,11 @@ struct FileAudioDecoderTests {
         file.close()
     }
 
-    /// Writes a half-second 48 kHz stereo float32 WAV with constant
-    /// left and right levels through the audio-file writer.
-    private func writeStereo48kConstantWAV(url: URL) throws {
+    /// Writes a half-second 48 kHz stereo float32 WAV through the
+    /// audio-file writer: the first 0.4 s carries left 0.6 and right
+    /// 0.2 (a 0.4 mono average), and the final 0.1 s is silence as an
+    /// end marker.
+    private func writeStereo48kMarkerWAV(url: URL) throws {
         guard let format = AVAudioFormat(
             standardFormatWithSampleRate: 48000, channels: 2
         ) else {
@@ -213,8 +266,9 @@ struct FileAudioDecoderTests {
         }
         buffer.frameLength = 24000
         for frame in 0 ..< 24000 {
-            left[frame] = 0.6
-            right[frame] = 0.2
+            let active = frame < 19200
+            left[frame] = active ? 0.6 : 0.0
+            right[frame] = active ? 0.2 : 0.0
         }
         try file.write(from: buffer)
         file.close()
@@ -231,5 +285,73 @@ struct FileAudioDecoderTests {
             collected.append(contentsOf: chunk)
         }
         return collected
+    }
+}
+
+/// Decoder teardown: an explicit cancel ends the stream immediately on
+/// both routes, is idempotent, and hands out no further samples.
+@Suite("FileAudioDecoderTeardown")
+struct FileAudioDecoderTeardownTests {
+
+    @Test("cancelling mid-stream stops further chunks on both routes and is idempotent")
+    func cancelStopsFurtherChunks() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("tone.wav")
+        try writeFileImportWAV(url: url, seconds: 0.5, tone: true)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+        guard case let .ready(probeResult, probedRoute) = outcome else {
+            #expect(Bool(false), "expected ready, got \(outcome)")
+            return
+        }
+        var routes: [FileRoute] = [.audioFile]
+        if case let .asset(trackIndex) = probedRoute {
+            routes.insert(.asset(trackIndex: trackIndex), at: 0)
+        }
+
+        for route in routes {
+            let decoder = try await FileAudioDecoder(
+                url: url, probe: probeResult, route: route
+            )
+            guard let first = try await decoder.nextChunk(maxSamples: 1600) else {
+                #expect(Bool(false), "expected a first chunk on \(route)")
+                continue
+            }
+            #expect(!first.isEmpty)
+            let handedOut = await decoder.totalSamplesDecoded
+            #expect(handedOut == first.count)
+
+            await decoder.cancel()
+            await decoder.cancel()
+
+            let afterCancel = try await decoder.nextChunk(maxSamples: 1600)
+            #expect(afterCancel == nil)
+            #expect(await decoder.totalSamplesDecoded == handedOut)
+        }
+    }
+
+    @Test("cancelling before any pull leaves the decoder empty and ended")
+    func cancelBeforeAnyPull() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("tone.wav")
+        try writeFileImportWAV(url: url, seconds: 0.5, tone: true)
+
+        let outcome = await FileProbe.probe(url: url, securityScoped: false)
+        guard case let .ready(probeResult, _) = outcome else {
+            #expect(Bool(false), "expected ready, got \(outcome)")
+            return
+        }
+        let decoder = try await FileAudioDecoder(
+            url: url, probe: probeResult, route: .audioFile
+        )
+
+        await decoder.cancel()
+        await decoder.cancel()
+
+        let afterCancel = try await decoder.nextChunk(maxSamples: 1600)
+        #expect(afterCancel == nil)
+        #expect(await decoder.totalSamplesDecoded == 0)
     }
 }
