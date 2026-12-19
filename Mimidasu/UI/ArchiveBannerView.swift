@@ -21,9 +21,12 @@ struct ArchiveBannerView: View {
     /// The pane's text scale: the banner's type and glyphs multiply by it.
     @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
-    /// The rename button's help and its VoiceOver label — one string, so
-    /// the two cannot drift.
-    private static let renameHelp = "Rename this session"
+    /// The rename button's help and its VoiceOver label for one summary —
+    /// one string, so the two cannot drift. An imported file's banner
+    /// names the transcript it renames.
+    private func renameHelp(_ summary: ArchivedSessionSummary) -> String {
+        summary.isFileImport ? "Rename transcript" : "Rename this session"
+    }
 
     var body: some View {
         if let archive = model.pane.openArchive {
@@ -67,8 +70,16 @@ struct ArchiveBannerView: View {
     /// tier. The date moved out of the title so an unnamed session can show
     /// its first sentence as the title.
     private func kicker(_ summary: ArchivedSessionSummary) -> String {
-        let tier = summary.saved ? "SAVED" : "RECENT"
+        let tier = summary.isFileImport ? "AUDIO" : (summary.saved ? "SAVED" : "RECENT")
         return "\(ArchivedSessionSummary.dateTimeText(summary.startedAt)) · \(tier)"
+    }
+
+    /// Whether the opened banner wears the interrupted pill: imported
+    /// audio records only — a live session's banner is unchanged.
+    static func showsInterruptedPill(
+        status: ArchiveStatus, isFileImport: Bool
+    ) -> Bool {
+        status == .interrupted && isFileImport
     }
 
     private func titleRow(_ summary: ArchivedSessionSummary) -> some View {
@@ -79,6 +90,11 @@ struct ArchiveBannerView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .layoutPriority(1)
+            if Self.showsInterruptedPill(
+                status: summary.status, isFileImport: summary.isFileImport
+            ) {
+                interruptedPill
+            }
             Button {
                 renameState.requestRename(summary)
             } label: {
@@ -91,9 +107,23 @@ struct ArchiveBannerView: View {
             .buttonStyle(.plain)
             .hoverHighlight(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .pointerStyle(.link)
-            .help(Self.renameHelp)
-            .accessibilityLabel(Self.renameHelp)
+            .help(renameHelp(summary))
+            .accessibilityLabel(renameHelp(summary))
         }
+    }
+
+    /// The interrupted pill beside an imported record's title, in the
+    /// archive row badge's styling at the banner's text scale.
+    private var interruptedPill: some View {
+        Text("INTERRUPTED")
+            .font(.system(size: 8.5 * uiScale.factor, weight: .heavy))
+            .tracking(0.6)
+            .foregroundStyle(Theme.dotYellow)
+            .lineLimit(1)
+            .padding(.horizontal, 8 * uiScale.factor)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Theme.dotYellow.opacity(0.12)))
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private func statsRow(_ archive: ArchivedSession) -> some View {
@@ -103,6 +133,15 @@ struct ArchiveBannerView: View {
             stat("SENTENCES", archive.summary.sentenceCount.formatted())
             statDivider
             stat("CHARACTERS", archive.characterCount.formatted())
+            if archive.summary.isFileImport,
+               let source = FileImportUICopy.sourceText(
+                   ext: archive.summary.sourceExt,
+                   fileSizeBytes: archive.summary.fileSizeBytes
+               )
+            {
+                statDivider
+                stat("SOURCE", source)
+            }
         }
     }
 
@@ -146,8 +185,10 @@ struct ArchiveBannerView: View {
             languageSegment(archive, count: viewingCount, busy: busy)
             toolbarDivider
             translateSegment(archive)
-            toolbarDivider
-            saveSegment(archive.summary)
+            if !archive.summary.isFileImport {
+                toolbarDivider
+                saveSegment(archive.summary)
+            }
         }
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)

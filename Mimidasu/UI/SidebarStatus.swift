@@ -25,7 +25,8 @@ struct SidebarStatus: Equatable {
     let showsCloseArchive: Bool
 
     static func map(
-        phase: SessionPhase, isCheckingModel: Bool, archiveOpen: Bool = false
+        phase: SessionPhase, isCheckingModel: Bool, archiveOpen: Bool = false,
+        importLocked: Bool = false
     ) -> SidebarStatus {
         let isLive = SessionPhaseMachine.isLive(phase)
         let title = switch phase {
@@ -50,7 +51,8 @@ struct SidebarStatus: Equatable {
             sessionTitle: title,
             sessionIcon: isLive ? "stop.fill" : "play.fill",
             isSessionDisabled: phase == .starting || phase == .stopping
-                || (isCheckingModel && !isLive),
+                || (isCheckingModel && !isLive)
+                || (importLocked && !isLive),
             asrDot: dot,
             showsPauseButton: phase == .running || phase == .paused,
             showsCloseArchive: archiveOpen && !isLive

@@ -35,9 +35,18 @@ struct OnboardingModelRow: View {
             resolvedURL: resolvedURL,
             downloader: downloader,
             isSelected: isPicked,
-            // Picking the download target is always allowed here.
+            // Picking the download target is always allowed here — which
+            // is why this cannot route through `AppModel.selectModel`:
+            // its availability guard would refuse the not-yet-downloaded
+            // pick that is onboarding's whole point. Its other two gates
+            // (live phase, import lock) are mirrored here instead.
             selectionDisabled: false,
-            onSelect: { model.asrModelSettings.select(choice) },
+            onSelect: {
+                guard !model.importLockActive,
+                      !SessionPhaseMachine.isLiveOrStopping(model.phase)
+                else { return }
+                model.asrModelSettings.select(choice)
+            },
             showsSelectionBadge: Self.showsSelectionBadge,
             showsDownloadControls: showsDownloadControls,
             statusOnlyWhenSelected: Self.statusOnlyWhenSelected,

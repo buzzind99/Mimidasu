@@ -51,8 +51,10 @@ struct SidebarView: View {
             Spacer()
 
             // Archive mode hides the SESSION card: the archived stats live
-            // in the transcript pane's banner instead.
-            if model.pane.openSessionID == nil {
+            // in the transcript pane's banner instead. An import hides it
+            // too: there is no live session behind its numbers while one
+            // is staged or running.
+            if model.pane.openSessionID == nil, model.importStaging == nil {
                 SidebarSessionCard(model: model)
                     .padding(.bottom, 14)
             }
@@ -117,13 +119,29 @@ struct SidebarView: View {
     private var status: SidebarStatus {
         SidebarStatus.map(
             phase: model.phase, isCheckingModel: model.isCheckingModel,
-            archiveOpen: model.pane.openSessionID != nil
+            archiveOpen: model.pane.openSessionID != nil,
+            importLocked: model.importLockActive
         )
     }
 
     /// The capsule plus its round companions: the pause/resume toggle while a
     /// session is live, the close (x) while an archived session is open.
     private var sessionRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            capsuleRow
+            if model.importLockActive, !status.isLiveSession {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 8))
+                    Text(FileImportUICopy.importLockReason)
+                        .font(.system(size: 10))
+                }
+                .foregroundStyle(Theme.secondaryText)
+            }
+        }
+    }
+
+    private var capsuleRow: some View {
         HStack(spacing: 8) {
             sessionButton
             if status.showsPauseButton {
@@ -165,6 +183,10 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .disabled(status.isSessionDisabled)
+        .accessibilityHint(
+            model.importLockActive && !status.isLiveSession
+                ? FileImportUICopy.importLockReason : ""
+        )
     }
 
     /// Round companion chrome (pause/resume, close archive): card fill with a
@@ -338,7 +360,7 @@ extension SidebarView {
             KickerLabel("ENGINES")
 
             engineRow(
-                title: "ASR · \(model.asrModelSettings.selected.displayName)",
+                title: "ASR · \(asrTitleName)",
                 detail: asrDetail, detailColor: asrDetailColor, dotColor: dotColor(status.asrDot)
             )
             .help(asrDetailHelp)
@@ -352,7 +374,20 @@ extension SidebarView {
         .cardSurface()
     }
 
+    /// While an import is staged or running, the ENGINES card summarizes
+    /// the import's picks instead of the Settings selection, so the card
+    /// never contradicts the staging panel.
+    private var asrTitleName: String {
+        if let staging = model.importStaging {
+            return staging.picks.modelChoice.displayName
+        }
+        return model.asrModelSettings.selected.displayName
+    }
+
     private var asrDetail: String {
+        if let staging = model.importStaging {
+            return staging.picks.modelChoice.modelName
+        }
         if let failure = model.asrEngineFailure {
             // A mock substitute must read as one: its transcripts are not the
             // native engine's output.
@@ -374,6 +409,9 @@ extension SidebarView {
     /// text) behind the row's short label; a mock substitute also names the
     /// placeholder text it produces.
     private var asrDetailHelp: String {
+        if let staging = model.importStaging {
+            return "CrispASR · \(staging.picks.modelChoice.modelName)"
+        }
         if let failure = model.asrEngineFailure {
             let reason = failure.errorDescription ?? failure.localizedDescription
             return model.engineIsMock
@@ -406,7 +444,10 @@ extension SidebarView {
     /// the picker — a mid-session selection change must not relabel an
     /// engine the queue isn't using.
     private var translationEngineName: String {
-        SidebarStatus.translationEngineName(
+        if let staging = model.importStaging {
+            return FileImportUICopy.providerName(staging.picks.provider)
+        }
+        return SidebarStatus.translationEngineName(
             activeEngine: runtime.engine,
             externalProvider: runtime.externalProvider,
             selectedProvider: model.translationSettings.selectedProvider,
@@ -415,7 +456,10 @@ extension SidebarView {
     }
 
     private var translationDetail: String {
-        SidebarStatus.translationDetail(
+        if let staging = model.importStaging {
+            return FileImportUICopy.isExternal(staging.picks.provider) ? "External" : "On-device"
+        }
+        return SidebarStatus.translationDetail(
             status: model.translationSession.translationStatus,
             activeEngine: runtime.engine,
             fallbackActive: translationFallbackLatched

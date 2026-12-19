@@ -9,7 +9,8 @@ enum ArchiveWindow {
     static let sceneID = "archive"
 }
 
-/// The archive window: the stored sessions split Recent/Saved, newest first.
+/// The archive window: the stored sessions split Recent/Saved, newest first,
+/// with imported files under their own AUDIO section.
 /// Rows are browsable and manageable at any time; only opening a transcript
 /// waits for a non-live phase (the inline hint). The projection's typed
 /// availability drives the unavailable state — the window still opens and
@@ -78,6 +79,7 @@ struct ArchiveWindowView: View {
             HStack(spacing: 16) {
                 countBlock("RECENT", value: recentCount, limit: ArchiveStore.recentCap)
                 countBlock("SAVED", value: savedSessions.count, limit: nil)
+                countBlock("AUDIO", value: audioSessions.count, limit: nil)
             }
         }
         .padding(.top, 18)
@@ -112,13 +114,22 @@ struct ArchiveWindowView: View {
         .accessibilityLabel(accessibilityText)
     }
 
+    /// The open-refusal hint's text: while an import holds the lock the
+    /// refusal is the import's, not a live session's — the wording says
+    /// so instead of naming a session that is not running.
+    static func openRefusalHintText(importLocked: Bool) -> String {
+        importLocked
+            ? FileImportUICopy.importLockReason
+            : "**Live session in progress** — stop the session to open transcripts."
+    }
+
     private var liveHint: some View {
         HStack(alignment: .top, spacing: 9) {
             Circle()
                 .fill(Theme.dotYellow)
                 .frame(width: 7, height: 7)
                 .padding(.top, 4)
-            Text("**Live session in progress** — stop the session to open transcripts.")
+            Text(Self.openRefusalHintText(importLocked: model.importLockActive))
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.secondaryText)
         }
@@ -135,17 +146,17 @@ struct ArchiveWindowView: View {
 
     // MARK: - Body
 
+    /// The header's RECENT count and the RECENT section's rows share this
+    /// one derivation, so the two can never disagree.
     private var recentCount: Int {
-        model.archiveProjection.summaries.reduce(0) { count, summary in
-            count + (summary.saved ? 0 : 1)
-        }
+        recents.count
     }
 
     @ViewBuilder
     private var content: some View {
         if !model.archiveProjection.isAvailable {
             unavailableState
-        } else if model.archiveProjection.summaries.isEmpty {
+        } else if recents.isEmpty, savedSessions.isEmpty, audioSessions.isEmpty {
             emptyState
         } else {
             sessionList
@@ -206,20 +217,43 @@ struct ArchiveWindowView: View {
                         sectionHeader("SAVED", count: savedSessions.count)
                     }
                 }
+                if !audioSessions.isEmpty {
+                    Section {
+                        ForEach(audioSessions) { summary in
+                            row(summary)
+                                .padding(.horizontal, 20)
+                        }
+                    } header: {
+                        sectionHeader(
+                            "AUDIO", count: audioSessions.count,
+                            subtitle: "Kept until you delete them"
+                        )
+                    }
+                }
             }
             .padding(.bottom, 18)
         }
     }
 
+    /// Live recents only: file imports live in the AUDIO section, whatever
+    /// their saved flag.
     private var recents: [ArchivedSessionSummary] {
-        model.archiveProjection.summaries.filter { summary in !summary.saved }
+        model.archiveProjection.summaries.filter { summary in
+            !summary.saved && !summary.isFileImport
+        }
     }
 
     private var savedSessions: [ArchivedSessionSummary] {
-        model.archiveProjection.summaries.filter { summary in summary.saved }
+        model.archiveProjection.summaries.filter { summary in
+            summary.saved && !summary.isFileImport
+        }
     }
 
-    private func sectionHeader(_ title: String, count: Int) -> some View {
+    private var audioSessions: [ArchivedSessionSummary] {
+        model.archiveProjection.summaries.filter { summary in summary.isFileImport }
+    }
+
+    private func sectionHeader(_ title: String, count: Int, subtitle: String? = nil) -> some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 12.5, weight: .heavy))
@@ -231,6 +265,11 @@ struct ArchiveWindowView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .overlay(Capsule().stroke(Theme.dividerStrong, lineWidth: 1))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.secondaryText)
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)

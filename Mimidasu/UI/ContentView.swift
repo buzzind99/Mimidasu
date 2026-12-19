@@ -229,6 +229,11 @@ struct ContentView: View {
     /// translation never refuses outright — it asks first; otherwise start
     /// is direct.
     private func requestStart() {
+        // An active import holds the pane: no start, not even the
+        // close-and-start question.
+        if model.importLockActive {
+            return
+        }
         if model.pane.openArchive != nil || model.archiveTranslationRunning {
             pendingArchiveStart = true
         } else {
@@ -271,22 +276,31 @@ struct ContentView: View {
     /// stack nor the notice pill covers the banner's trailing controls in
     /// archive mode.
     private var transcriptArea: some View {
-        VStack(spacing: 0) {
-            TranscriptView(
-                model: model,
-                onFavoriteRemovalRequest: requestFavoriteRemoval
-            )
-            // Archive mode: the live strip hides entirely (nothing is
-            // live; the banner carries the archived stats) and its
-            // strip-anchored popover has no anchor to mount on.
-            if model.pane.openSessionID == nil {
-                LiveStripLookupHost(
-                    model: model,
-                    live: live,
-                    onFavoriteRemovalRequest: requestFavoriteRemoval
-                )
+        Group {
+            if let staging = model.importStaging {
+                // Staged or running import: the import surface replaces
+                // the transcript and the live strip outright.
+                FileImportSurfaceView(model: model, staging: staging)
+            } else {
+                VStack(spacing: 0) {
+                    TranscriptView(
+                        model: model,
+                        onFavoriteRemovalRequest: requestFavoriteRemoval
+                    )
+                    // Archive mode: the live strip hides entirely (nothing is
+                    // live; the banner carries the archived stats) and its
+                    // strip-anchored popover has no anchor to mount on.
+                    if model.pane.openSessionID == nil {
+                        LiveStripLookupHost(
+                            model: model,
+                            live: live,
+                            onFavoriteRemovalRequest: requestFavoriteRemoval
+                        )
+                    }
+                }
             }
         }
+        .fileImportPrompts(model)
         // Toast stack and the reference openers share one top-trailing
         // column (see `TranscriptOverlayColumn`); it is a leaf so its
         // toast observation stays local.

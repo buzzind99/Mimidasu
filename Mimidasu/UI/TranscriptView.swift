@@ -48,6 +48,8 @@ struct TranscriptView: View {
         topAnchorID: TranscriptView.topAnchorID,
         bottomAnchorID: TranscriptView.bottomAnchorID
     )
+    /// Whether a file drag is over the empty pane's drop area.
+    @State private var isEmptyDropTargeted = false
 
     static let bottomAnchorID = "transcript-bottom-anchor"
     static let topAnchorID = "transcript-top-anchor"
@@ -251,16 +253,52 @@ struct TranscriptView: View {
         )
     }
 
+    /// The empty pane: the live-session invitation, then the one import
+    /// entry — a divider and the drop tile. The tile and the pane-wide
+    /// drop target exist only here: no open archive record, no staged
+    /// import. The first dropped file stages.
     private var emptyState: some View {
-        VStack(spacing: 8) {
+        let showsTile = model.pane.openArchive == nil && model.importStaging == nil
+        return VStack(spacing: 8) {
             Text("No transcript yet")
                 .font(ScaledFont.title3(uiScale.factor))
                 .foregroundStyle(Theme.secondaryText)
-            Text("Play any Japanese audio on your Mac (e.g. a livestream in your browser) and press Start session.")
+            Text("Press Start session to transcribe Japanese audio playing on this Mac.")
                 .font(ScaledFont.callout(uiScale.factor))
                 .foregroundStyle(Theme.secondaryText.opacity(0.7))
+                .multilineTextAlignment(.center)
+            if showsTile {
+                HStack(spacing: 12) {
+                    Rectangle().fill(Theme.divider).frame(height: 1)
+                    Text("OR")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.2)
+                        .foregroundStyle(Theme.secondaryText)
+                    Rectangle().fill(Theme.divider).frame(height: 1)
+                }
+                .frame(width: 340)
+                .padding(.top, 14)
+                FileImportDropTile(
+                    title: "Transcribe an audio file",
+                    detail: FileImportUICopy.dropTileDetail
+                ) { url in
+                    model.stageImportedFile(url: url, securityScoped: true)
+                }
+                .frame(width: 340)
+                .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
         .padding(.top, 80)
+        .padding(.bottom, 24)
+        .background(isEmptyDropTargeted && showsTile ? Theme.accentPink.opacity(0.06) : .clear)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard showsTile, let first = urls.first else { return false }
+            model.stageImportedFile(url: first, securityScoped: true)
+            return true
+        } isTargeted: { targeted in
+            isEmptyDropTargeted = targeted
+        }
     }
 }

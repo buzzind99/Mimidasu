@@ -34,7 +34,7 @@ struct ArchiveSessionRow: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Text(summary.rowMetaLine)
+                Text(metaLine)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.secondaryText)
                     .padding(.top, 1)
@@ -57,6 +57,15 @@ struct ArchiveSessionRow: View {
                 translationPickerPresented(count.lang).wrappedValue = false
             }
         }
+    }
+
+    /// The meta line: the shared summary line, with the source extension
+    /// and size appended for an imported file.
+    private var metaLine: String {
+        summary.rowMetaLine + (summary.isFileImport
+            ? FileImportUICopy.metaSuffix(
+                ext: summary.sourceExt, fileSizeBytes: summary.fileSizeBytes
+            ) : "")
     }
 
     // MARK: - Title and date
@@ -173,7 +182,7 @@ struct ArchiveSessionRow: View {
                 action: onDelete
             )
             actionButton("square.and.pencil", help: "Rename", action: onRename)
-            if !summary.saved {
+            if !summary.saved, !summary.isFileImport {
                 ArchiveActionButton(help: ArchiveSaveGlyph.saveHelp, action: onSave) {
                     ArchiveSaveGlyph(size: 12)
                 }

@@ -12,6 +12,7 @@ struct HUDView: View {
     var model: AppModel
     var live: LivePartialState
     @ObservedObject var panel: HUDPanel
+    @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
 
     /// Set on offscreen measurement copies: fixes the layout width so the
     /// measured ideal height reflects text wrapped at the real HUD width.
@@ -27,13 +28,28 @@ struct HUDView: View {
 
     private var hudContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HUDLiveSection(model: model, live: live)
-                .padding(.bottom, 8)
-            Rectangle()
-                .fill(.white.opacity(0.14))
-                .frame(height: 1)
-                .padding(.bottom, 8)
-            HUDCompletedSection(model: model)
+            // While a file import runs, the HUD summarizes its progress
+            // rail instead of the live-session surfaces: no partial is
+            // being captured and no sentence is landing on the pane.
+            if let staging = model.importStaging,
+               let summary = FileImportUICopy.hudSummary(
+                   jobState: staging.jobState, progress: staging.progress
+               )
+            {
+                Text(summary)
+                    .font(.system(size: 13 * uiScale.factor))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
+            } else {
+                HUDLiveSection(model: model, live: live)
+                    .padding(.bottom, 8)
+                Rectangle()
+                    .fill(.white.opacity(0.14))
+                    .frame(height: 1)
+                    .padding(.bottom, 8)
+                HUDCompletedSection(model: model)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

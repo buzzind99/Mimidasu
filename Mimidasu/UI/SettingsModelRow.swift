@@ -30,7 +30,9 @@ struct SettingsModelRow: View {
     /// exists (including a lost source and a stop in flight) the warm engine
     /// belongs to it and must not be replaced.
     var selectionDisabled: Bool {
-        resolvedURL == nil || SessionPhaseMachine.isLiveOrStopping(model.phase)
+        resolvedURL == nil
+            || SessionPhaseMachine.isLiveOrStopping(model.phase)
+            || model.importLockActive
     }
 
     var body: some View {
@@ -43,6 +45,9 @@ struct SettingsModelRow: View {
                 }
             }
             .modelDeleteConfirmation(choice, model: model, isPresented: $isConfirmingDeletion)
+            .accessibilityHint(
+                model.importLockActive ? FileImportUICopy.importLockReason : ""
+            )
     }
 
     /// The card this row renders. Exposed so the row's wiring to the shared
