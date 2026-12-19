@@ -7,7 +7,7 @@ import Testing
 /// Every assertion is a relation against what the host actually executed,
 /// never a pinned version number — a floor Mac that rejects the pinned
 /// tokenizer passes by choosing the fallback, not by skipping the check.
-@Suite("Host compatibility")
+@Suite("Host compatibility", Tier2Trait())
 struct HostCompatTests {
 
     private static let inMemoryDatabasePath = ":memory:"
@@ -26,7 +26,7 @@ struct HostCompatTests {
         try database.execute(JMDictFTSIndex.createSQL)
     }
 
-    @Test("the resolver maps each capability value to its own declaration")
+    @Test("the resolver maps each capability value to its own declaration", Tier0Trait())
     func resolverMapsCapabilityToDeclaration() {
         // The mapping is asserted on both branches, so the fallback is
         // exercised on every host — a resolver that hardcoded the pinned form
@@ -85,7 +85,7 @@ struct HostCompatTests {
 
     // MARK: - Application schemas
 
-    @Test("the archive schema executes on an empty in-memory database")
+    @Test("the archive schema executes on an empty in-memory database", Tier0Trait())
     func archiveSchemaExecutes() throws {
         let database = try Self.openInMemoryDatabase()
         defer { database.close() }
@@ -165,7 +165,7 @@ struct HostCompatTests {
         #expect(columns.contains("file_size_bytes"))
     }
 
-    @Test("the provenance migration upgrades an old-shape table, idempotently")
+    @Test("the provenance migration upgrades an old-shape table, idempotently", Tier0Trait())
     func provenanceMigrationUpgradesOldShape() throws {
         let database = try Self.openInMemoryDatabase()
         defer { database.close() }
@@ -274,7 +274,7 @@ struct HostCompatTests {
         #expect(SQLiteDatabase.libraryVersionNumber > 0)
     }
 
-    @Test("the numeric library version matches the reported version string")
+    @Test("the numeric library version matches the reported version string", Tier0Trait())
     func libraryVersionNumberMatchesVersionString() throws {
         let parts = SQLiteDatabase.libraryVersion
             .split(separator: ".")
