@@ -2,10 +2,11 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Tests `CrispASREngine` span-decode exclusivity (concurrent spans and
-/// stream opening) and the unbound-timings refusal over the scripted fake
-/// library, split from the span suite to keep each file focused. Runs
-/// without a model or the native runtime.
+/// Tests `CrispASREngine` span-decode exclusivity (concurrent spans, stream
+/// opening, and the independence of span waiters from drain wake-ups) and
+/// the unbound-timings refusal over the scripted fake library, split from
+/// the span suite to keep each file focused. Runs without a model or the
+/// native runtime.
 @Suite("CrispASREngine (fake library, span exclusivity)")
 struct CrispASREngineSpanExclusivityTests {
     private let tmp: TemporaryDirectory
@@ -197,6 +198,67 @@ struct CrispASREngineSpanExclusivityTests {
         )
         #expect(crispEngineState(engine) { current in current.spanInFlight } == 0)
         #expect(library.transcribeSegmentCalls.isEmpty, "no span decode ran")
+    }
+
+    @Test("close wakes a waiting span decode and returns without burning its drain grace")
+    func closeWakesWaitingSpanDecodePromptly() async throws {
+        let library = FakeCrispASRLibrary()
+        library.vadReplies = [.failure(-3)] // degrade → deterministic cap final
+        library.transcribeReplies = ["キャップ。"]
+        library.transcribeSegmentReplies = [[DecodedSegment(text: "span。", t0cs: 0, t1cs: 100)]]
+        library.transcribeHoldSemaphore = DispatchSemaphore(value: 0)
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+        defer {
+            library.transcribeHoldSemaphore?.signal()
+            library.transcribeHoldSemaphore = nil
+        }
+        let pcm = loudSecond
+
+        engine.push([Float](repeating: 0.1, count: CrispASREngine.utteranceCapSamples))
+        try #require(
+            await pollUntilOffMain { library.transcribeEntered },
+            "the streaming cap decode entered the fake and is held"
+        )
+
+        let spanTask = Task.detached { try engine.decodeSpan(pcm: pcm, languageCode: "ja") }
+        try #require(
+            await pollUntilOffMain {
+                crispEngineState(engine) { current in current.spanWaiters } == 1
+                    && crispEngineState(engine) { current in current.spanInFlight } == 0
+            },
+            "the span decode registered as a waiter while the streaming decode is held"
+        )
+        // Let the waiter reach its idle wait before close latches (waiting
+        // itself mutates no state this test can observe).
+        _ = await pollUntilOffMain(timeout: 0.2) { false }
+
+        let closeTask = Task.detached { engine.close() }
+        try #require(
+            await pollUntilOffMain { crispEngineState(engine) { current in current.closed } },
+            "close latched closed and entered its drain"
+        )
+
+        let releasedAt = ContinuousClock.now
+        library.transcribeHoldSemaphore?.signal()
+        library.transcribeHoldSemaphore = nil
+        let closed = await closeTask.value
+        let closeElapsed = ContinuousClock.now - releasedAt
+
+        #expect(closed, "the drained decode let close free the session")
+        #expect(
+            closeElapsed < .seconds(2),
+            "close must wake on the decode completion, not wait out its 5 s grace"
+        )
+        #expect(library.closeSessionCount == 1)
+        #expect(
+            !library.freedUnderTranscribe,
+            "the span waiter must not reach the session after the close"
+        )
+        let thrown = await #expect(throws: ASREngineError.self) { try await spanTask.value }
+        let error = try #require(thrown)
+        #expect(error == ASREngineError.engineClosed, "the waiter observes the closed latch")
+        #expect(crispEngineState(engine) { current in current.spanWaiters } == 0)
+        #expect(crispEngineState(engine) { current in current.spanInFlight } == 0)
     }
 
     @Test("streaming work is not dispatched behind a running span decode")

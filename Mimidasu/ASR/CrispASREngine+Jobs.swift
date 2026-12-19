@@ -188,8 +188,10 @@ extension CrispASREngine {
             // Signal *after* the flag reset (semaphore counts, so a waiter
             // that checked the flag before this point still wakes): the old
             // order let `finish` miss the signal and stall for its full
-            // 30 s timeout.
+            // 30 s timeout. `jobFinished` wakes drains; `streamingFinished`
+            // wakes waiting span decodes without consuming a drain's wake-up.
             jobFinished.signal()
+            streamingFinished.signal()
         }
         guard let vadModelPath = state.withLock({ current in current.vadModelPath }) else {
             return
@@ -212,6 +214,15 @@ extension CrispASREngine {
             handleVADFailure(code: count)
             return
         }
+        // A positive count with no span buffer is a malformed result:
+        // report it as a VAD failure instead of folding it into the
+        // speechless arm below, which would advance the analysis cursor and
+        // discard the utterance as BGM.
+        if count > 0, slices.spans == nil {
+            debugLog("[asr] vad: \(count) spans without data — treating as VAD failure")
+            handleVADFailure(code: -1)
+            return
+        }
 
         state.withLock { current in
             // A final/discard reset the utterance while this pass was running —
@@ -222,7 +233,7 @@ extension CrispASREngine {
             }
             current.vadAnalyzedThroughSample = utteranceStart + pcm.count
 
-            if count == 0 || slices.spans == nil {
+            if count == 0 {
                 // Speechless buffer (VAD is authoritative over BGM): drop it so
                 // the forced-final cap can't decode speechless audio later.
                 if pcm.count >= Self.vadMinDiscardSamples {
@@ -331,7 +342,8 @@ extension CrispASREngine {
 
     /// One `transcribeSegments` pass over `pcm`, zero-padded first when
     /// shorter than the encoder floor (as `decode` does). Nil on library
-    /// failure.
+    /// failure. Timings come back over the padded buffer; `decodeSpan`
+    /// clamps them to the unpadded span's duration.
     private func decodeSegments(
         pcm: [Float], session: OpaquePointer?, languageCode: String
     ) -> [DecodedSegment]? {
@@ -352,7 +364,11 @@ extension CrispASREngine {
     /// decode (segments that sanitize to empty are kept; the caller decides
     /// what counts as speech). Value-returning only: the streaming inbox
     /// and utterance state are untouched, and no work is scheduled from
-    /// here.
+    /// here. Each segment's timings are clamped to the unpadded input
+    /// duration, so zero-padding a short span to the encoder floor cannot
+    /// stretch its reported times past the audio actually submitted; a
+    /// negative `t0cs` stays negative so the caller still drops invalid
+    /// timing.
     ///
     /// Entry is atomic under one state-lock scope — closed check, session
     /// snapshot, and the `spanInFlight` increment cannot interleave with
@@ -384,6 +400,7 @@ extension CrispASREngine {
                 "ASR runtime lacks segment timing symbols (crispasr_session_result_segment_t0/t1)"
             )
         }
+        let originalCount = pcm.count
         let sessionHandle = try enterSpanDecode()
         defer {
             state.withLock { current in
@@ -391,18 +408,22 @@ extension CrispASREngine {
                 // Streaming work held back by the span may be due now.
                 maybeScheduleWork(&current)
             }
-            // Signal after the decrement — see runVADJob.
+            // Signal after the decrement — see runVADJob. Drains wait on
+            // `jobFinished`; `streamingFinished` wakes any span waiter,
+            // whose next entry attempt observes whatever is now in flight.
             jobFinished.signal()
+            streamingFinished.signal()
         }
         guard let segments = decodeSegments(
             pcm: pcm, session: sessionHandle, languageCode: languageCode
         ) else {
             throw ASREngineError.createFailed("crispasr transcribe failed for span decode")
         }
+        let maxCS = Self.maxSegmentTimingCS(sampleCount: originalCount)
         return segments.map { segment in
             DecodedSegment(
                 text: Self.sanitizeDecodeText(segment.text),
-                t0cs: segment.t0cs, t1cs: segment.t1cs
+                t0cs: min(segment.t0cs, maxCS), t1cs: min(segment.t1cs, maxCS)
             )
         }
     }
@@ -432,6 +453,8 @@ extension CrispASREngine {
     /// idle, throwing once `deadline` has passed. Slicing lets the caller
     /// re-check entry each pass (as `awaitIdleJobs` does), so a close
     /// landing mid-wait is observed promptly instead of at the deadline.
+    /// Waits on `streamingFinished` (only span waiters consume it), leaving
+    /// `jobFinished` signals to drains.
     private func awaitStreamingIdleSlice(
         until deadline: ContinuousClock.Instant
     ) throws(ASREngineError) {
@@ -445,17 +468,25 @@ extension CrispASREngine {
         let nanoseconds = components.seconds * 1_000_000_000
             + components.attoseconds / 1_000_000_000
         let sliceNanoseconds = Int(min(nanoseconds, 1_000_000_000))
-        _ = jobFinished.wait(timeout: .now() + .nanoseconds(sliceNanoseconds))
+        _ = streamingFinished.wait(timeout: .now() + .nanoseconds(sliceNanoseconds))
     }
 
     /// Resolves span entry, waiting out in-flight streaming jobs within
     /// `drainTimeout`. Registers as a span waiter first (which blocks new
     /// streaming dispatch via `maybeScheduleWork`, so the wait cannot be
     /// starved) and unregisters on every exit, re-running scheduling so
-    /// work held back by the wait resumes. On return the session handle
-    /// is snapshotted and `spanInFlight` has been incremented; the caller
-    /// balances it (see `decodeSpan`'s defer).
+    /// work held back by the wait resumes. The idle wait uses its own
+    /// `streamingFinished` semaphore, so a waiting span never consumes the
+    /// `jobFinished` wake-up a drain is waiting for. On return the session
+    /// handle is snapshotted and `spanInFlight` has been incremented; the
+    /// caller balances it (see `decodeSpan`'s defer).
     private func enterSpanDecode() throws(ASREngineError) -> OpaquePointer {
+        // Drop completion credits left by jobs that finished with no span
+        // waiter (normal streaming): a counting semaphore would otherwise
+        // spin through them in zero-time waits before the first real block.
+        while streamingFinished.wait(timeout: .now()) == .success {
+            // Stale credit consumed; keep draining until none remain.
+        }
         state.withLock { current in current.spanWaiters += 1 }
         defer {
             state.withLock { current in
@@ -546,8 +577,11 @@ extension CrispASREngine {
                 // is already pending.
                 maybeScheduleWork(&current)
             }
-            // Signal after the flag reset — see runVADJob.
+            // Signal after the flag reset — see runVADJob. Both completion
+            // semaphores: drains wait on `jobFinished`, span waiters on
+            // `streamingFinished`.
             jobFinished.signal()
+            streamingFinished.signal()
         }
         // Snapshot the session under the state mutex at job start: `close()`
         // nils it there, and the decode must not race that read.

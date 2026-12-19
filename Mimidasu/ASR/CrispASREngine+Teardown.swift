@@ -167,7 +167,10 @@ extension CrispASREngine {
             guard !flushAborted else { return false }
             defer {
                 state.withLock { current in current.decodeInFlight -= 1 }
+                // Signal after the flag reset — as in `runDecode`: drains
+                // wait on `jobFinished`, span waiters on `streamingFinished`.
                 jobFinished.signal()
+                streamingFinished.signal()
             }
             // The flush consumed the whole buffer: advance the processed
             // accounting (as `runDecode` does) or the poll tick would

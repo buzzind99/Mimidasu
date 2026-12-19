@@ -175,7 +175,7 @@ struct CrispASREngineLiveTests {
         #expect(text != nil, "the FFI call must round-trip; empty text is a valid result")
     }
 
-    @Test("transcribeSegments zero-pads sub-floor input through the FFI")
+    @Test("transcribeSegments zero-pads sub-floor input and clamps timings to the unpadded duration")
     func transcribeSegmentsPadsShortInput() throws {
         let engine = try makePreparedEngine()
         defer { engine.close() }
@@ -186,6 +186,7 @@ struct CrispASREngineLiveTests {
         let clipPcm = try jaTestSpeechPcm(maxSeconds: 3)
         let source = clipPcm ?? speechCycles(samples: CrispASREngine.minDecodeSamples)
         let pcm = Array(source.prefix(CrispASREngine.minDecodeSamples - 2000))
+        let maxCS = CrispASREngine.maxSegmentTimingCS(sampleCount: pcm.count)
         let segments = pcm.withUnsafeBufferPointer { buf in
             engine.lib.transcribeSegments(
                 session: session(engine), pcm: Span(_unsafeElements: buf), languageCode: "ja"
@@ -193,37 +194,65 @@ struct CrispASREngineLiveTests {
         }
 
         let harvested = try #require(segments, "the padded FFI call must round-trip")
+        #expect(maxCS == 187, "30000 unpadded samples are 187 cs")
         if clipPcm != nil {
             #expect(!harvested.isEmpty, "real speech under the floor still harvests segments")
         }
         for segment in harvested {
             #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+            #expect(
+                segment.t1cs <= maxCS,
+                "padded-buffer timings are clamped to the unpadded 30000-sample input"
+            )
+        }
+        if clipPcm != nil, !harvested.isEmpty {
+            #expect(
+                harvested.contains { segment in segment.t1cs > segment.t0cs },
+                "real speech keeps a positive timing duration"
+            )
         }
     }
 
-    @Test("decodeSpan harvests real segments with centisecond timings")
+    @Test("decodeSpan harvests real segments with timings clamped to the input duration")
     func decodeSpanHarvestsSegments() throws {
         let engine = try makePreparedEngine()
         defer { engine.close() }
 
         // Real speech when the test clip is present; synthesized bursts
-        // otherwise. Both spans must harvest with ordered timings.
+        // otherwise. Both spans must harvest with ordered timings bounded by
+        // the unpadded input duration.
         let clipPcm = try jaTestSpeechPcm()
         let pcm = clipPcm ?? speechCycles(samples: 3 * CrispASREngine.sampleRate)
+        let durationCS = CrispASREngine.maxSegmentTimingCS(sampleCount: pcm.count)
         let segments = try engine.decodeSpan(pcm: pcm, languageCode: "ja")
         for segment in segments {
             #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+            #expect(segment.t1cs <= durationCS, "timings never exceed the unpadded span duration")
         }
         if clipPcm != nil {
             #expect(!segments.isEmpty, "real speech harvests at least one segment")
+            #expect(
+                segments.contains { segment in segment.t1cs > segment.t0cs },
+                "real speech reports a positive duration"
+            )
         }
         #expect(engine.poll() == nil, "span decodes never post streaming events")
 
-        // A sub-floor span exercises the zero-padding harvest path.
+        // A sub-floor span exercises the zero-padding harvest path: the
+        // padded buffer's 200 cs must clamp to the 1 s of real audio.
         let short = Array(pcm.prefix(CrispASREngine.sampleRate))
+        let shortDurationCS = CrispASREngine.maxSegmentTimingCS(sampleCount: short.count)
         let shortSegments = try engine.decodeSpan(pcm: short, languageCode: "ja")
+        #expect(shortDurationCS == 100, "a 1 s span is 100 cs")
         for segment in shortSegments {
             #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+            #expect(segment.t1cs <= shortDurationCS, "the padded sub-floor span clamps to 100 cs")
+        }
+        if clipPcm != nil, !shortSegments.isEmpty {
+            #expect(
+                shortSegments.contains { segment in segment.t1cs > segment.t0cs },
+                "real speech in the short span keeps a positive duration"
+            )
         }
     }
 

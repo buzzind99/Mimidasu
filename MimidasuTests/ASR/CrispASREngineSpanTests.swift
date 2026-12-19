@@ -23,18 +23,18 @@ struct CrispASREngineSpanTests {
     func decodeSpanReturnsSanitizedSegments() throws {
         let library = FakeCrispASRLibrary()
         library.transcribeSegmentReplies = [[
-            DecodedSegment(text: " こんにちは。 ", t0cs: 12, t1cs: 340),
-            DecodedSegment(text: "<sil>", t0cs: 340, t1cs: 350),
-            DecodedSegment(text: "世界。", t0cs: 350, t1cs: 600)
+            DecodedSegment(text: " こんにちは。 ", t0cs: 12, t1cs: 40),
+            DecodedSegment(text: "<sil>", t0cs: 40, t1cs: 50),
+            DecodedSegment(text: "世界。", t0cs: 50, t1cs: 100)
         ]]
         let engine = try makePreparedCrispEngine(library, in: tmp)
 
         let segments = try engine.decodeSpan(pcm: loudSecond, languageCode: "ja")
 
         #expect(segments.count == 3, "segments that sanitize to empty are kept for the caller to count")
-        #expect(segments[0].text == "こんにちは。" && segments[0].t0cs == 12 && segments[0].t1cs == 340)
-        #expect(segments[1].text == "" && segments[1].t0cs == 340 && segments[1].t1cs == 350)
-        #expect(segments[2].text == "世界。" && segments[2].t0cs == 350 && segments[2].t1cs == 600)
+        #expect(segments[0].text == "こんにちは。" && segments[0].t0cs == 12 && segments[0].t1cs == 40)
+        #expect(segments[1].text == "" && segments[1].t0cs == 40 && segments[1].t1cs == 50)
+        #expect(segments[2].text == "世界。" && segments[2].t0cs == 50 && segments[2].t1cs == 100)
         #expect(library.transcribeSegmentCalls.count == 1)
         #expect(
             library.transcribeSegmentCalls.first?.pcmCount == 2 * CrispASREngine.sampleRate,
@@ -42,6 +42,68 @@ struct CrispASREngineSpanTests {
         )
         #expect(engine.poll() == nil, "span decodes never post streaming events")
         #expect(crispEngineState(engine) { current in current.spanInFlight } == 0)
+    }
+
+    @Test("decodeSpan clamps padded-buffer timings to the unpadded span duration")
+    func decodeSpanClampsTimingsToUnpaddedDuration() throws {
+        let library = FakeCrispASRLibrary()
+        library.transcribeSegmentReplies = [[
+            DecodedSegment(text: "はい。", t0cs: 0, t1cs: 200),
+            DecodedSegment(text: "負の開始。", t0cs: -5, t1cs: 200),
+            DecodedSegment(text: "はみ出し。", t0cs: 340, t1cs: 350)
+        ]]
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+
+        let oneSecond = try engine.decodeSpan(pcm: loudSecond, languageCode: "ja")
+        #expect(
+            oneSecond.map(\.t0cs) == [0, -5, 100],
+            "starts clamp to 100 cs; a negative start stays negative for the mapper to drop"
+        )
+        #expect(
+            oneSecond.map(\.t1cs) == [100, 100, 100],
+            "the padded buffer's 200 cs clamps to the 1 s of real audio"
+        )
+
+        let halfSecond = Array(loudSecond.prefix(CrispASREngine.sampleRate / 2))
+        let half = try engine.decodeSpan(pcm: halfSecond, languageCode: "ja")
+        #expect(half.map(\.t0cs) == [0, -5, 50])
+        #expect(half.map(\.t1cs) == [50, 50, 50], "a 0.5 s span clamps to 50 cs")
+
+        let underFloor = [Float](repeating: 0.1, count: 30000)
+        let nearFloor = try engine.decodeSpan(pcm: underFloor, languageCode: "ja")
+        #expect(nearFloor.map(\.t0cs) == [0, -5, 187])
+        #expect(
+            nearFloor.map(\.t1cs) == [187, 187, 187],
+            "30000 real samples are 187 cs even though the fake receives the padded 32000"
+        )
+        #expect(
+            library.transcribeSegmentCalls.map(\.pcmCount) == [32000, 32000, 32000],
+            "each sub-floor span is zero-padded before the library call"
+        )
+    }
+
+    @Test("decodeSpan keeps valid timings for a span at or above the padding floor")
+    func decodeSpanKeepsValidLongSpanTimings() throws {
+        let library = FakeCrispASRLibrary()
+        library.transcribeSegmentReplies = [[
+            DecodedSegment(text: "前半。", t0cs: 25, t1cs: 125),
+            DecodedSegment(text: "後半。", t0cs: 125, t1cs: 300),
+            DecodedSegment(text: "はみ出し。", t0cs: 290, t1cs: 420)
+        ]]
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+        let threeSeconds = [Float](repeating: 0.1, count: 3 * CrispASREngine.sampleRate)
+
+        let segments = try engine.decodeSpan(pcm: threeSeconds, languageCode: "ja")
+
+        #expect(segments.map(\.t0cs) == [25, 125, 290])
+        #expect(
+            segments.map(\.t1cs) == [125, 300, 300],
+            "in-range timings stay; one past the 3 s span clamps to 300 cs"
+        )
+        #expect(
+            library.transcribeSegmentCalls.first?.pcmCount == 48000,
+            "a span at or above the floor is not padded"
+        )
     }
 
     @Test("decodeSpan falls back to the scripted transcribe replies when no segment replies are set")
@@ -130,6 +192,24 @@ struct CrispASREngineSpanTests {
         let thrown = #expect(throws: ASREngineError.self) { try engine.prepare() }
         let error = try #require(thrown)
         #expect(error == ASREngineError.engineClosed)
+        #expect(library.openSessionCount == 1, "a closed engine never reopens a session")
+    }
+
+    @Test("openStream after close throws .engineClosed")
+    func openStreamAfterCloseThrowsEngineClosed() throws {
+        let library = FakeCrispASRLibrary()
+        let engine = try makePreparedCrispEngine(library, in: tmp)
+
+        engine.close()
+
+        let thrown = #expect(throws: ASREngineError.self) { try engine.openStream() }
+        let error = try #require(thrown)
+        #expect(error == ASREngineError.engineClosed)
+        #expect(crispEngineState(engine) { current in current.closed }, "the closed latch stays set")
+        #expect(
+            crispEngineState(engine) { current in current.finishing },
+            "a refused open must not reset the stream state"
+        )
         #expect(library.openSessionCount == 1, "a closed engine never reopens a session")
     }
 
