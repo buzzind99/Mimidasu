@@ -403,8 +403,8 @@ struct ASREngineFactoryTests {
         #expect(after.engine == nil && after.failure == nil, "a retired factory hands out nothing")
     }
 
-    @Test("retireWarmEngine runs the runtime shutdown by default after a clean close")
-    func retireWarmEngineRunsDefaultShutdown() throws {
+    @Test("retireWarmEngine runs the injected runtime shutdown after a clean close")
+    func retireWarmEngineRunsInjectedShutdown() throws {
         defer { ASREngineFactory.rearmWarmCacheForTesting() }
         let library = FakeCrispASRLibrary()
         let tmp = try TemporaryDirectory(prefix: "mimidasu-factory-shutdown")
@@ -421,10 +421,14 @@ struct ASREngineFactoryTests {
             "the prepared engine is installed as the warm engine"
         )
 
-        // No injected shutdown: the default branch opens the real library
-        // (no-op when it cannot be loaded) and runs its shutdown.
-        ASREngineFactory.retireWarmEngine()
+        // The counting shutdown stands in for the real runtime free: this
+        // suite must never run the process-global shutdown itself (see the
+        // suite header), so the injected closure is the only shutdown the
+        // retire path may perform here.
+        var shutdownCalls = 0
+        ASREngineFactory.retireWarmEngine { shutdownCalls += 1 }
 
+        #expect(shutdownCalls == 1, "the runtime shutdown ran after the clean close")
         #expect(library.closeSessionCount == 1, "the clean close released the fake session")
     }
 }

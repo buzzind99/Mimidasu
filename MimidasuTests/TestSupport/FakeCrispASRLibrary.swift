@@ -86,12 +86,24 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
     private(set) var openSessionCount = 0
     private(set) var openSessionBackends: [String] = []
     private(set) var closeSessionCount = 0
+    /// Scripts whether the segment-timing surface is bound. Span decodes
+    /// refuse to run when this is false, like a runtime lacking the
+    /// timing symbols.
+    var hasSegmentTimings = true
     /// Set when `closeSession` ran while a `transcribeText` /
     /// `transcribeSegments` call was still inside the fake — the
     /// use-after-free shape the teardown drain must never produce (a plain
     /// call count cannot distinguish it).
     private(set) var freedUnderTranscribe = false
-    private var transcribeInside = false
+    /// Transcribe calls currently inside the fake, across both paths. A
+    /// counter, not a flag: one path finishing must not clear the marker
+    /// of a concurrent call on the other path.
+    private var transcribeInsideCount = 0
+    /// Shared reply ordinal across `transcribeText` and the
+    /// `transcribeSegments` fallback: a suite scripting only
+    /// `transcribeReplies` and mixing both paths consumes the script in
+    /// call order instead of restarting it per path.
+    private var transcribeOrdinal = 0
 
     var vadModelPath: String? {
         vadModelPathValue
@@ -112,7 +124,7 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
     func closeSession(_ session: OpaquePointer?) {
         lock.withLock {
             closeSessionCount += 1
-            if transcribeInside {
+            if transcribeInsideCount > 0 {
                 freedUnderTranscribe = true
             }
         }
@@ -122,20 +134,26 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> String? {
         let pcmCopy = pcm.withUnsafeBufferPointer { buffer in Array(buffer) }
-        lock.withLock { transcribeInside = true }
-        defer { lock.withLock { transcribeInside = false } }
+        lock.withLock { transcribeInsideCount += 1 }
+        defer { lock.withLock { transcribeInsideCount -= 1 } }
         if let hold = transcribeHoldSemaphore {
             lock.withLock { transcribeEntered = true }
             hold.wait()
         }
-        lock.withLock {
+        // The reply ordinal is taken inside the same lock scope that
+        // appends the call, so concurrent calls index the script in
+        // append order rather than racing a post-lock count read.
+        let ordinal: Int = lock.withLock {
             transcribeCalls.append(TranscribeCall(
                 pcmCount: pcmCopy.count,
                 pcm: recordTranscribePcm ? pcmCopy : [],
                 languageCode: languageCode
             ))
+            let taken = transcribeOrdinal
+            transcribeOrdinal += 1
+            return taken
         }
-        let index = min(transcribeCalls.count - 1, transcribeReplies.count - 1)
+        let index = min(ordinal, transcribeReplies.count - 1)
         return transcribeReplies[index]
     }
 
@@ -143,28 +161,38 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> [DecodedSegment]? {
         let pcmCopy = pcm.withUnsafeBufferPointer { buffer in Array(buffer) }
-        // The shared inside flag is what `closeSession` watches, so a free
-        // under a segment decode trips `freedUnderTranscribe` exactly like
-        // a free under `transcribeText` does.
-        lock.withLock { transcribeInside = true }
-        defer { lock.withLock { transcribeInside = false } }
+        // The shared inside counter is what `closeSession` watches, so a
+        // free under a segment decode trips `freedUnderTranscribe` exactly
+        // like a free under `transcribeText` does.
+        lock.withLock { transcribeInsideCount += 1 }
+        defer { lock.withLock { transcribeInsideCount -= 1 } }
         if let hold = transcribeHoldSemaphore {
             lock.withLock { transcribeEntered = true }
             hold.wait()
         }
-        lock.withLock {
+        // The segment ordinal is taken inside the append's lock scope and
+        // indexes `transcribeSegmentReplies`. The shared ordinal (which
+        // indexes the `transcribeReplies` fallback in call order across
+        // both paths) is consumed only in that fallback branch below, so a
+        // segment-replies call does not advance the text script.
+        let segmentOrdinal: Int = lock.withLock {
             transcribeSegmentCalls.append(TranscribeCall(
                 pcmCount: pcmCopy.count,
                 pcm: recordTranscribePcm ? pcmCopy : [],
                 languageCode: languageCode
             ))
+            return transcribeSegmentCalls.count - 1
         }
-        let segmentIndex = transcribeSegmentCalls.count - 1
         if !transcribeSegmentReplies.isEmpty {
-            let index = min(segmentIndex, transcribeSegmentReplies.count - 1)
+            let index = min(segmentOrdinal, transcribeSegmentReplies.count - 1)
             return transcribeSegmentReplies[index]
         }
-        let index = min(segmentIndex, transcribeReplies.count - 1)
+        let sharedOrdinal: Int = lock.withLock {
+            let taken = transcribeOrdinal
+            transcribeOrdinal += 1
+            return taken
+        }
+        let index = min(sharedOrdinal, transcribeReplies.count - 1)
         guard let text = transcribeReplies[index] else { return nil }
         return [DecodedSegment(text: text, t0cs: 0, t1cs: 0)]
     }
@@ -174,12 +202,15 @@ final class FakeCrispASRLibrary: CrispASRLibraryAPI, @unchecked Sendable {
         pcm: borrowing Span<Float>,
         parameters: CrispASRVADParameters
     ) -> (count: Int32, spans: UnsafeMutablePointer<Float>?)? {
-        lock.withLock { vadCalls.append(pcm.withUnsafeBufferPointer { buffer in Array(buffer) }) }
+        let ordinal: Int = lock.withLock {
+            vadCalls.append(pcm.withUnsafeBufferPointer { buffer in Array(buffer) })
+            return vadCalls.count - 1
+        }
         if let hold = vadHoldSemaphore {
             lock.withLock { vadEntered = true }
             hold.wait()
         }
-        let reply = vadReplies[min(vadCalls.count - 1, vadReplies.count - 1)]
+        let reply = vadReplies[min(ordinal, vadReplies.count - 1)]
         switch reply {
         case .unavailable:
             return nil

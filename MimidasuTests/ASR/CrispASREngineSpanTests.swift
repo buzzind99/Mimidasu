@@ -310,8 +310,31 @@ struct CrispASREngineSpanTests {
         }
 
         #expect(segments == nil, "the default segment harvest reports failure, not zero segments")
+        #expect(library.hasSegmentTimings == false, "the default reports no segment timings")
         #expect(library.detectBackend(modelPath: "/tmp/model.gguf") == nil)
         library.shutdown()
+    }
+
+    @Test("firstMissingRequiredSymbol names the first missing symbol in bind order")
+    func firstMissingRequiredSymbolOrder() {
+        #expect(
+            CrispASRLibrary.firstMissingRequiredSymbol(boundNames: [])
+                == "crispasr_set_gpu_backend"
+        )
+        #expect(
+            CrispASRLibrary.firstMissingRequiredSymbol(boundNames: ["crispasr_set_gpu_backend"])
+                == "crispasr_session_open_explicit"
+        )
+        let allButLast = Set(CrispASRLibrary.requiredSymbolNames.dropLast())
+        #expect(
+            CrispASRLibrary.firstMissingRequiredSymbol(boundNames: allButLast)
+                == "crispasr_detect_backend_from_gguf"
+        )
+        #expect(
+            CrispASRLibrary.firstMissingRequiredSymbol(
+                boundNames: Set(CrispASRLibrary.requiredSymbolNames)
+            ) == nil
+        )
     }
 }
 

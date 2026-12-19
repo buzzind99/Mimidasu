@@ -224,13 +224,13 @@ struct CrispASREngineLibraryTests {
         engine.push(loudSecond)
         #expect(
             await pollUntilOffMain {
-                !library.vadCalls.isEmpty && crispEngineState(engine) { current in current.vadInFlight } == false
+                !library.vadCalls.isEmpty && crispEngineState(engine) { current in current.vadInFlight } == 0
             },
             "the nil reply was delivered and the VAD pass ran to completion"
         )
 
         #expect(crispEngineState(engine) { current in current.consecutiveVADFailures } == 0)
-        #expect(crispEngineState(engine) { current in current.vadInFlight } == false)
+        #expect(crispEngineState(engine) { current in current.vadInFlight } == 0)
         #expect(crispEngineState(engine) { current in current.utteranceGeneration } == 1, "no discard, no final")
         #expect(library.transcribeCalls.isEmpty, "no endpoint was scheduled")
         #expect(engine.poll() == nil)

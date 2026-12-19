@@ -17,6 +17,15 @@ private func debugLog(_ message: @autoclosure () -> String) {
 // Scheduling decisions and the job bodies live apart from the core lifecycle;
 // they interlock with it only through the state mutex and the in-flight flags.
 
+/// One span-entry attempt's verdict (see `CrispASREngine.tryEnterSpanDecode`).
+private enum SpanDecodeEntry {
+    case open(OpaquePointer)
+    case closed
+    case noSession
+    case spanBusy
+    case streamingBusy
+}
+
 extension CrispASREngine {
     /// Caller holds `state` (`withLock` scope). Dispatches any due VAD pass
     /// (on its own queue) plus at most one decode job: an endpoint (final)
@@ -25,7 +34,13 @@ extension CrispASREngine {
     /// partial gates, so it must keep flowing while a multi-second decode
     /// occupies the decode queue.
     func maybeScheduleWork(_ state: inout State) {
-        guard state.session != nil, !state.finishing else { return }
+        // A running span decode owns the session alone (see `decodeSpan`),
+        // and a registered span waiter owns the next free window: never
+        // dispatch streaming work behind either. Their exits re-run this
+        // scheduling pass after clearing their markers.
+        guard state.session != nil, !state.finishing, state.spanInFlight == 0,
+              state.spanWaiters == 0
+        else { return }
         maybeScheduleVAD(&state)
         if maybeScheduleFinal(&state) {
             return
@@ -37,7 +52,7 @@ extension CrispASREngine {
     /// discard was dispatched.
     @discardableResult
     private func maybeScheduleFinal(_ state: inout State) -> Bool {
-        guard state.session != nil, !state.finishing, !state.decodeInFlight,
+        guard state.session != nil, !state.finishing, state.decodeInFlight == 0,
               !state.utterance.isEmpty
         else { return false }
 
@@ -90,14 +105,14 @@ extension CrispASREngine {
     /// `vadCheckIntervalSamples` of new audio. Returns true if dispatched.
     @discardableResult
     private func maybeScheduleVAD(_ state: inout State) -> Bool {
-        guard state.vadActive, !state.vadInFlight, !state.utterance.isEmpty,
+        guard state.vadActive, state.vadInFlight == 0, !state.utterance.isEmpty,
               state.totalSamples - state.lastVADDispatchSample >= Self.vadCheckIntervalSamples
         else { return false }
         state.lastVADDispatchSample = state.totalSamples
         let pcm = state.utterance
         let start = state.utteranceStartSample
         let generation = state.utteranceGeneration
-        state.vadInFlight = true
+        state.vadInFlight += 1
         vadQueue.async { [weak self] in
             self?.runVADJob(pcm: pcm, utteranceStart: start, generation: generation)
         }
@@ -110,7 +125,7 @@ extension CrispASREngine {
     /// last partial — a pause must not re-decode an unchanged window (which
     /// would just freeze the HUD draft on identical text).
     private func maybeSchedulePartial(_ state: inout State) {
-        guard state.session != nil, !state.finishing, !state.decodeInFlight,
+        guard state.session != nil, !state.finishing, state.decodeInFlight == 0,
               !state.utterance.isEmpty, state.utteranceHasSpeech,
               (state.vadLastSpeechEndSample ?? 0) > state.lastPartialSpeechEndSample,
               state.totalSamples - state.lastDecodeDispatchSample >= Self.stepSamples
@@ -118,7 +133,7 @@ extension CrispASREngine {
         let pcm = state.window
         let end = state.totalSamples
         state.lastPartialSpeechEndSample = state.vadLastSpeechEndSample ?? 0
-        state.decodeInFlight = true
+        state.decodeInFlight += 1
         decodeQueue.async { [weak self] in
             self?.runDecode(pcm: pcm, start: max(0, end - pcm.count), end: end, isFinal: false)
         }
@@ -135,7 +150,7 @@ extension CrispASREngine {
             Double(start) / AudioSpec.sampleRate,
             Double(end) / AudioSpec.sampleRate
         ))
-        state.decodeInFlight = true
+        state.decodeInFlight += 1
         decodeQueue.async { [weak self] in
             self?.runDecode(pcm: pcm, start: start, end: end, isFinal: true)
         }
@@ -166,7 +181,7 @@ extension CrispASREngine {
     private func runVADJob(pcm: [Float], utteranceStart: Int, generation: Int) {
         defer {
             state.withLock { current in
-                current.vadInFlight = false
+                current.vadInFlight -= 1
                 // The VAD verdict may make an endpoint (or a decode step) due.
                 maybeScheduleWork(&current)
             }
@@ -188,14 +203,15 @@ extension CrispASREngine {
         #if DEBUG
             debugLog("[asr] vad: \(pcm.count) samples -> \(count) spans in \(ContinuousClock.now - vadStart)")
         #endif
+        // The malloc'd spans are freed on every exit from here on — the
+        // failure arm included: a buffer returned with a negative code is
+        // still the caller's to free. The stale-result arm, the speechless
+        // arm, and the span-processing arm below return through this defer.
+        defer { lib.vadFree(slices.spans) }
         guard count >= 0 else {
             handleVADFailure(code: count)
             return
         }
-        // The malloc'd spans are freed on every exit past this point: the
-        // stale-result arm, the speechless arm, and the span-processing arm
-        // below all return through this one defer.
-        defer { lib.vadFree(slices.spans) }
 
         state.withLock { current in
             // A final/discard reset the utterance while this pass was running —
@@ -342,38 +358,39 @@ extension CrispASREngine {
     /// snapshot, and the `spanInFlight` increment cannot interleave with
     /// `close()`'s latch (the same lock), so the session can never be freed
     /// under this call: `close()` drains the counter before freeing.
-    /// `finishing` is deliberately not checked — a caller that latched it
-    /// for exclusive session use still decodes spans through here. Throws
-    /// `.engineClosed` on a closed engine and `.createFailed` when no
-    /// session is open or the C call fails, so a failed decode is never
-    /// read as a zero-segment (no-speech) result.
+    ///
+    /// Exclusivity is enforced here, not left to callers: two concurrent
+    /// transcribes on one session are undefined in the runtime, so a span
+    /// decode registers as a waiter, waits (bounded by `drainTimeout`,
+    /// like `awaitIdleJobs`) until no streaming decode or VAD job is in
+    /// flight, and throws `.createFailed` when another span decode is
+    /// already running. While a waiter is registered or a span is running,
+    /// `maybeScheduleWork` dispatches no new streaming work, so the span
+    /// cannot be starved by a continuous push stream and never overlaps
+    /// one. The segment-timings check runs before entry, so a runtime
+    /// without them throws immediately without spending a wait.
+    /// `finishing` is deliberately not required —
+    /// production callers latch it at checkout, but the wait above keeps
+    /// an unlatched caller safe too. Throws `.engineClosed` on a closed
+    /// engine and `.createFailed` when no session is open, when the
+    /// runtime lacks the segment-timing symbols, or when the C call
+    /// fails, so a failed decode is never read as a zero-segment
+    /// (no-speech) result.
     func decodeSpan(
         pcm: [Float], languageCode: String
     ) throws(ASREngineError) -> [DecodedSegment] {
-        enum Entry {
-            case open(OpaquePointer)
-            case closed
-            case noSession
+        guard lib.hasSegmentTimings else {
+            throw ASREngineError.createFailed(
+                "ASR runtime lacks segment timing symbols (crispasr_session_result_segment_t0/t1)"
+            )
         }
-        let entry = state.withLock { current -> Entry in
-            if current.closed {
-                return .closed
-            }
-            guard let session = current.session else { return .noSession }
-            current.spanInFlight += 1
-            return .open(session)
-        }
-        let sessionHandle: OpaquePointer
-        switch entry {
-        case .closed:
-            throw ASREngineError.engineClosed
-        case .noSession:
-            throw ASREngineError.createFailed("ASR session is not open")
-        case let .open(handle):
-            sessionHandle = handle
-        }
+        let sessionHandle = try enterSpanDecode()
         defer {
-            state.withLock { current in current.spanInFlight -= 1 }
+            state.withLock { current in
+                current.spanInFlight -= 1
+                // Streaming work held back by the span may be due now.
+                maybeScheduleWork(&current)
+            }
             // Signal after the decrement — see runVADJob.
             jobFinished.signal()
         }
@@ -387,6 +404,82 @@ extension CrispASREngine {
                 text: Self.sanitizeDecodeText(segment.text),
                 t0cs: segment.t0cs, t1cs: segment.t1cs
             )
+        }
+    }
+
+    /// One locked span-entry attempt: the closed and session checks, the
+    /// exclusivity checks, and (only when entering) the `spanInFlight`
+    /// increment happen in a single `state` scope, so the increment cannot
+    /// interleave with `close()`'s latch or a streaming dispatch.
+    private func tryEnterSpanDecode() -> SpanDecodeEntry {
+        state.withLock { current in
+            if current.closed {
+                return .closed
+            }
+            guard let session = current.session else { return .noSession }
+            if current.spanInFlight > 0 {
+                return .spanBusy
+            }
+            if current.decodeInFlight > 0 || current.vadInFlight > 0 {
+                return .streamingBusy
+            }
+            current.spanInFlight += 1
+            return .open(session)
+        }
+    }
+
+    /// Waits one bounded slice (at most one second) for streaming work to
+    /// idle, throwing once `deadline` has passed. Slicing lets the caller
+    /// re-check entry each pass (as `awaitIdleJobs` does), so a close
+    /// landing mid-wait is observed promptly instead of at the deadline.
+    private func awaitStreamingIdleSlice(
+        until deadline: ContinuousClock.Instant
+    ) throws(ASREngineError) {
+        let remaining = deadline - ContinuousClock.now
+        guard remaining > .zero else {
+            throw ASREngineError.createFailed(
+                "ASR engine did not become idle for span decode"
+            )
+        }
+        let components = remaining.components
+        let nanoseconds = components.seconds * 1_000_000_000
+            + components.attoseconds / 1_000_000_000
+        let sliceNanoseconds = Int(min(nanoseconds, 1_000_000_000))
+        _ = jobFinished.wait(timeout: .now() + .nanoseconds(sliceNanoseconds))
+    }
+
+    /// Resolves span entry, waiting out in-flight streaming jobs within
+    /// `drainTimeout`. Registers as a span waiter first (which blocks new
+    /// streaming dispatch via `maybeScheduleWork`, so the wait cannot be
+    /// starved) and unregisters on every exit, re-running scheduling so
+    /// work held back by the wait resumes. On return the session handle
+    /// is snapshotted and `spanInFlight` has been incremented; the caller
+    /// balances it (see `decodeSpan`'s defer).
+    private func enterSpanDecode() throws(ASREngineError) -> OpaquePointer {
+        state.withLock { current in current.spanWaiters += 1 }
+        defer {
+            state.withLock { current in
+                current.spanWaiters -= 1
+                // Work held back by the wait may be due now (on the
+                // success path a running span still blocks dispatch via
+                // `spanInFlight`; on throw paths this resumes streaming).
+                maybeScheduleWork(&current)
+            }
+        }
+        let deadline = ContinuousClock.now + Duration.seconds(drainTimeout)
+        while true {
+            switch tryEnterSpanDecode() {
+            case let .open(handle):
+                return handle
+            case .closed:
+                throw ASREngineError.engineClosed
+            case .noSession:
+                throw ASREngineError.createFailed("ASR session is not open")
+            case .spanBusy:
+                throw ASREngineError.createFailed("ASR span decode already in flight")
+            case .streamingBusy:
+                try awaitStreamingIdleSlice(until: deadline)
+            }
         }
     }
 
@@ -448,7 +541,7 @@ extension CrispASREngine {
         #endif
         defer {
             state.withLock { current in
-                current.decodeInFlight = false
+                current.decodeInFlight -= 1
                 // A decode finishing may mean the next step (or a due VAD pass)
                 // is already pending.
                 maybeScheduleWork(&current)

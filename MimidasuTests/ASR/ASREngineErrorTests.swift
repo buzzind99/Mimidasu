@@ -1,7 +1,7 @@
 @testable import Mimidasu
 import Testing
 
-/// Pins all three `ASREngineError` descriptions (surfaced verbatim to the
+/// Pins all five `ASREngineError` descriptions (surfaced verbatim to the
 /// user via the session failure card) and the short form that labels the
 /// sidebar/Settings engine row.
 @Suite("ASREngineError")

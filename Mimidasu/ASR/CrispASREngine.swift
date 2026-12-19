@@ -127,7 +127,7 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     static let vadMinDiscardSamples = 2 * sampleRate
 
     /// Backend name used when `crispasr_detect_backend_from_gguf` can't name
-    /// one (runtime without the symbol, unparsable GGUF): the model family
+    /// one (unparsable GGUF): the model family
     /// guessed from the GGUF's file name. Every shipped GGUF names its
     /// family (`sensevoice-small-q8_0.gguf`, `haas-ja-v1.0-q8_0.gguf`,
     /// `funasr-nano-2512-q8_0.gguf`). Haas and parakeet files both open
@@ -290,14 +290,30 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         /// freeze the HUD draft and starve the VAD on the serial decode queue).
         var lastPartialSpeechEndSample = 0
         var processedCount = 0
-        var decodeInFlight = false
-        var vadInFlight = false
-        /// Span decodes currently inside a C call (`decodeSpan`). A counter,
-        /// not a flag: any number of span decodes (plus the streaming decode)
-        /// may overlap, and one completion must never clear another's
-        /// in-flight marker. Counted into `awaitIdleJobs` so `close()` can
-        /// never free the session under a running span decode.
+        /// Streaming decodes dispatched or running (decode queue jobs and
+        /// the synchronous flush decode). A counter, not a flag: each job
+        /// increments at dispatch and decrements exactly once in its defer,
+        /// so no completion can clear another job's marker. The flush
+        /// decode increments only from zero (see `decodeFlushedSnapshot`).
+        var decodeInFlight = 0
+        /// VAD passes dispatched or running, counted like `decodeInFlight`.
+        var vadInFlight = 0
+        /// Span decodes currently inside a C call (`decodeSpan`). At most
+        /// one runs at a time, and never alongside a streaming decode or a
+        /// flush decode: `decodeSpan` waits for the streaming jobs to idle
+        /// and throws when a span is already in flight, while
+        /// `maybeScheduleWork` refuses to dispatch streaming work behind a
+        /// running span (or a registered span waiter, see `spanWaiters`).
+        /// Two concurrent transcribes on one session are undefined in the
+        /// runtime, so the overlap is fenced here rather than left to
+        /// callers. Counted into `awaitIdleJobs` so `close()` can never
+        /// free the session under a running span decode.
         var spanInFlight = 0
+        /// Span decodes registered in `enterSpanDecode`'s wait loop.
+        /// While any are registered, `maybeScheduleWork` dispatches no new
+        /// streaming work, so a waiting span cannot be starved by a
+        /// continuous push stream; the waiter's exit re-runs scheduling.
+        var spanWaiters = 0
         var finishing = false
         /// Latched at `close()` entry, in the same lock scope as `finishing`.
         /// Never reset anywhere — a closed engine never reopens a session.
@@ -347,13 +363,16 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
         /// open C session, the VAD model path, the unavailable-VAD report
         /// latch, and the closed latch. The utterance generation advances
         /// (rather than restarting) so a job snapshot from a previous stream
-        /// can never match this one. A span decode still in flight at this
-        /// point is a programming error: the counter is deliberately not
-        /// cleared here, because dropping it would blind `awaitIdleJobs`
-        /// to a C call still running on the session.
+        /// can never match this one. Any decode, VAD pass, or span decode
+        /// still in flight at this point is a programming error: the
+        /// counters are deliberately not cleared here, because dropping
+        /// them would blind `awaitIdleJobs` to C calls still running on the
+        /// session — each job owns its decrement. `openStream` (the only
+        /// caller) refuses while any counter is non-zero, so this
+        /// precondition is the internal invariant behind that guard.
         mutating func resetForStream() {
-            if spanInFlight != 0 {
-                preconditionFailure("resetForStream while a span decode is in flight")
+            if spanInFlight != 0 || decodeInFlight != 0 || vadInFlight != 0 {
+                preconditionFailure("resetForStream while ASR work is in flight")
             }
             totalSamples = 0
             window = []
@@ -363,8 +382,6 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
             lastDecodeDispatchSample = 0
             lastPartialSpeechEndSample = 0
             processedCount = 0
-            decodeInFlight = false
-            vadInFlight = false
             finishing = false
             inbox = []
             lastVADDispatchSample = 0
@@ -460,7 +477,26 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     }
 
     func openStream() throws(ASREngineError) {
-        state.withLock { current in current.resetForStream() }
+        // Any in-flight decode, VAD pass, or span decode still owns the
+        // session: resetting the stream underneath it would strand its
+        // completion accounting (and, in a span waiter's wait window,
+        // zero flags under live jobs), so refuse the open instead. This
+        // covers the waiter window too: a registered waiter is only
+        // waiting while a counter above is non-zero. `resetForStream`
+        // keeps its precondition as the internal invariant behind this
+        // guard.
+        let failure: ASREngineError? = state.withLock { current -> ASREngineError? in
+            guard current.spanInFlight == 0, current.decodeInFlight == 0,
+                  current.vadInFlight == 0
+            else {
+                return .createFailed("cannot open a stream while ASR work is in flight")
+            }
+            current.resetForStream()
+            return nil
+        }
+        if let failure {
+            throw failure
+        }
     }
 
     func push(_ samples: [Float]) {

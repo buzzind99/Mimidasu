@@ -42,7 +42,7 @@ extension CrispASREngine {
         let deadline = ContinuousClock.now + Duration.seconds(timeout)
         while true {
             let inFlight = state.withLock { current in
-                current.decodeInFlight || current.vadInFlight || current.spanInFlight > 0
+                current.decodeInFlight > 0 || current.vadInFlight > 0 || current.spanInFlight > 0
             }
             if !inFlight {
                 return true
@@ -147,7 +147,28 @@ extension CrispASREngine {
         utteranceStart: Int, sessionHandle: OpaquePointer?
     ) -> Bool {
         prepareMutex.withLock { _ in
-            guard state.withLock({ current in current.session }) == sessionHandle else { return false }
+            // Any decode, VAD pass, or span decode that entered after
+            // `flushOpenUtterance`'s drain owns a share of the session
+            // now: skip the flush decode rather than run two transcribes
+            // concurrently. The counter increment below (taken only from
+            // zero, in this same lock scope) makes a span or streaming
+            // decode entering after this point wait or stay undispatched
+            // instead; each owner decrements exactly once in its defer,
+            // so no completion can clobber this decode's marker.
+            let flushAborted = state.withLock { current -> Bool in
+                guard current.session == sessionHandle, current.spanInFlight == 0,
+                      current.decodeInFlight == 0, current.vadInFlight == 0
+                else {
+                    return true
+                }
+                current.decodeInFlight += 1
+                return false
+            }
+            guard !flushAborted else { return false }
+            defer {
+                state.withLock { current in current.decodeInFlight -= 1 }
+                jobFinished.signal()
+            }
             // The flush consumed the whole buffer: advance the processed
             // accounting (as `runDecode` does) or the poll tick would
             // republish the pre-pause backlog as latency while paused.

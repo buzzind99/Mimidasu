@@ -100,9 +100,16 @@ struct CrispASREngineLiveTests {
         let probeURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("mimidasu-vad-env-\(UUID().uuidString).gguf")
         _ = FileManager.default.createFile(atPath: probeURL.path, contents: Data("vad".utf8))
+        // The environment is process-global: save any prior value and
+        // restore it exactly, rather than destroying it with an unset.
+        let priorValue = getenv("MIMIDASU_VAD_MODEL").map { value in String(cString: value) }
         defer {
             try? FileManager.default.removeItem(at: probeURL)
-            unsetenv("MIMIDASU_VAD_MODEL")
+            if let priorValue {
+                setenv("MIMIDASU_VAD_MODEL", priorValue, 1)
+            } else {
+                unsetenv("MIMIDASU_VAD_MODEL")
+            }
         }
         setenv("MIMIDASU_VAD_MODEL", probeURL.path, 1)
 
@@ -166,6 +173,32 @@ struct CrispASREngineLiveTests {
         }
 
         #expect(text != nil, "the FFI call must round-trip; empty text is a valid result")
+    }
+
+    @Test("transcribeSegments zero-pads sub-floor input through the FFI")
+    func transcribeSegmentsPadsShortInput() throws {
+        let engine = try makePreparedEngine()
+        defer { engine.close() }
+
+        // Just under the encoder floor (still padded internally): real
+        // speech from the test clip when present, synthesized bursts
+        // otherwise.
+        let clipPcm = try jaTestSpeechPcm(maxSeconds: 3)
+        let source = clipPcm ?? speechCycles(samples: CrispASREngine.minDecodeSamples)
+        let pcm = Array(source.prefix(CrispASREngine.minDecodeSamples - 2000))
+        let segments = pcm.withUnsafeBufferPointer { buf in
+            engine.lib.transcribeSegments(
+                session: session(engine), pcm: Span(_unsafeElements: buf), languageCode: "ja"
+            )
+        }
+
+        let harvested = try #require(segments, "the padded FFI call must round-trip")
+        if clipPcm != nil {
+            #expect(!harvested.isEmpty, "real speech under the floor still harvests segments")
+        }
+        for segment in harvested {
+            #expect(segment.t0cs >= 0 && segment.t1cs >= segment.t0cs)
+        }
     }
 
     @Test("decodeSpan harvests real segments with centisecond timings")
