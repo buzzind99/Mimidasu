@@ -256,11 +256,12 @@ struct ReadingAnnotatorFusionTests {
         #expect(describe(segments) == [["123", "123", nil]])
     }
 
-    @Test("geminate-fuses kanji-numeral token pairs the engine emits (十回, 一着, 八分)",
+    @Test("geminate-fuses kanji-numeral token pairs the engine emits and fuses 七 plainly (十回, 一着, 八分, 七回)",
           arguments: [
               (["十", "回"], ["じゅう", "かい"], "十回", "jukkai", "じゅっかい"),
               (["一", "着"], ["いち", "ちゃく"], "一着", "icchaku", "いっちゃく"),
-              (["八", "分"], ["はち", "ふん"], "八分", "happun", "はっぷん")
+              (["八", "分"], ["はち", "ふん"], "八分", "happun", "はっぷん"),
+              (["七", "回"], ["なな", "かい"], "七回", "nanakai", "ななかい")
           ])
     func kanjiCounterPairFusion(
         surfaces: [String], readings: [String], text: String, romaji: String, furigana: String

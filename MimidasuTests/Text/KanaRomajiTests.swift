@@ -111,9 +111,16 @@ struct KanaRomajiTests {
         ("ベッド", "beddo"),
         ("エッジ", "ejji"),
         ("ラッパ", "rappa"),
+        ("ざっし", "zasshi"),
+        ("まっちゃ", "maccha"),
     ])
     func sokuonGemination(kana: String, expected: String) {
-        #expect(KanaRomaji.romaji(fromKana: kana) == expected)
+        let romaji = KanaRomaji.romaji(fromKana: kana)
+
+        #expect(romaji == expected)
+        // The apostrophe branch is the fallback only, so a geminating
+        // sokuon never loses its doubled onset to it.
+        #expect(romaji?.hasSuffix("'") == false)
     }
 
     /// A stranded sokuon is an unreleased glottal stop, not a spoken "tsu":
@@ -144,23 +151,6 @@ struct KanaRomajiTests {
     ])
     func strandedSokuonStrands(kana: String, expected: String) {
         #expect(KanaRomaji.romaji(fromKana: kana) == expected)
-    }
-
-    /// A geminating sokuon keeps the doubled onset: the apostrophe branch is
-    /// the fallback only, so none of these lose their gemination.
-    @Test("a geminating sokuon never takes the apostrophe", arguments: [
-        ("いっかい", "ikkai"),
-        ("はっぷん", "happun"),
-        ("ベッド", "beddo"),
-        ("ざっし", "zasshi"),
-        ("まっちゃ", "maccha"),
-        ("いっつ", "ittsu"),
-    ])
-    func geminatingSokuonStaysDoubled(kana: String, expected: String) {
-        let romaji = KanaRomaji.romaji(fromKana: kana)
-
-        #expect(romaji == expected)
-        #expect(romaji?.hasSuffix("'") == false)
     }
 
     /// No dictionary reading puts っ before a kanji; the unmappable mora that

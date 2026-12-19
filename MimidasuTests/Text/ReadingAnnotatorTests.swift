@@ -106,20 +106,9 @@ struct ReadingAnnotatorGuardTests {
         #expect(calls.withLock { count in count } == 2)
     }
 
-    @Test("the static entry point returns the shared annotator's annotations")
-    func staticEntryPointReturnsSharedAnnotations() throws {
-        let segments = try #require(ReadingAnnotator.segments(for: "こんにちは"))
-
-        let expected: [[String?]] = LiveDictionaryRuntime.isAvailable
-            ? [["こんにちは", "konnichiwa", nil]]
-            : []
-
-        #expect(describe(segments) == expected)
-    }
-
-    @Test("the static uncached entry point skips the store and returns the same annotations")
-    func staticCachingEntryPointReturnsSharedAnnotations() throws {
-        let segments = try #require(ReadingAnnotator.segments(for: "こんにちは", caching: false))
+    @Test("the static entry point returns the shared annotator's annotations", arguments: [true, false])
+    func staticEntryPointReturnsSharedAnnotations(caching: Bool) throws {
+        let segments = try #require(ReadingAnnotator.segments(for: "こんにちは", caching: caching))
 
         let expected: [[String?]] = LiveDictionaryRuntime.isAvailable
             ? [["こんにちは", "konnichiwa", nil]]

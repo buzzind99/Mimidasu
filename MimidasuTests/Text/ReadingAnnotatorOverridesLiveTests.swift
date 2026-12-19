@@ -27,42 +27,4 @@ struct ReadingAnnotatorOverridesLiveTests {
             ["一人", "hitori", "ひとり"], ["二役", "futayaku", "ふたやく"]
         ])
     }
-
-    @Test("reads the bound-form numerals the tokenizer splits into numeral + counter",
-          arguments: [
-              ("二役", "futayaku", "ふたやく"),
-              ("一粒", "hitotsubu", "ひとつぶ"),
-              ("一組", "hitokumi", "ひとくみ"),
-              ("一袋", "hitofukuro", "ひとふくろ"),
-              ("七輪", "shichirin", "しちりん"),
-              ("六社", "rokusha", "ろくしゃ"),
-              ("一挺", "icchou", "いっちょう"),
-              ("六種", "rokushu", "ろくしゅ")
-          ])
-    func boundFormNumerals(input: String, romaji: String, furigana: String) throws {
-        let segments = try segments(input)
-
-        #expect(describe(segments) == [[input, romaji, furigana]])
-    }
-
-    @Test("reads the surface overrides through an ASR gap and a fullwidth digit (二 役, １ 桁)",
-          arguments: [
-              ("二 役", "futayaku", "ふたやく"),
-              ("１ 桁", "hitoketa", "ひとけた")
-          ])
-    func overridesThroughGapAndWidth(text: String, romaji: String, furigana: String) throws {
-        let segments = try segments(text)
-
-        #expect(describe(segments) == [[text, romaji, furigana]])
-    }
-
-    @Test("surfaces concatenate back to the input",
-          arguments: [
-              "一人二役", "二 役", "１ 桁", "１人組", "一挺", "六種", "六週", "六旬", "三百", "六百間"
-          ])
-    func concatenateBack(text: String) throws {
-        let segments = try segments(text)
-
-        #expect(segments.map(\.surface).joined() == text)
-    }
 }

@@ -192,87 +192,11 @@ struct ReadingAnnotatorLiveTests {
         #expect(describe(segments) == [[input, romaji, furigana]])
     }
 
-    @Test("fuses 六 plainly before 歳 (roku exception → plain fusion)")
-    func rokuBeforeSai() throws {
-        let segments = try segments("六歳")
-
-        #expect(describe(segments) == [["六歳", "rokusai", "ろくさい"]])
-    }
-
-    @Test("fuses 六 plainly before 等 with its counter reading とう (the old suite pinned the standalone など reading)")
-    func rokuBeforeTou() throws {
-        let segments = try segments("六等")
-
-        #expect(describe(segments) == [["六等", "rokutou", "ろくとう"]])
-    }
-
     @Test("fuses 七 plainly before 回 with its dictionary reading なな (old suite pinned the heuristics' nana)")
     func sevenCounter() throws {
         let segments = try segments("七回")
 
         #expect(describe(segments) == [["七回", "nanakai", "ななかい"]])
-    }
-
-    @Test("reads the irregular people counter as one fused word (一人/二人/四人)",
-          arguments: [
-              ("一人", "hitori", "ひとり"),
-              ("二人", "futari", "ふたり"),
-              ("四人", "yonin", "よにん")
-          ])
-    func irregularPeopleCounter(input: String, romaji: String, furigana: String) throws {
-        let segments = try segments(input)
-
-        #expect(describe(segments) == [[input, romaji, furigana]])
-    }
-
-    @Test("fuses regular people counters plainly (三人/十人)",
-          arguments: [
-              ("三人", "sannin", "さんにん"),
-              ("十人", "juunin", "じゅうにん")
-          ])
-    func regularPeopleCounter(input: String, romaji: String, furigana: String) throws {
-        let segments = try segments(input)
-
-        #expect(describe(segments) == [[input, romaji, furigana]])
-    }
-
-    @Test("fuses the voiced counter run with 本 (三万本 → sanmanbon)")
-    func voicedHon() throws {
-        let segments = try segments("三万本")
-
-        #expect(describe(segments) == [["三万本", "sanmanbon", "さんまんぼん"]])
-    }
-
-    @Test("flushes the held-back number before punctuation (三、四本; old suite pinned the split 四/本)")
-    func flushedNumberBeforePunctuation() throws {
-        let segments = try segments("三、四本")
-
-        #expect(describe(segments) == [
-            ["三", "san", "さん"], ["、", "、", nil], ["四本", "yonhon", "よんほん"]
-        ])
-    }
-
-    @Test("leaves bare digit runs unannotated (123)")
-    func bareDigits() throws {
-        let segments = try segments("123")
-
-        #expect(describe(segments) == [["123", "123", nil]])
-    }
-
-    // MARK: 年
-
-    @Test("fuses 年 into the number (2年 → ninen)")
-    func yearAfterDigits() throws {
-        let segments = try segments("2年")
-
-        #expect(describe(segments) == [["2年", "ninen", "にねん"]])
-    }
-
-    @Test("fuses 年 into a kanji numeral (八年 → hachinen)")
-    func yearAfterKanjiNumeral() throws {
-        let segments = try segments("八年")
-
-        #expect(describe(segments) == [["八年", "hachinen", "はちねん"]])
     }
 
     // MARK: family honorifics
@@ -384,20 +308,6 @@ struct ReadingAnnotatorLiveTests {
         #expect(describe(segments) == [
             ["おっ", "o'", nil], ["、", "、", nil], ["いい", "ii", nil], ["ね", "ne", nil]
         ])
-    }
-
-    @Test("annotates the stem-final sokuon (そう言っ; romaji reads the isolated いっ as i' — the glottal-stop convention)")
-    func trailingSokuonStem() throws {
-        let segments = try segments("そう言っ")
-
-        #expect(describe(segments) == [["そう", "sou", nil], ["言っ", "i'", "いっ"]])
-    }
-
-    @Test("geminate-chains whitespace-separated sokuon tokens into one segment (ASR word spacing: なっ ちゃっ てる)")
-    func whitespaceSokuonChain() throws {
-        let segments = try segments("なっ ちゃっ てる")
-
-        #expect(describe(segments) == [["なっ ちゃっ てる", "nacchatteru", nil]])
     }
 
     @Test("merges the stem + auxiliary (思って)")

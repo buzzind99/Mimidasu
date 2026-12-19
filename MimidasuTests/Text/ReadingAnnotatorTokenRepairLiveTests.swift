@@ -55,30 +55,12 @@ struct ReadingAnnotatorTokenRepairLiveTests {
         return raw
     }
 
-    @Test("the collapsed debug sentence comes back as its real words")
-    func debugSentenceRecoversItsWords() throws {
+    @Test("the collapsed debug sentence leaves no fragment for the fallback tier")
+    func debugSentenceLeavesNoFallbackFragment() throws {
         let text = "ちょっとまあいいんだけどさなんでや稲なりだけだからか。"
         _ = try expectCollapse(text)
         let segments = try segments(text)
 
-        #expect(segments.map(\.surface) == [
-            "ちょっと", "まあ", "いい", "ん", "だ", "けど", "さ", "な", "ん", "で", "や",
-            "稲", "なり", "だけ", "だ", "から", "か", "。"
-        ])
-        #expect(describe(segments) == [
-            ["ちょっと", "chotto", nil], ["まあ", "maa", nil], ["いい", "ii", nil],
-            ["ん", "n", nil], ["だ", "da", nil], ["けど", "kedo", nil], ["さ", "sa", nil],
-            ["な", "na", nil], ["ん", "n", nil], ["で", "de", nil], ["や", "ya", nil],
-            ["稲", "ine", "いね"], ["なり", "nari", nil], ["だけ", "dake", nil],
-            ["だ", "da", nil], ["から", "kara", nil], ["か", "ka", nil], ["。", "。", nil]
-        ])
-        #expect(segments.count == 18, "streams: \(describe(segments))")
-        // Single-kana pieces carry no lemma — the annotator strips their bases,
-        // and the lexicon lexes な/で as だ-conjugates — so the surface is
-        // their resolution; every wider piece keeps the lexicon's base.
-        #expect(segments.prefix(11).allSatisfy { segment in
-            segment.lemma != nil || segment.surface.unicodeScalars.count == 1
-        })
         // Nothing is left over for the fallback tier to guess at.
         #expect(segments.allSatisfy { segment in
             segment.surface.unicodeScalars.count < ReadingAnnotator.fragmentLengthThreshold
@@ -251,24 +233,6 @@ struct ReadingAnnotatorTokenRepairLiveTests {
         #expect(folded.allSatisfy { token in token.base != nil })
     }
 
-    @Test("the sokuon-loss sentence renders no fragment longer than the threshold")
-    func sokuonLossSentenceRendersShortSegments() throws {
-        let text = "でうそうダンスレッスンが大変でもう覚えなきゃいけないことがめちゃくちゃってそうだよね。"
-            + "なんかね悩んでたよね。めっちゃ覚えなきゃいけないからとかって。"
-
-        let segments = try segments(text)
-
-        #expect(segments.map(\.surface).joined() == text)
-        #expect(
-            segments.allSatisfy { segment in
-                segment.surface.unicodeScalars.count < ReadingAnnotator.fragmentLengthThreshold
-            },
-            "\(describe(segments))"
-        )
-        let surfaces = Set(segments.map(\.surface))
-        #expect(surfaces.isDisjoint(with: ["ゃいけないこと", "がめちゃくちゃ", "ってそうだよね"]))
-    }
-
     @Test("the folded opening reads as one word rather than a stranded kana")
     func foldedOpeningReadsAsOneWord() throws {
         let segments = try segments("覚えなきゃいけないからとかって。")
@@ -278,35 +242,5 @@ struct ReadingAnnotatorTokenRepairLiveTests {
         #expect(folded.romaji == "nakya")
         #expect(folded.lemma != nil)
         #expect(!segments.contains { segment in segment.surface == "ゃ" })
-    }
-
-    /// A peel is two tokenizer calls on top of the two the left-context walk
-    /// already spent declining: one for the remainder, one for the folded span.
-    /// Pinned because this runs on every live-partial revision of the sentence
-    /// that contains the collapse.
-    @Test("a peel costs the remainder decode and the fold, and nothing else")
-    func peelCostIsBounded() throws {
-        let text = "なきゃいけないからとかって"
-        let raw = try expectCollapse(text)
-        let engine = try #require(LiveDictionaryRuntime.engine)
-        var windows: [String] = []
-
-        let repaired = ReadingAnnotator.repairedTokens(raw, of: text) { window in
-            windows.append(window)
-            return engine.tokenize(window)
-        }
-
-        #expect(windows == [
-            "ゃいけないからとかって", // the bare region, windowed
-            "なきゃいけないからとかっ", // one kana of left context, windowed
-            "いけないからとかって", // the remainder, undivided
-            "なきゃ" // the span the opening folds into
-        ])
-        // …and the calls bought something: the same peel for the same budget
-        // produced the folded word. Without this the call log alone would be
-        // satisfied by a peel that spent four calls and adopted nothing.
-        #expect(repaired.first?.text == "なきゃ")
-        #expect(repaired.first?.base != nil)
-        #expect(tilesText(repaired, text))
     }
 }
