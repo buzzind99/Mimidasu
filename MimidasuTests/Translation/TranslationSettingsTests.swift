@@ -714,3 +714,39 @@ extension TranslationSettingsTests {
         #expect(!settings.isConfigured(for: .google))
     }
 }
+
+// MARK: - Archive concurrency
+
+@MainActor
+extension TranslationSettingsTests {
+    @Test("archive concurrency defaults to four when the key is absent")
+    func archiveConcurrencyDefaultsToFourWhenAbsent() throws {
+        let (settings, _) = try makeSUT()
+
+        #expect(settings.archiveConcurrencyLevel == .four)
+    }
+
+    @Test(
+        "archive concurrency level persists across instances",
+        arguments: [ArchiveConcurrencyLevel.one, .two, .four, .eight]
+    )
+    func archiveConcurrencyLevelPersists(level: ArchiveConcurrencyLevel) throws {
+        let (first, defaults) = try makeSUT()
+        first.archiveConcurrencyLevel = level
+
+        let (second, _) = try makeSUT(defaults: defaults)
+
+        #expect(second.archiveConcurrencyLevel == level)
+    }
+
+    @Test("an invalid persisted archive concurrency raw value falls back to four")
+    func invalidArchiveConcurrencyFallsBackToFour() throws {
+        let suiteName = "test.TranslationSettings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.set(99, forKey: "translation.archiveConcurrency")
+
+        let (settings, _) = try makeSUT(defaults: defaults)
+
+        #expect(settings.archiveConcurrencyLevel == .four)
+    }
+}

@@ -1,5 +1,6 @@
 import Foundation
 @testable import Mimidasu
+import Synchronization
 import Testing
 
 /// Tests `AppModel`'s bulk archive-translation surface over a seeded
@@ -564,5 +565,181 @@ extension AppModelArchiveTranslationTests {
             engine.recordedBatches == [["こんにちは"], ["さようなら"], ["おはよう"]],
             "the walk re-sends every sentence"
         )
+    }
+}
+
+extension AppModelArchiveTranslationTests {
+
+    // MARK: - Paused toast
+
+    @Test("the paused toast holds through an airborne landing and clears when the probe launches")
+    func pausedToastHoldsThroughAirborneLandingAndClearsAtProbeLaunch() async {
+        let run = await beginRateLimitedRun()
+
+        #expect(
+            await pollUntil(timeout: resultTimeout) { run.fake.enteredCount == 2 },
+            "the prime wave fills the cap of two"
+        )
+
+        run.engineGate.release()
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                archiveToast(run.sut.model)?.title == "Paused — rate limited"
+                    && archiveToast(run.sut.model)?.body == "Archive translation resumes automatically"
+            },
+            "the rate-limited first flight pauses the progress card"
+        )
+
+        #expect(
+            await landAirborneSibling(sut: run.sut, engineGate: run.engineGate),
+            "the airborne sibling lands during the cooldown"
+        )
+        #expect(
+            archiveToast(run.sut.model)?.title == "Paused — rate limited",
+            "the paused copy survives the airborne landing"
+        )
+        #expect(archiveToast(run.sut.model)?.body == "Archive translation resumes automatically")
+
+        #expect(
+            await pollUntil(timeout: resultTimeout) { run.sleepGate.parkCount >= 1 },
+            "the emptied pool parks in the cooldown wait"
+        )
+        run.clock.advance(by: .seconds(61))
+        run.sleepGate.releaseAll()
+        #expect(
+            await pollUntil(timeout: resultTimeout) { run.fake.enteredCount == 3 },
+            "the probe sentence enters the engine once the cooldown expires"
+        )
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                archiveToast(run.sut.model)?.title.hasPrefix("Translating to") == true
+            },
+            "the probe launch restores the progress copy"
+        )
+
+        for _ in 0 ..< 5 {
+            run.engineGate.release()
+        }
+        #expect(
+            await pollUntil(timeout: resultTimeout) {
+                !run.sut.model.archiveTranslationRunning
+                    && run.sut.model.archiveTranslationJob.translatedCount == 2
+            },
+            "the resumed run drains to idle with both successes counted"
+        )
+        #expect(
+            run.sut.model.archiveTranslationJob.failureIndexes == [0],
+            "the rate-limited sentence is the run's one recorded failure"
+        )
+    }
+
+    /// Installs the fake clock/sleep and the scripted engine, then begins
+    /// the capped run. The pieces stay with the caller because the later
+    /// phases release the gates and advance the clock themselves.
+    private func beginRateLimitedRun() async -> RateLimitedRunDrive {
+        let sut = await makeSUT()
+        sut.model.translationSettings.archiveConcurrencyLevel = .two
+
+        // The cooldown runs on the fake clock and a gate-parked sleep, so
+        // the pause stays frozen until the test advances time itself — a
+        // real sleep would expire inside the assertions that follow.
+        let clock = FakeClock()
+        let sleepGate = SleepGate()
+        sut.model.archiveTranslationJob.now = { clock.now() }
+        sut.model.archiveTranslationJob.sleep = { _ in await sleepGate.park() }
+
+        let engineGate = CountingGate()
+        let fake = PeakTrackingEngine(gate: engineGate)
+        fake.script(
+            text: "こんにちは",
+            outcome: .throwError(.rateLimited),
+            hookValue: 60,
+            hookFires: 1
+        )
+        try? sut.model.translationSettings.saveKey("sk-test-openai", for: .openai)
+        sut.model.retranslate.retranslateEngineFactory = { requested, _ in requested == .openai ? fake : nil }
+
+        sut.model.beginArchiveTranslation(engine: .openai, lang: "fr", sessionID: sut.id)
+        return RateLimitedRunDrive(
+            sut: sut, clock: clock, sleepGate: sleepGate, engineGate: engineGate, fake: fake
+        )
+    }
+
+    /// Releases the airborne sibling and reports whether its landing
+    /// arrived while the cooldown freeze holds.
+    private func landAirborneSibling(
+        sut: ArchiveTranslationSUT, engineGate: CountingGate
+    ) async -> Bool {
+        engineGate.release()
+        return await pollUntil(timeout: resultTimeout) {
+            sut.model.archiveTranslationJob.translatedCount == 1
+        }
+    }
+}
+
+// MARK: - Paused-toast run doubles
+
+/// The pieces of a begun rate-limited run that later phases drive by
+/// releasing gates and advancing the clock.
+private struct RateLimitedRunDrive {
+    let sut: ArchiveTranslationSUT
+    let clock: FakeClock
+    let sleepGate: SleepGate
+    let engineGate: CountingGate
+    let fake: PeakTrackingEngine
+}
+
+/// A manually advanced clock for the cooldown wait: the job reads `now`
+/// on the main actor while the test advances time between polls, so the
+/// instant is mutex-guarded rather than actor-bound.
+private final class FakeClock: @unchecked Sendable {
+    private let instant = Mutex<ContinuousClock.Instant>(ContinuousClock.now)
+
+    func now() -> ContinuousClock.Instant {
+        instant.withLock { current in current }
+    }
+
+    func advance(by duration: Duration) {
+        instant.withLock { current in current += duration }
+    }
+}
+
+/// The cooldown wait's sleep gate: each slice parks until the test
+/// releases it, so the fake clock — never real time — decides when the
+/// cooldown expires.
+private final class SleepGate: @unchecked Sendable {
+    private struct State {
+        var waiters: [CheckedContinuation<Void, Never>] = []
+        var parks = 0
+    }
+
+    private let state = Mutex(State())
+
+    var parkCount: Int {
+        state.withLock { current in current.parks }
+    }
+
+    func park() async {
+        await withCheckedContinuation { continuation in
+            state.withLock { current in
+                current.parks += 1
+                current.waiters.append(continuation)
+            }
+        }
+    }
+
+    func releaseSlices(_ count: Int) {
+        let parked = state.withLock { current -> [CheckedContinuation<Void, Never>] in
+            let released = Array(current.waiters.prefix(count))
+            current.waiters.removeFirst(released.count)
+            return released
+        }
+        for waiter in parked {
+            waiter.resume()
+        }
+    }
+
+    func releaseAll() {
+        releaseSlices(Int.max)
     }
 }

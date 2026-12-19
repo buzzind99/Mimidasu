@@ -226,3 +226,142 @@ final class LaneGatedEngine: GatedTranslationEngine {
         super.init(prefix: "JA:", batchSize: 4)
     }
 }
+
+/// Per-text scripted outcome for `PeakTrackingEngine`.
+enum PeakScriptedOutcome: Sendable {
+    case success
+    case empty
+    case throwError(TranslationEngineError)
+    case throwCancellation
+    case throwForeign
+}
+
+/// A foreign (non-taxonomy) error, for outcomes no engine error case covers.
+struct PeakForeignError: Error {}
+
+/// Engine double that parks each call on a counting gate and records
+/// in-flight concurrency, so pooled-job tests can prove overlap bounds.
+final class PeakTrackingEngine: TranslationEngine, @unchecked Sendable {
+    var onRetry: (@Sendable (RetryProgress) -> Void)?
+    var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
+    let preferredBatchSize = 1
+
+    private struct State {
+        var current = 0
+        var peak = 0
+        var entered = 0
+        var completions = 0
+        var batches: [[String]] = []
+        var hookValueByText: [String: TimeInterval?] = [:]
+        var hookFiresByText: [String: Int] = [:]
+        var outcomeByText: [String: PeakScriptedOutcome] = [:]
+    }
+
+    private let gate: CountingGate
+    private let prefix: String
+    private let state = Mutex(State())
+
+    init(gate: CountingGate, prefix: String = "P:") {
+        self.gate = gate
+        self.prefix = prefix
+    }
+
+    /// Scripts one text. The hook value is stored as `.some(hookValue)` so
+    /// firing with a nil value stays encodable via `hookFires > 0`.
+    func script(
+        text: String, outcome: PeakScriptedOutcome = .success,
+        hookValue: TimeInterval? = nil, hookFires: Int = 0
+    ) {
+        state.withLock { current in
+            current.outcomeByText[text] = outcome
+            current.hookValueByText[text] = .some(hookValue)
+            current.hookFiresByText[text] = hookFires
+        }
+    }
+
+    func clearScripts() {
+        state.withLock { current in
+            current.outcomeByText.removeAll()
+            current.hookValueByText.removeAll()
+            current.hookFiresByText.removeAll()
+        }
+    }
+
+    var peakInFlight: Int {
+        state.withLock { current in current.peak }
+    }
+
+    var currentInFlight: Int {
+        state.withLock { current in current.current }
+    }
+
+    var completionsCount: Int {
+        state.withLock { current in current.completions }
+    }
+
+    var enteredCount: Int {
+        state.withLock { current in current.entered }
+    }
+
+    var recordedBatches: [[String]] {
+        state.withLock { current in current.batches }
+    }
+
+    func translate(_ texts: [String]) async throws -> [String] {
+        state.withLock { current in
+            current.current += 1
+            current.peak = max(current.peak, current.current)
+            current.entered += 1
+            current.batches.append(texts)
+        }
+        // The gate itself never throws, so cancellation releases a parked
+        // acquire and lets `checkCancellation` surface the cancellation here.
+        do {
+            await withTaskCancellationHandler {
+                await gate.acquire()
+            } onCancel: {
+                gate.release()
+            }
+            try Task.checkCancellation()
+        } catch {
+            state.withLock { current in
+                current.current -= 1
+                current.completions += 1
+            }
+            throw error
+        }
+        let text = texts.first ?? ""
+        let scriptedHook = state.withLock { current -> (Int, TimeInterval?) in
+            let storedValue = current.hookValueByText[text]
+            let value = storedValue.flatMap { innerValue in innerValue }
+            return (current.hookFiresByText[text] ?? 0, value)
+        }
+        let (fires, hookValue) = scriptedHook
+        // The hook fires before the outcome resolves so a rate-limit notice
+        // and a terminal throw stay separate events.
+        if fires > 0 {
+            for _ in 0 ..< fires {
+                onRateLimit?(hookValue)
+            }
+        }
+        let outcome = state.withLock { current in
+            current.outcomeByText[text] ?? .success
+        }
+        state.withLock { current in
+            current.current -= 1
+            current.completions += 1
+        }
+        switch outcome {
+        case .success:
+            return texts.map { text in "\(prefix)\(text)" }
+        case .empty:
+            return [""]
+        case let .throwError(error):
+            throw error
+        case .throwCancellation:
+            throw CancellationError()
+        case .throwForeign:
+            throw PeakForeignError()
+        }
+    }
+}
