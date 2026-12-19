@@ -50,9 +50,10 @@ staged_crispasr_files() {
 
 # The app-sized runtime is relinked from the dlsym manifest in
 # CrispASRLibrary; a stale copy from an older build can exist at the expected
-# path and still package. Check the required session exports — including
-# backend detection and the segment timings — rather than existence alone:
-# the app binds them as required, so a runtime without them must not ship.
+# path and still package. Check the session exports — the core session
+# symbols and backend detection the app binds as required, plus the segment
+# timings it binds optionally — rather than existence alone, so a runtime
+# without any of them must not ship.
 app_runtime_has_symbols() {
   local dylib="$1" exported symbol
   exported="$(nm -gU "${dylib}" 2>/dev/null | awk '{print $3}')" || return 1

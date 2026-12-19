@@ -44,6 +44,10 @@ protocol CrispASRLibraryAPI: AnyObject {
         parameters: CrispASRVADParameters
     ) -> (count: Int32, spans: UnsafeMutablePointer<Float>?)?
     func vadFree(_ spans: UnsafeMutablePointer<Float>?)
+    /// True when the segment-timing symbols are bound, so a span decode can
+    /// harvest per-segment times. A runtime without them still serves the
+    /// streaming `transcribeText` path; only span decodes fail.
+    var hasSegmentTimings: Bool { get }
     /// Detects the CrispASR backend name from a GGUF's `general.architecture`
     /// header. Nil when the file can't be parsed — callers fall back to a
     /// known-good backend name.
@@ -58,6 +62,10 @@ extension CrispASRLibraryAPI {
         session: OpaquePointer?, pcm: borrowing Span<Float>, languageCode: String
     ) -> [DecodedSegment]? {
         nil
+    }
+
+    var hasSegmentTimings: Bool {
+        false
     }
 
     func detectBackend(modelPath: String) -> String? {
@@ -151,18 +159,19 @@ final class CrispASRLibrary {
         }
     }()
 
-    /// Binds the C symbols; throws when the dylib cannot be loaded.
+    /// Binds the C symbols; throws `.runtimeNotFound` when the dylib cannot
+    /// be loaded or lacks a required symbol.
     static func open() throws -> CrispASRLibrary {
         let handle: UnsafeMutableRawPointer
         switch library {
         case let .success(h): handle = h
         case let .failure(error): throw error
         }
-        return CrispASRLibrary(handle: handle)
+        return try CrispASRLibrary(handle: handle)
     }
 
-    private init(handle: UnsafeMutableRawPointer) {
-        bind(from: handle)
+    private init(handle: UnsafeMutableRawPointer) throws {
+        try bind(from: handle)
     }
 
     // MARK: - Symbols
@@ -170,6 +179,13 @@ final class CrispASRLibrary {
     /// True when the runtime carries the optional VAD dispatcher ABI.
     var hasVADSymbols: Bool {
         fnVadSlices != nil && fnVadFree != nil
+    }
+
+    /// True when both segment-timing symbols bound. Optional at bind time:
+    /// a runtime without them still transcribes streaming text, and span
+    /// decodes fail cleanly instead of launching without timings.
+    var hasSegmentTimings: Bool {
+        fnResultSegmentT0 != nil && fnResultSegmentT1 != nil
     }
 
     /// Absolute path of the bundled FireRedVAD model, or nil. Resolution
@@ -344,6 +360,26 @@ final class CrispASRLibrary {
         debugFallbackSubdirectory: "crispasr"
     )
 
+    /// Every symbol `bind` requires, in bind order. The first entry absent
+    /// from a bound set is the one `bind` names in its refusal.
+    static let requiredSymbolNames: [String] = [
+        "crispasr_set_gpu_backend",
+        "crispasr_session_open_explicit",
+        "crispasr_session_close",
+        "crispasr_session_transcribe_lang",
+        "crispasr_session_result_n_segments",
+        "crispasr_session_result_segment_text",
+        "crispasr_session_result_free",
+        "crispasr_detect_backend_from_gguf"
+    ]
+
+    /// The first required symbol (in bind order) missing from
+    /// `boundNames`, or nil when every required symbol bound. Pure over
+    /// the name table so the ordering is unit-testable without a dylib.
+    static func firstMissingRequiredSymbol(boundNames: Set<String>) -> String? {
+        requiredSymbolNames.first { name in !boundNames.contains(name) }
+    }
+
     private static func openLibrary() throws -> UnsafeMutableRawPointer {
         let result = DylibLoader.open(candidates: dylibCandidates)
         guard let handle = result.handle else {
@@ -352,7 +388,7 @@ final class CrispASRLibrary {
         return handle
     }
 
-    private func bind(from handle: UnsafeMutableRawPointer) {
+    private func bind(from handle: UnsafeMutableRawPointer) throws {
         func fn<T>(_ name: String, _ type: T.Type) -> T? {
             guard let p = dlsym(handle, name) else { return nil }
             return unsafeBitCast(p, to: type)
@@ -382,11 +418,26 @@ final class CrispASRLibrary {
         fnShutdown = fn("crispasr_shutdown", FnShutdown.self)
             ?? fn("_Z23crispasr_vad_free_cachev", FnShutdown.self)
 
-        guard fnSetGpuBackend != nil, fnOpenExplicit != nil, fnSessionClose != nil,
-              fnTranscribeLang != nil, fnResultNSegments != nil, fnResultSegmentText != nil,
-              fnResultFree != nil, fnDetectBackend != nil
-        else {
-            preconditionFailure("libcrispasr: missing required symbols")
+        // A missing required symbol throws (naming the first one missing,
+        // in bind order) rather than trapping: a stale dylib must surface
+        // as `.runtimeNotFound` so the factory can fall back or fail Start
+        // with the real reason. The timing, VAD, and shutdown symbols stay
+        // optional — see their bindings above.
+        let symbolPresence: [String: Bool] = [
+            "crispasr_set_gpu_backend": fnSetGpuBackend != nil,
+            "crispasr_session_open_explicit": fnOpenExplicit != nil,
+            "crispasr_session_close": fnSessionClose != nil,
+            "crispasr_session_transcribe_lang": fnTranscribeLang != nil,
+            "crispasr_session_result_n_segments": fnResultNSegments != nil,
+            "crispasr_session_result_segment_text": fnResultSegmentText != nil,
+            "crispasr_session_result_free": fnResultFree != nil,
+            "crispasr_detect_backend_from_gguf": fnDetectBackend != nil
+        ]
+        let boundNames = Set(
+            Self.requiredSymbolNames.filter { name in symbolPresence[name] == true }
+        )
+        if let missing = Self.firstMissingRequiredSymbol(boundNames: boundNames) {
+            throw ASREngineError.runtimeNotFound("missing required symbol \(missing)")
         }
 
         // The function pointer lives inside the dylib, so dladdr recovers
