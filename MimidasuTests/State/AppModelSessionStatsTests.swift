@@ -1,9 +1,8 @@
 @testable import Mimidasu
 import Testing
 
-/// Tests the SESSION-card stats plumbing on `AppModel`: the character count
-/// (Σ transcript text, translations excluded) and the session clock anchors
-/// (`onSessionBegin` sets the start + clears the previous end; `stop`
+/// Tests the SESSION-card stats plumbing on `AppModel`: the session clock
+/// anchors (`onSessionBegin` sets the start + clears the previous end; `stop`
 /// freezes the end while the start anchor survives, so duration stops
 /// counting; a capture death anchors `captureLostAt` until restart/new
 /// session). The mm:ss formatting itself is view logic (`SidebarView`).
@@ -18,20 +17,6 @@ struct AppModelSessionStatsTests {
         let model = makeIdleModel(suite: "test.AppModelStats")
         await model.initialModelCheck?.value
         return model
-    }
-
-    // MARK: - Character count
-
-    @Test("the character count sums the transcript text")
-    func characterCountSumsTranscriptText() async {
-        let model = await makeSUT()
-
-        #expect(model.pane.characterCount == 0, "a fresh session counts nothing")
-
-        model.sessionController.onSentence?(makeSentence(index: 0, text: "テスト"))
-        model.sessionController.onSentence?(makeSentence(index: 1, text: "こんにちは"))
-
-        #expect(model.pane.characterCount == 8)
     }
 
     // MARK: - Session clock

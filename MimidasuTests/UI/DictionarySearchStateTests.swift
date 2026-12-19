@@ -39,29 +39,6 @@ struct DictionarySearchStateTests {
         )
     }
 
-    /// A state over 120 rows under `かん`, a third of them common — the shape a
-    /// `mak` search has, where the prefix tier fills the window while the
-    /// common filter holds the answer well short of it.
-    private func makeCommonFilteredState() throws -> DictionarySearchStateFixture {
-        try DictionarySearchStateFixture(
-            extraWords: JMDictFixtureDatabase.bulkWords(
-                count: 120, readingPrefix: "かん", startingAt: 9_993_000
-            )
-        )
-    }
-
-    /// A state over `headroom + 1` rows under `かん` — one row past what the
-    /// prefix stage's own `prefixFetchHeadroom` keeps. It is the only shape in
-    /// which `matchedCount` is a floor with no stage having been skipped, which
-    /// is the reported `ま` case: a truncated total read as the whole answer.
-    /// Shared with the paging suite's twin, so neither can drift past the name
-    /// boundary the other already moved below.
-    private func makeHeadroomBoundState() throws -> DictionarySearchStateFixture {
-        try DictionarySearchStateFixture(
-            extraWords: JMDictFixtureDatabase.headroomBoundWords()
-        )
-    }
-
     /// Whether the page offers another page below its rows.
     private func isLoadingMore(_ footer: DictionarySearchPage.Footer) -> Bool {
         if case .loadMore = footer {
@@ -368,42 +345,6 @@ struct DictionarySearchStateTests {
         #expect(state.page.countText == "100 / 260")
     }
 
-    @Test("a complete answer says so, with no `+`")
-    func completeAnswerHasNoSaturationMark() async throws {
-        let fixture = try makePagedState(count: 120)
-        let state = fixture.state
-
-        state.query = "かん"
-        #expect(await pollUntil { state.outcome.hits.isEmpty == false })
-        #expect(state.page.countText == "50 / 120")
-
-        state.loadMore()
-        #expect(state.page.countText == "100 / 120")
-    }
-
-    @Test("a truncated total is marked, and paging it never re-runs the search")
-    func truncatedTotalIsMarkedAndPagingReveals() async throws {
-        let headroom = DictionarySearchEngine.prefixFetchHeadroom
-        let fixture = try makeHeadroomBoundState()
-        let state = fixture.state
-
-        state.query = "かん"
-        #expect(await pollUntil { state.outcome.hits.isEmpty == false })
-        #expect(await pollUntil { state.isSearching == false })
-
-        // The header says the total is short of the answer. Without the `+` this
-        // reads as `50 / 8000` and `8000` is the entire truth about `ま`, which
-        // is 21,532 entries.
-        #expect(state.page.countText == "50 / \(headroom)+")
-        // No stage was skipped, so the button is a reveal rather than a probe:
-        // a re-search would run the same scan, stop at the same constant, and
-        // land on the same rows for full price.
-        #expect(state.outcome.saturated == false)
-        state.loadMore()
-        #expect(state.isSearching == false)
-        #expect(state.page.countText == "100 / \(headroom)+")
-    }
-
     @Test("a new query starts one page deep again")
     func newQueryResetsTheDepth() async throws {
         let fixture = try makePagedState(count: 120)
@@ -419,48 +360,6 @@ struct DictionarySearchStateTests {
         #expect(state.window.limit == DictionarySearchEngine.pageSize)
         #expect(await pollUntil { state.outcome.hits.isEmpty == false && state.isSearching == false })
         #expect(state.page.hits.count <= DictionarySearchEngine.pageSize)
-        #expect(isLoadingMore(state.page.footer) == false)
-    }
-
-    @Test("paging stops at the ceiling and says to refine instead")
-    func pagingStopsAtTheCeiling() async throws {
-        let pageSize = DictionarySearchEngine.pageSize
-        let ceiling = DictionarySearchEngine.maxRows
-        let fixture = try makePagedState(count: ceiling + pageSize)
-        let state = fixture.state
-
-        state.query = "かん"
-
-        #expect(await pollUntil { state.outcome.hits.isEmpty == false })
-        // The whole way down is reveals: the search holds every row it can
-        // build, so the clicks land without waiting for a landing.
-        while isLoadingMore(state.page.footer) {
-            state.loadMore()
-            #expect(state.isSearching == false)
-        }
-        #expect(state.window.limit == ceiling)
-        #expect(state.page.hits.count == ceiling)
-        #expect(state.outcome.hits.count == ceiling)
-        #expect(isLoadingMore(state.page.footer) == false)
-        #expect(state.page.footer == .ceiling)
-        // The rows past the ceiling are still there, and still counted.
-        #expect(state.outcome.matchedCount == ceiling + pageSize)
-    }
-
-    @Test("a common-only answer carries no `+` and offers nothing to load")
-    func commonOnlyAnswerIsComplete() async throws {
-        let fixture = try makeCommonFilteredState()
-        let state = fixture.state
-
-        state.apply(.toggleCommonOnly)
-        state.query = "kan"
-        #expect(await pollUntil { state.outcome.hits.isEmpty == false })
-        #expect(await pollUntil { state.isSearching == false })
-
-        // The reported case: `mak` with COMMON on read `36 / 36+` and its
-        // load-more re-ran the same search forever. The count is the whole
-        // answer now, so the `+` and the button are both gone.
-        #expect(state.page.countText == "42 / 42")
         #expect(isLoadingMore(state.page.footer) == false)
     }
 

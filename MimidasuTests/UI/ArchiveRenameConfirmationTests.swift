@@ -154,23 +154,19 @@ struct ArchiveRenameConfirmationActionTests {
     }
 }
 
-/// The language badge's code: the uppercase primary subtag of a raw code —
-/// the archive chips' badge and the target-language picker's row badge.
-@Suite("Archive language badge", Tier2Trait())
-struct ArchiveLanguageBadgeTests {
+/// The language chip: its badge code — the uppercase primary subtag of a
+/// raw code, shared with the target-language picker's row badge — and its
+/// VoiceOver text: the counts, plus the "translating" note while a bulk
+/// run claims the language — one string for the chip and the banner's
+/// viewed-language label.
+@Suite("Archive language chip accessibility", Tier2Trait())
+struct ArchiveLanguageChipAccessibilityTests {
 
     @Test("an unknown code keeps its own badge, never the target-language fallback")
     func unknownCodeKeepsItsOwnBadge() {
         #expect(LanguageBadge.code(for: "xx") == "XX")
         #expect(ArchiveLanguageCount(lang: "xx", translated: 0).badgeCode == "XX")
     }
-}
-
-/// The language chip's VoiceOver text: the counts, plus the "translating"
-/// note while a bulk run claims the language — one string for the chip and
-/// the banner's viewed-language label.
-@Suite("Archive language chip accessibility", Tier2Trait())
-struct ArchiveLanguageChipAccessibilityTests {
 
     @Test(
         "the chip reads its counts, plus the translating note while a run claims it",

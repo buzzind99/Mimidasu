@@ -11,14 +11,10 @@ struct ArchiveTranslationPartialSummaryTests {
 
     @Test("a run stopped by a lowered bound names its unattempted remainder and Continue fills it", Tier0Trait())
     func loweredBoundPartialSummaryContinueFillsRemainder() async {
-        let sut = await makeSUT()
-        sut.model.translationSettings.archiveConcurrencyLevel = .two
-        let engineGate = CountingGate()
-        let fake = PeakTrackingEngine(gate: engineGate)
-        try? sut.model.translationSettings.saveKey("sk-test-openai", for: .openai)
-        sut.model.retranslate.retranslateEngineFactory = { requested, _ in requested == .openai ? fake : nil }
-
-        sut.model.beginArchiveTranslation(engine: .openai, lang: "fr", sessionID: sut.id)
+        let run = await makeCappedRun()
+        let sut = run.sut
+        let engineGate = run.engineGate
+        let fake = run.fake
         #expect(
             await pollUntil(timeout: resultTimeout) { fake.enteredCount == 2 },
             "the prime wave fills the cap of two"
@@ -61,17 +57,13 @@ struct ArchiveTranslationPartialSummaryTests {
 
     @Test("a quota-stopped run names its failed and unattempted sentences", Tier0Trait())
     func quotaStoppedSummaryNamesFailedAndUnattempted() async {
-        let sut = await makeSUT(
-            sentences: ["こんにちは", "さようなら", "おはよう", "ありがとう", "すみません"]
+        let run = await makeCappedRun(
+            sentences: ["こんにちは", "さようなら", "おはよう", "ありがとう", "すみません"],
+            quotaFailsFirstSentence: true
         )
-        sut.model.translationSettings.archiveConcurrencyLevel = .two
-        let engineGate = CountingGate()
-        let fake = PeakTrackingEngine(gate: engineGate)
-        fake.script(text: "こんにちは", outcome: .throwError(.quotaExceeded))
-        try? sut.model.translationSettings.saveKey("sk-test-openai", for: .openai)
-        sut.model.retranslate.retranslateEngineFactory = { requested, _ in requested == .openai ? fake : nil }
-
-        sut.model.beginArchiveTranslation(engine: .openai, lang: "fr", sessionID: sut.id)
+        let sut = run.sut
+        let engineGate = run.engineGate
+        let fake = run.fake
         #expect(
             await pollUntil(timeout: resultTimeout) { fake.enteredCount == 2 },
             "the prime wave fills the cap of two"
@@ -121,5 +113,38 @@ struct ArchiveTranslationPartialSummaryTests {
         )
         #expect(archiveToast(sut.model)?.title == "Archive translation finished")
         #expect(archiveToast(sut.model)?.action?.label == "Retry failed sentences")
+    }
+
+    /// The pieces of a begun capped run that the summaries drive by
+    /// lowering the bound or releasing the engine gate themselves.
+    private struct CappedRunDrive {
+        let sut: ArchiveTranslationSUT
+        let engineGate: CountingGate
+        let fake: PeakTrackingEngine
+    }
+
+    /// The shared capped-run setup both summaries drive: a two-wide bound, a
+    /// gated peak-tracking engine installed for OpenAI, and the begun `fr`
+    /// run. The quota case additionally scripts its first sentence to fail.
+    private func makeCappedRun(
+        sentences: [String]? = nil,
+        quotaFailsFirstSentence: Bool = false
+    ) async -> CappedRunDrive {
+        let sut: ArchiveTranslationSUT = if let sentences {
+            await makeSUT(sentences: sentences)
+        } else {
+            await makeSUT()
+        }
+        sut.model.translationSettings.archiveConcurrencyLevel = .two
+        let engineGate = CountingGate()
+        let fake = PeakTrackingEngine(gate: engineGate)
+        if quotaFailsFirstSentence {
+            fake.script(text: "こんにちは", outcome: .throwError(.quotaExceeded))
+        }
+        try? sut.model.translationSettings.saveKey("sk-test-openai", for: .openai)
+        sut.model.retranslate.retranslateEngineFactory = { requested, _ in requested == .openai ? fake : nil }
+
+        sut.model.beginArchiveTranslation(engine: .openai, lang: "fr", sessionID: sut.id)
+        return CappedRunDrive(sut: sut, engineGate: engineGate, fake: fake)
     }
 }

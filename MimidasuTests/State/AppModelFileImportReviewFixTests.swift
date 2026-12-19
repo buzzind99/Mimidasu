@@ -32,8 +32,9 @@ struct AppModelFileImportReviewFixTests {
 
         #expect(model.importStaging == nil)
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
+        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
         #expect(card?.style == .yellowAuto)
-        #expect(card?.body == "Wait a moment while models finish loading, then try again.")
+        #expect(card?.body == FileImportCopy.entryModelsLoading.body, "the models-loading refusal")
     }
 
     @Test("staging with no model on disk refuses with the download toast")
@@ -52,7 +53,9 @@ struct AppModelFileImportReviewFixTests {
 
         #expect(model.importStaging == nil)
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
-        #expect(card?.body == "Download a model to get started.")
+        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
+        #expect(card?.style == .yellowAuto)
+        #expect(card?.body == FileImportCopy.entryNoModel.body, "the no-model refusal")
     }
 
     @Test("staging during a live session refuses with the end-session toast")
@@ -74,7 +77,9 @@ struct AppModelFileImportReviewFixTests {
 
         #expect(model.importStaging == nil)
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportEntryRefused }
-        #expect(card?.body == "End the current session before importing a file.")
+        #expect(card?.key == ToastKey.fileImportEntryRefused, "the entry-refusal card")
+        #expect(card?.style == .yellowAuto)
+        #expect(card?.body == FileImportCopy.entryLiveSession.body, "the live-session refusal outranks the others")
     }
 
     @Test("staging behind a pending disclosure sheet refuses silently")
@@ -100,36 +105,39 @@ struct AppModelFileImportReviewFixTests {
 
     // MARK: - Manual kick under lock
 
-    @Test("a manual translation request under the import lock posts the sticky card")
-    func manualKickLockedPostsStickyCard() {
+    enum ManualKickEntry {
+        case request
+        case retryFailed
+        case begin
+    }
+
+    @Test(
+        "every manual archive-translation entry under the import lock posts the sticky card and claims nothing",
+        arguments: [ManualKickEntry.request, .retryFailed, .begin]
+    )
+    func manualKickLockedPostsStickyCard(entry: ManualKickEntry) {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportReviewFix.kick"
+            url: url, suite: "test.AppModelFileImportReviewFix.kick.\(entry)"
         )
 
-        model.requestArchiveTranslation(
-            engine: .appleFast, lang: "en", sessionID: 1, presenter: .mainWindow
-        )
+        switch entry {
+        case .request:
+            model.requestArchiveTranslation(
+                engine: .appleFast, lang: "en", sessionID: 1, presenter: .mainWindow
+            )
+        case .retryFailed:
+            model.retryFailedArchiveTranslation()
+        case .begin:
+            model.beginArchiveTranslation(engine: .appleFast, lang: "en", sessionID: 1)
+        }
 
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportManualKick }
         #expect(card?.style == .yellowPersistent)
         #expect(card?.title == "Translation unavailable during import")
         #expect(card?.body.contains("transcribing an imported file") == true)
         #expect(!model.archiveTranslationJob.activity.isBusy, "zero claims under lock")
-    }
-
-    @Test("retry-failed under the import lock posts the same sticky card")
-    func retryLockedPostsStickyCard() {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportReviewFix.retry"
-        )
-
-        model.retryFailedArchiveTranslation()
-
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportManualKick }
-        #expect(card?.title == "Translation unavailable during import")
-        #expect(!model.archiveTranslationJob.activity.isBusy)
+        #expect(model.archiveTranslationJob.lastRun == nil, "no run was claimed")
     }
 
     // MARK: - Deferred refresh under lock
@@ -276,22 +284,6 @@ struct AppModelFileImportReviewFixTests {
         #expect(model.archiveProjection.summaries.first?.status == .interrupted)
     }
 
-    @Test("begin-archive-translation under the import lock posts the sticky card and claims nothing")
-    func beginUnderLockPostsCard() {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportReviewFix.beginlock"
-        )
-
-        model.beginArchiveTranslation(engine: .appleFast, lang: "en", sessionID: 1)
-
-        let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportManualKick }
-        #expect(card?.title == "Translation unavailable during import")
-        #expect(card?.style == .yellowPersistent)
-        #expect(!model.archiveTranslationJob.activity.isBusy)
-        #expect(model.archiveTranslationJob.lastRun == nil)
-    }
-
     @Test("a deferred refresh drained through a live phase publishes without selecting")
     func deferredRefreshThroughLivePhasePublishesWithoutSelecting() async throws {
         let directory = try TemporaryDirectory()
@@ -367,8 +359,10 @@ struct FileImportJobReviewFixTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { !harness.recorder.terminals.isEmpty })
-        #expect(Array(order.value.prefix(2)) == ["stat", "probe"])
-        #expect(order.value.count == 3, "stat again at the post-checkout revalidation")
+        #expect(order.value.first == "stat", "the press stat is captured before the probe")
+        #expect(order.value.filter { label in label == "probe" }.count == 1, "the probe runs once, after the press stat")
+        #expect(order.value.last == "stat", "stat again at the post-checkout revalidation")
+        #expect(order.value.count == 3)
     }
 
     @Test("a file changed after the press stat restages unavailable with zero decodes")
@@ -429,51 +423,36 @@ struct FileImportJobReviewFixTests {
         #expect(harness.projection.summaries.isEmpty)
     }
 
-    @Test("an interrupted finalize that fails once is retried on the failure path")
-    func interruptedFinalizeRetriedOnFailurePath() async {
-        let attempts = Mutex(0)
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
-            state.decodeResults = [
-                .success([FileImportJobFixtures.jaSegment()]),
-                .failure(.createFailed("boom"))
-            ]
-        }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            finalizeInterruptedFn: { _ in
-                attempts.withLock { current in
-                    current += 1
-                    return current > 1
-                }
-            }
-        )
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
-        guard case .failedWithLanded = harness.recorder.terminals.first else {
-            Issue.record("expected failedWithLanded, got \(harness.recorder.terminals)")
-            return
-        }
-        #expect(attempts.withLock { current in current } == 2)
+    enum InterruptedFinalizePath {
+        case failure
+        case keep
     }
 
-    @Test("an interrupted finalize that fails once is retried on the prompt-keep path")
-    func interruptedFinalizeRetriedOnKeepPath() async {
+    @Test(
+        "an interrupted finalize that fails once is retried on the failure and prompt-keep paths",
+        arguments: [InterruptedFinalizePath.failure, .keep]
+    )
+    func interruptedFinalizeRetriedOnBothPaths(path: InterruptedFinalizePath) async {
         let slot = FileImportJobSlot()
         let attempts = Mutex(0)
         let asr = FileImportFakeASR()
         asr.configure { state in
             state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
-            state.decodeResults = [
-                .success([FileImportJobFixtures.jaSegment("一つ目")]),
-                .success([FileImportJobFixtures.jaSegment("二つ目")])
-            ]
-            state.onDecode = { call in
-                if call == 2 {
-                    slot.flags?.latchCancel()
+            switch path {
+            case .failure:
+                state.decodeResults = [
+                    .success([FileImportJobFixtures.jaSegment()]),
+                    .failure(.createFailed("boom"))
+                ]
+            case .keep:
+                state.decodeResults = [
+                    .success([FileImportJobFixtures.jaSegment("一つ目")]),
+                    .success([FileImportJobFixtures.jaSegment("二つ目")])
+                ]
+                state.onDecode = { call in
+                    if call == 2 {
+                        slot.flags?.latchCancel()
+                    }
                 }
             }
         }
@@ -490,13 +469,23 @@ struct FileImportJobReviewFixTests {
         slot.flags = harness.job.flags
 
         await FileImportJobFixtures.pressAndProceed(harness)
-        #expect(await pollUntil { harness.recorder.prompts == [1] })
-        harness.job.resolvePrompt(keep: true)
+        if path == .keep {
+            #expect(await pollUntil { harness.recorder.prompts == [1] })
+            harness.job.resolvePrompt(keep: true)
+        }
 
         #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
-        guard case .interruptedKeep = harness.recorder.terminals.first else {
-            Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
-            return
+        switch path {
+        case .failure:
+            guard case .failedWithLanded = harness.recorder.terminals.first else {
+                Issue.record("expected failedWithLanded, got \(harness.recorder.terminals)")
+                return
+            }
+        case .keep:
+            guard case .interruptedKeep = harness.recorder.terminals.first else {
+                Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
+                return
+            }
         }
         #expect(attempts.withLock { current in current } == 2)
     }
@@ -638,70 +627,5 @@ struct FileImportJobReviewFixTests {
             return
         }
         #expect(preparing < transcribing, "decoder creation reads preparing, not transcribing")
-    }
-
-    @Test("quit latched during the failure finalize settles silently instead of firing the terminal")
-    func quitDuringFailureFinalizeSettlesSilently() async {
-        let slot = FileImportJobSlot()
-        let attempts = Mutex(0)
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
-            state.decodeResults = [
-                .success([FileImportJobFixtures.jaSegment()]),
-                .failure(.createFailed("boom"))
-            ]
-        }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            finalizeInterruptedFn: { _ in
-                attempts.withLock { current in current += 1 }
-                slot.flags?.latchQuit()
-                return true
-            }
-        )
-        slot.job = harness.job
-        slot.flags = harness.job.flags
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) {
-            attempts.withLock { current in current } >= 1
-        })
-        // Awaiting the producer's end pins the fire point: the quit
-        // settle runs inside the producer before it returns.
-        _ = await harness.job.finishForQuit(timeout: .seconds(5))
-        #expect(harness.recorder.terminals.isEmpty, "no terminal fires into a terminating model")
-        #expect(attempts.withLock { current in current } == 2, "the quit settle re-finalizes once")
-    }
-
-    @Test("quit latched during the complete finalize keeps the landed finalize and stays silent")
-    func quitDuringCompleteFinalizeStaysSilent() async {
-        let slot = FileImportJobSlot()
-        let attempts = Mutex(0)
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 2)]
-            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
-        }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            finalizeCompleteFn: { _, _ in
-                attempts.withLock { current in current += 1 }
-                slot.flags?.latchQuit()
-                return true
-            }
-        )
-        slot.job = harness.job
-        slot.flags = harness.job.flags
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) {
-            attempts.withLock { current in current } >= 1
-        })
-        _ = await harness.job.finishForQuit(timeout: .seconds(5))
-        #expect(harness.recorder.terminals.isEmpty, "no terminal fires into a terminating model")
-        #expect(attempts.withLock { current in current } == 1, "a landed complete finalize is not re-settled")
     }
 }

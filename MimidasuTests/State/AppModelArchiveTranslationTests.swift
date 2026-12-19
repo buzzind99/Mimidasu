@@ -633,6 +633,16 @@ extension AppModelArchiveTranslationTests {
         )
     }
 
+    @Test("the send count reports the missing sentences while the language is partial")
+    func sendCountReportsMissingWhilePartial() async {
+        let sut = await makeSUT(translations: [0: "Seed"])
+
+        let languageSet = sut.model.openArchiveLanguageSet
+
+        #expect(languageSet?.sendCount("fr") == 2)
+        #expect(languageSet?.isComplete("fr") == false)
+    }
+
     /// Installs the fake clock/sleep and the scripted engine, then begins
     /// the capped run. The pieces stay with the caller because the later
     /// phases release the gates and advance the clock themselves.
@@ -689,57 +699,10 @@ private struct RateLimitedRunDrive {
     let fake: PeakTrackingEngine
 }
 
-/// A manually advanced clock for the cooldown wait: the job reads `now`
-/// on the main actor while the test advances time between polls, so the
-/// instant is mutex-guarded rather than actor-bound.
-private final class FakeClock: @unchecked Sendable {
-    private let instant = Mutex<ContinuousClock.Instant>(ContinuousClock.now)
-
-    func now() -> ContinuousClock.Instant {
-        instant.withLock { current in current }
-    }
-
-    func advance(by duration: Duration) {
-        instant.withLock { current in current += duration }
-    }
-}
-
-/// The cooldown wait's sleep gate: each slice parks until the test
-/// releases it, so the fake clock — never real time — decides when the
-/// cooldown expires.
-private final class SleepGate: @unchecked Sendable {
-    private struct State {
-        var waiters: [CheckedContinuation<Void, Never>] = []
-        var parks = 0
-    }
-
-    private let state = Mutex(State())
-
-    var parkCount: Int {
-        state.withLock { current in current.parks }
-    }
-
-    func park() async {
-        await withCheckedContinuation { continuation in
-            state.withLock { current in
-                current.parks += 1
-                current.waiters.append(continuation)
-            }
-        }
-    }
-
-    func releaseSlices(_ count: Int) {
-        let parked = state.withLock { current -> [CheckedContinuation<Void, Never>] in
-            let released = Array(current.waiters.prefix(count))
-            current.waiters.removeFirst(released.count)
-            return released
-        }
-        for waiter in parked {
-            waiter.resume()
-        }
-    }
-
-    func releaseAll() {
-        releaseSlices(Int.max)
-    }
-}
+/// The cooldown doubles are the pool suite's permit-banking copies: one
+/// canonical clock and sleep gate for every cooldown drive, so a release
+/// issued before a park is banked instead of lost. The pool copies also
+/// expose `parkCount`, `releaseSlices(_:)`, and `releaseAll()` with the
+/// same observable meaning this file's drives rely on.
+private typealias FakeClock = PoolFakeClock
+private typealias SleepGate = PoolSleepGate

@@ -261,4 +261,89 @@ struct FileImportJobQuitSettleTests {
         #expect(deleteCalls.withLock { current in current } == 2)
         #expect(harness.projection.summaries.first?.status == .interrupted)
     }
+
+    @Test("quit latched during the complete finalize keeps the landed finalize and stays silent")
+    func quitDuringCompleteFinalizeStaysSilent() async {
+        let slot = FileImportJobSlot()
+        let attempts = Mutex(0)
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 2)]
+            state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
+        }
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: asr, decoder: FileImportFakeDecoder(),
+            finalizeCompleteFn: { _, _ in
+                attempts.withLock { current in current += 1 }
+                slot.flags?.latchQuit()
+                return true
+            }
+        )
+        slot.job = harness.job
+        slot.flags = harness.job.flags
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+
+        #expect(await pollUntil(timeout: 5) {
+            attempts.withLock { current in current } >= 1
+        })
+        _ = await harness.job.finishForQuit(timeout: .seconds(5))
+        #expect(harness.recorder.terminals.isEmpty, "no terminal fires into a terminating model")
+        #expect(attempts.withLock { current in current } == 1, "a landed complete finalize is not re-settled")
+    }
+
+    @Test("quit during the prompt settles the landed row interrupted, silently")
+    func quitDuringPromptingSettlesInterrupted() async {
+        let slot = FileImportJobSlot()
+        let asr = FileImportFakeASR()
+        asr.configure { state in
+            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
+            state.decodeResults = [
+                .success([FileImportJobFixtures.jaSegment("一つ目")]),
+                .success([FileImportJobFixtures.jaSegment("二つ目")])
+            ]
+            state.onDecode = { call in
+                if call == 2 {
+                    slot.flags?.latchCancel()
+                }
+            }
+        }
+        let harness = FileImportJobFixtures.makeHarness(asr: asr, decoder: FileImportFakeDecoder())
+        slot.job = harness.job
+        slot.flags = harness.job.flags
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+        #expect(await pollUntil { harness.recorder.prompts == [1] })
+
+        let finished = await harness.job.finishForQuit(timeout: .seconds(5))
+
+        #expect(finished)
+        #expect(await pollUntil(timeout: 5) { !harness.projection.summaries.isEmpty })
+        #expect(harness.projection.summaries.first?.status == .interrupted)
+        #expect(harness.recorder.terminals.isEmpty)
+    }
+
+    @Test("a quit landing during checkout stays silent with no restage")
+    func checkoutQuitStaysSilent() async {
+        let gate = AsyncGate()
+        let harness = FileImportJobFixtures.makeHarness(
+            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
+            checkoutFn: { _, _ in
+                await gate.wait()
+                throw CancellationError()
+            }
+        )
+
+        await FileImportJobFixtures.pressAndProceed(harness)
+        #expect(await pollUntil { gate.isEntered })
+
+        let quit = Task { await harness.job.finishForQuit(timeout: .seconds(5)) }
+        #expect(await pollUntil { harness.job.flags.isQuitRequested })
+        gate.open()
+        let finished = await quit.value
+
+        #expect(finished)
+        #expect(harness.recorder.terminals.isEmpty)
+        #expect(harness.job.staging.jobState == .checkingOut)
+    }
 }

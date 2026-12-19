@@ -2,8 +2,9 @@
 import Testing
 
 /// Tests `NoticeCenter`: posting shows the message, the injectable scheduler
-/// drives the 2 s auto-dismiss, re-posting resets the timer, and
-/// dismissal/clearing.
+/// drives the 2 s auto-dismiss, re-posting resets the timer, dismissal/
+/// clearing, and the tone state (confirm by default, a warning post travels
+/// with its message, a re-post replaces the tone, dismissal resets it).
 ///
 /// The manual scheduler records every scheduled firing with a cancellable
 /// token; tests fire pending timers deterministically instead of sleeping.
@@ -87,5 +88,49 @@ struct NoticeCenterTests {
 
         #expect(center.message == nil)
         #expect(spy.pendingCount == 0)
+    }
+
+    // MARK: - Tone state
+
+    @Test("a fresh center posts confirm-toned notices by default")
+    func defaultTone() {
+        let center = NoticeCenter()
+
+        #expect(center.tone == .confirm)
+
+        center.post(message: "Text copied")
+        #expect(center.tone == .confirm)
+    }
+
+    @Test("a warning post sets the tone with the message")
+    func warningPost() {
+        let center = NoticeCenter()
+
+        center.post(message: "No dictionary entry for \"無語\"", tone: .warning)
+
+        #expect(center.message == "No dictionary entry for \"無語\"")
+        #expect(center.tone == .warning)
+    }
+
+    @Test("a re-post replaces the tone in place")
+    func repostReplacesTone() {
+        let center = NoticeCenter()
+
+        center.post(message: "No dictionary entry", tone: .warning)
+        center.post(message: "Text copied")
+
+        #expect(center.message == "Text copied")
+        #expect(center.tone == .confirm)
+    }
+
+    @Test("dismiss resets the tone to confirm")
+    func dismissResetsTone() {
+        let center = NoticeCenter()
+
+        center.post(message: "No dictionary entry", tone: .warning)
+        center.dismiss()
+
+        #expect(center.message == nil)
+        #expect(center.tone == .confirm)
     }
 }

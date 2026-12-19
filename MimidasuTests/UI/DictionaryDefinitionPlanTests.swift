@@ -53,84 +53,65 @@ struct DictionaryDefinitionPlanTests {
         ]
     }
 
-    // MARK: - The popover's table
+    // MARK: - The four hosts' tables
 
-    @Test("the popover pages directly: header-row pager, headword, badges, icon copy, bare star, every sense unwrapped")
-    func popoverTable() {
-        let plan = DictionaryDefinitionPlan(mode: .popover)
-
-        #expect(plan.mode == .popover)
-        #expect(plan.entrySelection == .directIndex)
-        #expect(plan.showsEntryPager)
-        #expect(plan.pagerPlacement == .contentHeader)
-        #expect(plan.rendersEntryPager)
-        #expect(plan.showsHeadword)
-        #expect(plan.showsBadges)
-        #expect(plan.favoriteStyle == .popover)
-        #expect(plan.copyPlacement == .icon)
-        #expect(plan.senseLimit == nil)
-        #expect(plan.glossLimit == nil)
-        #expect(!plan.wrapsSensePOS)
+    /// One mode's full rendering table: every flag the hosts hand the
+    /// shared definition, in one row per mode below.
+    struct ModeExpectation {
+        let mode: DictionaryDefinitionMode
+        let selection: DictionaryEntrySelectionPolicy
+        let showsPager: Bool
+        let placement: DictionaryPagerPlacement
+        let rendersPager: Bool
+        let headword: Bool
+        let badges: Bool
+        let star: DictionaryFavoriteStyle
+        let copy: DictionaryCopyPlacement
+        let senseLimit: Int?
+        let glossLimit: Int?
+        let wrapsPOS: Bool
     }
 
-    // MARK: - The sidebar card's table
+    @Test(
+        "each host's plan carries its full rendering table",
+        arguments: [
+            ModeExpectation(
+                mode: .popover, selection: .directIndex, showsPager: true,
+                placement: .contentHeader, rendersPager: true, headword: true, badges: true,
+                star: .popover, copy: .icon, senseLimit: nil, glossLimit: nil, wrapsPOS: false
+            ),
+            ModeExpectation(
+                mode: .sidebarCard, selection: .directIndex, showsPager: false,
+                placement: .hostLabelRow, rendersPager: true, headword: true, badges: true,
+                star: .card, copy: .icon, senseLimit: nil, glossLimit: nil, wrapsPOS: true
+            ),
+            ModeExpectation(
+                mode: .favoritesRow, selection: .promotedLead, showsPager: false,
+                placement: .none, rendersPager: false, headword: false, badges: true,
+                star: .card, copy: .none, senseLimit: nil, glossLimit: nil, wrapsPOS: false
+            ),
+            ModeExpectation(
+                mode: .searchRow, selection: .rowValidatedFallback, showsPager: true,
+                placement: .contentHeader, rendersPager: false, headword: false, badges: false,
+                star: .card, copy: .none, senseLimit: nil, glossLimit: nil, wrapsPOS: false
+            )
+        ]
+    )
+    func modeTable(expected: ModeExpectation) {
+        let plan = DictionaryDefinitionPlan(mode: expected.mode)
 
-    @Test("the sidebar card renders the pager on its own label row and wraps sense POS, with headword, badges, icon copy, tiled star")
-    func sidebarCardTable() {
-        let plan = DictionaryDefinitionPlan(mode: .sidebarCard)
-
-        #expect(plan.mode == .sidebarCard)
-        #expect(plan.entrySelection == .directIndex)
-        #expect(!plan.showsEntryPager)
-        #expect(plan.pagerPlacement == .hostLabelRow)
-        #expect(plan.rendersEntryPager)
-        #expect(plan.showsHeadword)
-        #expect(plan.showsBadges)
-        #expect(plan.favoriteStyle == .card)
-        #expect(plan.copyPlacement == .icon)
-        #expect(plan.senseLimit == nil)
-        #expect(plan.glossLimit == nil)
-        #expect(plan.wrapsSensePOS)
-    }
-
-    // MARK: - The favorites row's table
-
-    @Test("the favorites row opens on the promoted lead: no headword, no pager, badges kept, no copy or star, all senses inline")
-    func favoritesRowTable() {
-        let plan = DictionaryDefinitionPlan(mode: .favoritesRow)
-
-        #expect(plan.mode == .favoritesRow)
-        #expect(plan.entrySelection == .promotedLead)
-        #expect(!plan.showsEntryPager)
-        #expect(plan.pagerPlacement == .none)
-        #expect(!plan.rendersEntryPager)
-        #expect(!plan.showsHeadword)
-        #expect(plan.showsBadges)
-        #expect(plan.favoriteStyle == .card)
-        #expect(plan.copyPlacement == .none)
-        #expect(plan.senseLimit == nil)
-        #expect(plan.glossLimit == nil)
-        #expect(!plan.wrapsSensePOS)
-    }
-
-    // MARK: - The search row's table
-
-    @Test("the search row suppresses headword and badges, asks for a pager it never draws, no copy or star chrome")
-    func searchRowTable() {
-        let plan = DictionaryDefinitionPlan(mode: .searchRow)
-
-        #expect(plan.mode == .searchRow)
-        #expect(plan.entrySelection == .rowValidatedFallback)
-        #expect(plan.showsEntryPager)
-        #expect(plan.pagerPlacement == .contentHeader)
-        #expect(!plan.rendersEntryPager)
-        #expect(!plan.showsHeadword)
-        #expect(!plan.showsBadges)
-        #expect(plan.favoriteStyle == .card)
-        #expect(plan.copyPlacement == .none)
-        #expect(plan.senseLimit == nil)
-        #expect(plan.glossLimit == nil)
-        #expect(!plan.wrapsSensePOS)
+        #expect(plan.mode == expected.mode)
+        #expect(plan.entrySelection == expected.selection)
+        #expect(plan.showsEntryPager == expected.showsPager)
+        #expect(plan.pagerPlacement == expected.placement)
+        #expect(plan.rendersEntryPager == expected.rendersPager)
+        #expect(plan.showsHeadword == expected.headword)
+        #expect(plan.showsBadges == expected.badges)
+        #expect(plan.favoriteStyle == expected.star)
+        #expect(plan.copyPlacement == expected.copy)
+        #expect(plan.senseLimit == expected.senseLimit)
+        #expect(plan.glossLimit == expected.glossLimit)
+        #expect(plan.wrapsSensePOS == expected.wrapsPOS)
     }
 
     // MARK: - Direct-index selection (popover, sidebar card)

@@ -422,47 +422,57 @@ struct AppModelFileImportCheckoutEdgeTests {
         #expect(model.modelURL == active)
     }
 
-    @Test("an import-only checkout failure under the lock leaves live engine health alone")
-    func checkoutFailureUnderLockScopedToImportPick() {
-        let url = AppModelFileImportLockFixtures.tempFileURL()
-        let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportCoverage.checkoutscope"
-        )
-        let failure = ASREngineError.createFailed("lite missing")
-        model.asrModelSettings.select(.haas)
-        model.engineIsMock = true
-        model.importStaging?.picks.modelChoice = .lite
+    enum EngineUnavailableScope {
+        case importPickUnderLock
+        case beginInProgress
 
-        model.sessionController.onEngineUnavailable?(failure)
-        #expect(model.asrEngineFailure == nil, "the import pick's failure stays on the import surface")
-        #expect(model.engineIsMock, "the ignored refusal leaves the mock label untouched")
+        var failureMessage: String {
+            switch self {
+            case .importPickUnderLock: "lite missing"
+            case .beginInProgress: "Engine checkout refused while a session start is in progress"
+            }
+        }
 
-        model.importStaging?.picks.modelChoice = .haas
-        model.sessionController.onEngineUnavailable?(failure)
-        #expect(model.asrEngineFailure == failure, "the selected model's failure still updates")
-        #expect(!model.engineIsMock)
+        @MainActor func apply(to model: AppModel) {
+            switch self {
+            case .importPickUnderLock:
+                model.importStaging?.picks.modelChoice = .lite
+            case .beginInProgress:
+                model.sessionController.beginInProgress = true
+            }
+        }
+
+        @MainActor func clear(on model: AppModel) {
+            switch self {
+            case .importPickUnderLock:
+                model.importStaging?.picks.modelChoice = .haas
+            case .beginInProgress:
+                model.sessionController.beginInProgress = false
+            }
+        }
     }
 
-    @Test("a checkout refusal while a begin is in progress does not overwrite engine health under lock")
-    func checkoutRefusalDuringBeginInProgressIgnored() {
+    @Test(
+        "a scoped checkout refusal leaves live engine health alone until the scope clears",
+        arguments: [EngineUnavailableScope.importPickUnderLock, .beginInProgress]
+    )
+    func scopedCheckoutRefusalLeavesEngineHealthAlone(scope: EngineUnavailableScope) {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(
-            url: url, suite: "test.AppModelFileImportCoverage.beginprogress"
+            url: url, suite: "test.AppModelFileImportCoverage.\(scope)"
         )
-        let failure = ASREngineError.createFailed(
-            "Engine checkout refused while a session start is in progress"
-        )
+        let failure = ASREngineError.createFailed(scope.failureMessage)
         model.asrModelSettings.select(.haas)
         model.engineIsMock = true
-        model.sessionController.beginInProgress = true
+        scope.apply(to: model)
 
         model.sessionController.onEngineUnavailable?(failure)
-        #expect(model.asrEngineFailure == nil)
-        #expect(model.engineIsMock, "the refusal during a begin changes nothing")
+        #expect(model.asrEngineFailure == nil, "the scoped refusal stays off the live surface")
+        #expect(model.engineIsMock, "the ignored refusal leaves the mock label untouched")
 
-        model.sessionController.beginInProgress = false
+        scope.clear(on: model)
         model.sessionController.onEngineUnavailable?(failure)
-        #expect(model.asrEngineFailure == failure)
+        #expect(model.asrEngineFailure == failure, "the unscoped refusal still updates engine health")
         #expect(!model.engineIsMock)
     }
 

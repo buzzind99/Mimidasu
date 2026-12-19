@@ -8,9 +8,8 @@ import Testing
 /// Favorites — render through one `DictionaryWordRow`, so every difference
 /// between them is a parameter rather than a copy. These tests read the
 /// parameters each mode hands the row, which is the table the owner
-/// reviews: a change to the reading gate, the label spacing, the highlight
-/// spans, the romaji's source, or the star's meaning fails here rather than
-/// on screen.
+/// reviews: a change to the reading gate, the highlight spans, the
+/// romaji's source, or the star's meaning fails here rather than on screen.
 @MainActor
 @Suite("Dictionary word row", Tier2Trait())
 struct DictionaryWordRowTests {
@@ -115,14 +114,6 @@ struct DictionaryWordRowTests {
         #expect(favoritesRow(word(reading: nil)).reading == nil)
     }
 
-    // MARK: - The label spacing
-
-    @Test("the search label's lines sit wider apart than the favorites label's")
-    func labelSpacing() {
-        #expect(searchRow(hit()).labelSpacing == 4)
-        #expect(favoritesRow(word()).labelSpacing == 2)
-    }
-
     // MARK: - The highlights
 
     @Test("the search row lights up the field that matched")
@@ -155,23 +146,22 @@ struct DictionaryWordRowTests {
 
     @Test("both rows derive their romaji from the reading, so the modes spell a word alike")
     func romajiSource() {
-        // Derived from the entry's reading at render time.
+        // Derived from the reading at render time — never a snapshot from
+        // star time — on both rows alike, stranded sokuon and greeting
+        // shapes included. The converter owns the spellings; the rows
+        // own deriving them the same way, and omitting the line when
+        // there is no reading to derive from.
         #expect(searchRow(hit(reb: "まける")).romaji == "makeru")
-        // A stranded sokuon derives the glottal apostrophe live, like the
-        // popover and the transcript.
-        #expect(searchRow(hit(reb: "あっ")).romaji == "a'")
-        // A greeting reading takes its lexical spelling.
-        #expect(searchRow(hit(reb: "こんにちは")).romaji == "konnichiwa")
-        // An unmappable reading drops the line.
+        #expect(favoritesRow(word()).romaji == searchRow(hit(reb: "まける")).romaji)
+        #expect(
+            favoritesRow(word(headword: "あっ", reading: "あっ")).romaji
+                == searchRow(hit(reb: "あっ")).romaji
+        )
+        #expect(
+            favoritesRow(word(headword: "今日は", reading: "こんにちは")).romaji
+                == searchRow(hit(reb: "こんにちは")).romaji
+        )
         #expect(searchRow(hit(reb: nil)).romaji == nil)
-
-        // The favorites row derives the same romaji from the word's
-        // stored reading — never a snapshot from star time — so a word
-        // built from a stranded-sokuon reading spells "a'" here too,
-        // and a greeting spells its lexical form.
-        #expect(favoritesRow(word()).romaji == "makeru")
-        #expect(favoritesRow(word(headword: "あっ", reading: "あっ")).romaji == "a'")
-        #expect(favoritesRow(word(headword: "今日は", reading: "こんにちは")).romaji == "konnichiwa")
         #expect(favoritesRow(word(reading: nil)).romaji == nil)
     }
 

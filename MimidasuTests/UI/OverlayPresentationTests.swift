@@ -2,10 +2,10 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Tests `OverlayPresentation`: the screen resolvers and opacity
-/// conversion as pure rect/double functions, the settings snapshot's
-/// nil-store fallbacks, and the show-time plans against the placement
-/// math they wrap. No panels, screens, or app model involved.
+/// Tests `OverlayPresentation`: the screen resolvers as pure rect
+/// functions, the settings snapshot's nil-store fallbacks, and the
+/// show-time plans at their concrete placed frames. No panels, screens,
+/// or app model involved.
 @MainActor
 @Suite("OverlayPresentation", Tier2Trait())
 struct OverlayPresentationTests {
@@ -115,16 +115,6 @@ struct OverlayPresentationTests {
         )
     }
 
-    // MARK: - Opacity conversion
-
-    @Test(
-        "alpha passes the stored opacity through unchanged",
-        arguments: [(1.0, 1.0), (0.5, 0.5), (0.25, 0.25)]
-    )
-    func alphaPassthrough(panelOpacity: Double, expected: CGFloat) {
-        #expect(OverlayPresentation.alpha(panelOpacity) == expected)
-    }
-
     // MARK: - Snapshot
 
     @Test("a nil-store snapshot reads every field's constant default")
@@ -192,25 +182,17 @@ struct OverlayPresentationTests {
         #expect(plan.visibleFrame == mainRect)
     }
 
-    @Test("the HUD plan's origin places the fitted size through the placement math")
+    @Test("the HUD plan's origin places the fitted size at the default placement")
     func hudPlanOriginForFittedSize() {
         let snapshot = OverlaySettingsSnapshot(settings: nil)
         let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let fittedSize = CGSize(width: 800, height: 200)
         let plan = OverlayPresentation.hudPlan(snapshot: snapshot, visibleFrame: visibleFrame)
 
-        let expected = OverlayPlacement.frame(
-            visibleFrame: visibleFrame,
-            size: fittedSize,
-            anchor: plan.anchor,
-            offset: plan.offset
-        ).origin
-
-        #expect(plan.origin(forFittedSize: fittedSize) == expected)
         #expect(plan.origin(forFittedSize: fittedSize) == CGPoint(x: 320, y: 90))
     }
 
-    @Test("the translation plan's frame places its size through the placement math")
+    @Test("the translation plan's frame is the default placement at the snapshot size")
     func translationPlanFrame() {
         let snapshot = OverlaySettingsSnapshot(settings: nil)
         let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -218,14 +200,6 @@ struct OverlayPresentationTests {
             snapshot: snapshot, visibleFrame: visibleFrame
         )
 
-        let expected = OverlayPlacement.frame(
-            visibleFrame: visibleFrame,
-            size: plan.size,
-            anchor: plan.anchor,
-            offset: plan.offset
-        )
-
-        #expect(plan.frame == expected)
         #expect(plan.frame == CGRect(x: 1056, y: 90, width: 360, height: 480))
         #expect(plan.alpha == 1.0)
         #expect(!plan.locked)

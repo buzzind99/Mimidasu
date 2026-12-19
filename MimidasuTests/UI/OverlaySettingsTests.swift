@@ -25,10 +25,28 @@ struct OverlaySettingsTests {
 
     // MARK: - Defaults
 
-    @Test("fresh settings carry the default sizes, anchors, offsets, and opacities")
-    func freshDefaults() {
-        let (settings, _) = makeSUT()
+    /// Every property at a non-default value — the one mutation the
+    /// persistence and reset tests share.
+    private func mutateAll(_ settings: OverlaySettings) {
+        settings.hudWidth = 900.0
+        settings.hudAnchor = .topLeading
+        settings.hudOffsetX = 12.0
+        settings.hudOffsetY = -40.0
+        settings.hudLockedByDefault = true
+        settings.translationWidth = 400.0
+        settings.translationHeight = 500.0
+        settings.translationAnchor = .leading
+        settings.translationOffsetX = 33.0
+        settings.translationOffsetY = 44.0
+        settings.translationLockedByDefault = true
+        settings.translationOpenByDefault = true
+        settings.panelOpacity = 0.8
+        settings.backgroundOpacity = 0.5
+    }
 
+    /// Every property at its resting default — what fresh settings carry
+    /// and what a reset restores.
+    private func assertRestingDefaults(_ settings: OverlaySettings) {
         #expect(settings.hudWidth == 800.0)
         #expect(settings.hudAnchor == .bottom)
         #expect(settings.hudOffsetX == 0.0)
@@ -43,6 +61,13 @@ struct OverlaySettingsTests {
         #expect(!settings.translationOpenByDefault)
         #expect(settings.panelOpacity == 1.0)
         #expect(settings.backgroundOpacity == 0.62)
+    }
+
+    @Test("fresh settings carry the default sizes, anchors, offsets, and opacities")
+    func freshDefaults() {
+        let (settings, _) = makeSUT()
+
+        assertRestingDefaults(settings)
     }
 
     @Test(
@@ -70,20 +95,7 @@ struct OverlaySettingsTests {
     @Test("every property persists across instances on the same suite")
     func everyPropertyPersists() {
         let (first, defaults) = makeSUT()
-        first.hudWidth = 900.0
-        first.hudAnchor = .topLeading
-        first.hudOffsetX = 12.0
-        first.hudOffsetY = -40.0
-        first.hudLockedByDefault = true
-        first.translationWidth = 400.0
-        first.translationHeight = 500.0
-        first.translationAnchor = .leading
-        first.translationOffsetX = 33.0
-        first.translationOffsetY = 44.0
-        first.translationLockedByDefault = true
-        first.translationOpenByDefault = true
-        first.panelOpacity = 0.8
-        first.backgroundOpacity = 0.5
+        mutateAll(first)
 
         let (second, _) = makeSUT(defaults: defaults)
 
@@ -309,36 +321,10 @@ struct OverlaySettingsTests {
     @Test("reset restores every default after mutating all properties")
     func resetRestoresEveryDefault() {
         let (settings, _) = makeSUT()
-        settings.hudWidth = 900.0
-        settings.hudAnchor = .topLeading
-        settings.hudOffsetX = 12.0
-        settings.hudOffsetY = -40.0
-        settings.hudLockedByDefault = true
-        settings.translationWidth = 400.0
-        settings.translationHeight = 500.0
-        settings.translationAnchor = .leading
-        settings.translationOffsetX = 33.0
-        settings.translationOffsetY = 44.0
-        settings.translationLockedByDefault = true
-        settings.translationOpenByDefault = true
-        settings.panelOpacity = 0.8
-        settings.backgroundOpacity = 0.5
+        mutateAll(settings)
 
         settings.reset()
 
-        #expect(settings.hudWidth == 800.0)
-        #expect(settings.hudAnchor == .bottom)
-        #expect(settings.hudOffsetX == 0.0)
-        #expect(settings.hudOffsetY == 90.0)
-        #expect(!settings.hudLockedByDefault)
-        #expect(settings.translationWidth == 360.0)
-        #expect(settings.translationHeight == 480.0)
-        #expect(settings.translationAnchor == .bottomTrailing)
-        #expect(settings.translationOffsetX == -24.0)
-        #expect(settings.translationOffsetY == 90.0)
-        #expect(!settings.translationLockedByDefault)
-        #expect(!settings.translationOpenByDefault)
-        #expect(settings.panelOpacity == 1.0)
-        #expect(settings.backgroundOpacity == 0.62)
+        assertRestingDefaults(settings)
     }
 }

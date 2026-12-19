@@ -118,54 +118,45 @@ struct RubyTextViewTests {
 
     // MARK: - Equality and fingerprint
 
-    @Test("== compares value inputs and handler presence, never closure identity")
-    func equalityComparesValuesAndPresence() {
+    @Test("== compares value inputs and handler presence, tracks the epoch and anchor token, never closure identity")
+    func equalityMatrix() {
+        // Value inputs distinguish; handler identity never does.
         #expect(view() != view(cursorMode: .dictionary))
-
-        let copyA = view(cursorMode: .copy, onCopy: { _ in })
-        let copyB = view(cursorMode: .copy, onCopy: { _ in })
-        #expect(copyA == copyB)
-
-        let lookupA = view(cursorMode: .dictionary, onLookup: { _ in })
-        let lookupB = view(cursorMode: .dictionary, onLookup: { _ in })
-        #expect(lookupA == lookupB)
+        #expect(view(cursorMode: .copy, onCopy: { _ in }) == view(cursorMode: .copy, onCopy: { _ in }))
+        #expect(
+            view(cursorMode: .dictionary, onLookup: { _ in })
+                == view(cursorMode: .dictionary, onLookup: { _ in })
+        )
         // `.none` keeps `dictionaryLookupActive` false in both, so onLookup
         // presence alone does not distinguish them.
         #expect(view() == view(onLookup: { _ in }))
-
-        let hostedA = view(
-            cursorMode: .dictionary, onLookup: { _ in }, lookupPopover: { _ in nil }
+        #expect(
+            view(isFavoriteSegment: { _ in true }) == view(isFavoriteSegment: { _ in false }),
+            "the favorite matcher is presence-only, like the other handlers"
         )
-        let hostedB = view(
-            cursorMode: .dictionary, onLookup: { _ in }, lookupPopover: { _ in nil }
-        )
-        #expect(hostedA == hostedB)
-        #expect(hostedA != view(cursorMode: .dictionary, onLookup: { _ in }))
 
-        let matcherA = view(isFavoriteSegment: { _ in true })
-        let matcherB = view(isFavoriteSegment: { _ in false })
-        #expect(matcherA == matcherB)
-    }
-
-    @Test("== tracks handler presence so a mounted presenter or click behavior cannot go stale")
-    func equalityTracksHandlerPresence() {
+        // Handler presence is tracked where it can go stale: a mounted
+        // copy or lookup behavior, a presenter, or a favorite matcher.
         #expect(view() != view(onCopy: { _ in }))
+        #expect(view(onCopy: { _ in }) == view(onCopy: { _ in }))
         #expect(
             view(cursorMode: .dictionary, onLookup: { _ in })
                 != view(cursorMode: .dictionary)
         )
-        #expect(view() != view(lookupPopover: { _ in nil }))
         #expect(view() != view(isFavoriteSegment: { _ in false }))
-        #expect(view(onCopy: { _ in }) == view(onCopy: { _ in }))
-    }
+        #expect(
+            view(cursorMode: .dictionary, onLookup: { _ in }, lookupPopover: { _ in nil })
+                == view(cursorMode: .dictionary, onLookup: { _ in }, lookupPopover: { _ in nil })
+        )
+        #expect(
+            view(cursorMode: .dictionary, onLookup: { _ in }, lookupPopover: { _ in nil })
+                != view(cursorMode: .dictionary, onLookup: { _ in })
+        )
+        #expect(view() != view(lookupPopover: { _ in nil }))
 
-    @Test("== tracks the annotation epoch so a dictionary becoming ready re-renders the body")
-    func equalityTracksAnnotationEpoch() {
+        // The annotation epoch and the popover anchor token are tracked
+        // so a dictionary becoming ready, or a moved anchor, re-renders.
         #expect(view(annotationEpoch: 0) != view(annotationEpoch: 1))
-    }
-
-    @Test("== tracks the popover anchor token so a moved anchor re-renders the body")
-    func equalityTracksPopoverAnchor() {
         #expect(view(popoverAnchorToken: 1) != view(popoverAnchorToken: 2))
         #expect(view(popoverAnchorToken: 1) != view(popoverAnchorToken: nil))
         #expect(view(popoverAnchorToken: nil) == view(popoverAnchorToken: nil))

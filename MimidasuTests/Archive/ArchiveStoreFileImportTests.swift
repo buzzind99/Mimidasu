@@ -130,51 +130,48 @@ struct ArchiveStoreFileImportTests {
         #expect(live.durationS == nil, "a live recording row also carries no duration yet")
     }
 
-    @Test("sweep gives a crashed file row the last sentence's end as its duration")
-    func sweepFileRowTakesLastSentenceEnd() {
+    enum InterruptedDoor {
+        case sweep
+        case finalizeInterrupted
+    }
+
+    @Test(
+        "a file row interrupted by either door ends at its last sentence's end",
+        arguments: [InterruptedDoor.sweep, .finalizeInterrupted]
+    )
+    func fileRowInterruptedEndsAtLastSentenceEnd(door: InterruptedDoor) {
         let (location, cleanup) = makeLocation()
         defer { cleanup() }
 
-        let first = ArchiveStore(location: location)
-        guard let id = first.append(
-            sentence: testSentence(0, span: 42.5), sessionID: nil, metadata: fileMetadata()
-        ) else {
-            Issue.record("append should succeed")
-            return
-        }
-        let second = ArchiveStore(location: location)
-        #expect(second.sweepInterrupted())
-
-        guard let summary = second.requireSummary(id: id) else {
-            Issue.record("swept file session should load")
-            return
-        }
-        #expect(summary.status == .interrupted)
-        #expect(summary.durationS == 42)
-        #expect(summary.isFileImport)
-    }
-
-    @Test("finalizeInterrupted ends a recording file row at its last sentence's end")
-    func finalizeInterruptedEndsFileRow() {
-        let (store, cleanup) = makeStore()
-        defer { cleanup() }
-
+        let store = ArchiveStore(location: location)
         guard let id = store.append(
             sentence: testSentence(0, span: 42.5), sessionID: nil, metadata: fileMetadata()
         ) else {
             Issue.record("append should succeed")
             return
         }
-        #expect(store.finalizeInterrupted(session: id))
 
-        guard let summary = store.requireSummary(id: id) else {
+        let summary: ArchivedSessionSummary?
+        switch door {
+        case .sweep:
+            let reopened = ArchiveStore(location: location)
+            #expect(reopened.sweepInterrupted())
+            summary = reopened.requireSummary(id: id)
+        case .finalizeInterrupted:
+            #expect(store.finalizeInterrupted(session: id))
+            summary = store.requireSummary(id: id)
+        }
+
+        guard let summary else {
             Issue.record("interrupted file session should load")
             return
         }
         #expect(summary.status == .interrupted)
         #expect(summary.durationS == 42)
-        #expect(summary.saved == false)
         #expect(summary.isFileImport)
+
+        guard door == .finalizeInterrupted else { return }
+        #expect(summary.saved == false)
 
         // A second interrupted finalize leaves the landed row alone, and a
         // completed live row is never rewritten as interrupted.

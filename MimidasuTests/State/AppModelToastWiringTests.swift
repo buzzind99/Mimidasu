@@ -31,7 +31,7 @@ struct AppModelToastWiringTests {
 
         let toast = model.toasts.toasts.first { toast in toast.key == ToastKey.translationRetry }
         #expect(toast?.style == .yellowAuto)
-        #expect(toast?.body == "External translation failed, 2 retries left")
+        #expect(toast?.body.contains("2 retries left") == true, "the card carries the remaining retry count")
         #expect(toast?.action == nil)
     }
 

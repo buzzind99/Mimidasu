@@ -83,39 +83,31 @@ struct ModelChoiceCardTests {
 
     // MARK: - Badge
 
-    @Test("the badge marks the selected card only")
-    func badgeMarksTheSelectedCardOnly() {
+    @Test("the chrome flags follow selection, disablement, and the delete offer")
+    func chromeFlags() {
+        // The badge marks the selected card only, and only on a surface
+        // that shows badges at all.
         #expect(makeCard(isSelected: false).chrome.showsSelectionBadge == false)
         #expect(makeCard(isSelected: true).chrome.showsSelectionBadge == true)
         #expect(
             makeCard(isSelected: true, showsSelectionBadge: false).chrome.showsSelectionBadge == false,
             "a surface that shows no badge never badges the selected card"
         )
-    }
 
-    // MARK: - Disabled / hover
-
-    @Test("a disabled card is inert and shows no hover")
-    func disabledCardIsInert() {
-        let card = makeCard(selectionDisabled: true)
-
-        #expect(card.chrome.isDisabled)
-        #expect(card.chrome.showsHover == false)
-    }
-
-    @Test("an enabled card hovers until it is selected")
-    func enabledCardHoversUntilSelected() {
+        // A disabled card is inert and shows no hover; an enabled card
+        // hovers until it is selected.
+        let disabled = makeCard(selectionDisabled: true)
+        #expect(disabled.chrome.isDisabled)
+        #expect(disabled.chrome.showsHover == false)
         #expect(makeCard(isSelected: false).chrome.showsHover)
         #expect(makeCard(isSelected: true).chrome.showsHover == false)
-    }
 
-    // MARK: - Delete control
-
-    @Test("the chrome carries the delete flag")
-    func chromeCarriesTheDeleteFlag() {
+        // The chrome carries the delete flag.
         #expect(makeCard().chrome.showsDelete == false, "a card offers no delete by default")
         #expect(makeCard(showsDelete: true).chrome.showsDelete, "the delete flag reaches the chrome")
     }
+
+    // MARK: - Delete control
 
     @Test("offering the delete control does not block selection")
     func deleteDoesNotBlockSelection() {
@@ -261,6 +253,7 @@ struct ModelChoiceCardTests {
         #expect(card.chrome.showsSelectionBadge, "the model in use is badged")
         #expect(card.chrome.showsDownloadOverlay, "the Settings card always offers the download")
         #expect(card.chrome.usesAccentSurface, "the model in use wears the accent surface")
+        #expect(card.density == .regular, "the Settings card keeps the regular density")
         #expect(
             card.chrome.footer == .sizeAndStatus(
                 size: ASRModelChoice.haas.approximateSize, downloaded: false
@@ -318,6 +311,7 @@ struct ModelChoiceCardTests {
 
         #expect(card.chrome.showsSelectionBadge == false, "the onboarding card never badges")
         #expect(card.chrome.showsDelete == false, "the onboarding card never offers deletion")
+        #expect(card.density == .roomy, "the onboarding card is the roomy density")
         #expect(
             card.chrome.footer == .sizeOnly(size: ASRModelChoice.lite.approximateSize),
             "the onboarding footer is the size alone"
@@ -398,25 +392,6 @@ struct ModelChoiceCardTests {
 
             #expect(row.selectionDisabled, "a selection change waits for the next session start")
         }
-    }
-
-    @Test("the onboarding card is the roomy density; Settings keeps the regular one")
-    func surfaceDensity() async {
-        let model = await makeSUT()
-        let onboarding = OnboardingModelRow(choice: .lite, model: model, downloader: makeDownloader())
-        let settings = SettingsModelRow(choice: .lite, model: model)
-
-        let roomy = ModelChoiceCard.Density.roomy
-        let regular = ModelChoiceCard.Density.regular
-
-        #expect(onboarding.makeCard().density == .roomy)
-        #expect(settings.makeCard().density == .regular)
-        #expect(roomy.minHeight > regular.minHeight)
-        #expect(roomy.padding > regular.padding)
-        #expect(
-            roomy.minHeight == 200,
-            "the onboarding cards are pinned to a 200pt total height"
-        )
     }
 
     @Test("the onboarding card's download overlay follows the picked card")

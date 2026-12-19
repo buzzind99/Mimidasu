@@ -3,7 +3,8 @@ import Testing
 
 /// Tests `LatencyState` rounding/observation behavior: values round to 0.1 s,
 /// the 0.05 boundary rounds up, equal rounded values never re-fire, and
-/// `reset()` is a no-op at zero.
+/// `reset()` is a no-op at zero. Also carries the `LivePartialState` observed
+/// set/clear case.
 @MainActor
 @Suite("LatencyState", Tier2Trait())
 struct LatencyStateTests {
@@ -73,5 +74,23 @@ struct LatencyStateTests {
 
         #expect(sut.seconds == 0.0)
         #expect(observed.values.isEmpty)
+    }
+
+    // MARK: - LivePartialState
+
+    @Test("the live partial fires each observed change")
+    func livePartialFiresEachChange() async {
+        let sut = LivePartialState()
+        let observed = ObservedValuesRecorder(read: { sut.partial })
+
+        sut.partial = "こんにちは"
+
+        #expect(sut.partial == "こんにちは")
+        #expect(await pollUntil { observed.values == ["こんにちは"] }, "the recorder fires the new partial")
+
+        sut.partial = ""
+
+        #expect(await pollUntil { observed.values == ["こんにちは", ""] }, "clearing fires an empty string")
+        #expect(sut.partial == "")
     }
 }

@@ -507,37 +507,6 @@ struct FileImportJobCoverageTests {
         #expect(picks.translateAfter)
     }
 
-    @Test("quit during the prompt settles the landed row interrupted, silently")
-    func quitDuringPromptingSettlesInterrupted() async {
-        let slot = FileImportJobSlot()
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
-            state.decodeResults = [
-                .success([FileImportJobFixtures.jaSegment("一つ目")]),
-                .success([FileImportJobFixtures.jaSegment("二つ目")])
-            ]
-            state.onDecode = { call in
-                if call == 2 {
-                    slot.flags?.latchCancel()
-                }
-            }
-        }
-        let harness = FileImportJobFixtures.makeHarness(asr: asr, decoder: FileImportFakeDecoder())
-        slot.job = harness.job
-        slot.flags = harness.job.flags
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-        #expect(await pollUntil { harness.recorder.prompts == [1] })
-
-        let finished = await harness.job.finishForQuit(timeout: .seconds(5))
-
-        #expect(finished)
-        #expect(await pollUntil(timeout: 5) { !harness.projection.summaries.isEmpty })
-        #expect(harness.projection.summaries.first?.status == .interrupted)
-        #expect(harness.recorder.terminals.isEmpty)
-    }
-
     @Test("a decoder death after the first persist fails with landed")
     func decoderErrorAfterPersistFailsWithLanded() async {
         let asr = FileImportFakeASR()
@@ -563,40 +532,6 @@ struct FileImportJobCoverageTests {
             return
         }
         #expect(harness.projection.summaries.first { candidate in candidate.id == sessionID }?.status == .interrupted)
-    }
-
-    @Test("a cancel latched between pieces drops the second piece at the enqueue gate")
-    func cancelAtPieceBoundaryStopsWindow() async {
-        let slot = FileImportJobSlot()
-        let asr = FileImportFakeASR()
-        asr.configure { state in
-            state.spans = [(startS: 0, endS: 1), (startS: 1, endS: 2)]
-            state.decodeResults = [
-                .success([FileImportJobFixtures.jaSegment("一つ目")]),
-                .success([FileImportJobFixtures.jaSegment("二つ目")])
-            ]
-            // Latch during the second decode: piece one has already
-            // enqueued, so the token drops piece two at the enqueue gate
-            // with one sentence persisted.
-            state.onDecode = { call in
-                if call == 2 {
-                    slot.flags?.latchCancel()
-                }
-            }
-        }
-        let harness = FileImportJobFixtures.makeHarness(asr: asr, decoder: FileImportFakeDecoder())
-        slot.job = harness.job
-        slot.flags = harness.job.flags
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) { harness.recorder.prompts == [1] })
-        harness.job.resolvePrompt(keep: true)
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
-        guard case .interruptedKeep = harness.recorder.terminals.first else {
-            Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
-            return
-        }
     }
 
     @Test("a writer that starts failing mid-enqueue aborts the producer to the store restage")
@@ -641,29 +576,5 @@ struct FileImportJobCoverageTests {
         )
         #expect(statPreparation == .refused)
         #expect(missingStat.job.staging.failureReason == .unreadable)
-    }
-
-    @Test("a quit landing during checkout stays silent with no restage")
-    func checkoutQuitStaysSilent() async {
-        let gate = AsyncGate()
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            checkoutFn: { _, _ in
-                await gate.wait()
-                throw CancellationError()
-            }
-        )
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-        #expect(await pollUntil { gate.isEntered })
-
-        let quit = Task { await harness.job.finishForQuit(timeout: .seconds(5)) }
-        #expect(await pollUntil { harness.job.flags.isQuitRequested })
-        gate.open()
-        let finished = await quit.value
-
-        #expect(finished)
-        #expect(harness.recorder.terminals.isEmpty)
-        #expect(harness.job.staging.jobState == .checkingOut)
     }
 }

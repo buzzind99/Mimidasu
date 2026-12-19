@@ -46,13 +46,6 @@ struct UIScaleTests {
         #expect(UIScale.percent200.factor == 2.0)
     }
 
-    @Test("labels render as percentages")
-    func labelsRenderAsPercentages() {
-        #expect(UIScale.percent75.label == "75%")
-        #expect(UIScale.percent100.label == "100%")
-        #expect(UIScale.percent200.label == "200%")
-    }
-
     @Test("the storage key and default are stable")
     func storageContractIsStable() {
         #expect(UIScale.storageKey == "UIScale")

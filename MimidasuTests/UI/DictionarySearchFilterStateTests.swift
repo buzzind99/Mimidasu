@@ -1,91 +1,14 @@
 @testable import Mimidasu
 import Testing
 
-/// The filter panel's chrome state: collapsed by default, cleared on close,
-/// and every change flows through `state.apply` — the transition's funnel.
-/// Kept-but-ignored selections survive a scope excursion, and Common clears
-/// entering Names. Split from the search-state suite so both types stay
-/// inside the body budget.
+/// A filter press through `state.apply` re-pages to the first page: the
+/// funnel resets the window before the filtered search runs, so a press
+/// after Load-more never shows a window deepened against the old answer.
+/// The selection transitions themselves are owned by the pure filter
+/// transition suite; this suite keeps only the stateful re-page wiring.
 @MainActor
 @Suite("DictionarySearchFilterState", Tier2Trait())
 struct DictionarySearchFilterStateTests {
-    private func makeState(
-        tokenize: @escaping @Sendable (String) -> [DictionaryToken]? = { _ in nil }
-    ) throws -> DictionarySearchStateFixture {
-        try DictionarySearchStateFixture(tokenize: tokenize)
-    }
-
-    @Test("filters start collapsed")
-    func filtersStartCollapsed() throws {
-        let fixture = try makeState()
-
-        let expanded = fixture.state.filtersExpanded
-
-        #expect(expanded == false)
-    }
-
-    @Test("the close clears the expanded filters")
-    func resetForCloseClearsFiltersExpanded() throws {
-        let fixture = try makeState()
-        fixture.state.filtersExpanded = true
-
-        fixture.state.resetForClose()
-
-        #expect(fixture.state.filtersExpanded == false)
-    }
-
-    @Test("scope change keeps the JLPT selection")
-    func scopeChangeKeepsJLPT() throws {
-        let fixture = try makeState()
-        fixture.state.apply(.toggleJLPTLevel(1))
-        fixture.state.apply(.toggleJLPTLevel(2))
-
-        fixture.state.apply(.setScope(.names))
-
-        #expect(fixture.state.filters.jlptLevels == [1, 2])
-    }
-
-    @Test("scope change keeps the name-type selection")
-    func scopeChangeKeepsNameTypes() throws {
-        let fixture = try makeState()
-        fixture.state.apply(.toggleNameType("SURNAME"))
-
-        fixture.state.apply(.setScope(.words))
-
-        #expect(fixture.state.filters.nameTypes == ["SURNAME"])
-    }
-
-    @Test("scope change keeps the POS selection but disables its effect under Names")
-    func scopeChangeKeepsPOS() throws {
-        let fixture = try makeState()
-        fixture.state.apply(.togglePOS(.verb))
-
-        fixture.state.apply(.setScope(.names))
-
-        #expect(fixture.state.filters.posGroups == [.verb])
-        #expect(fixture.state.filters.filtersPOS == false)
-    }
-
-    @Test("a POS selection filters under Words")
-    func posFiltersUnderWords() throws {
-        let fixture = try makeState()
-        fixture.state.apply(.togglePOS(.noun))
-        fixture.state.apply(.setScope(.words))
-
-        #expect(fixture.state.filters.filtersPOS)
-    }
-
-    @Test("entering Names clears COMMON on scope change")
-    func enteringNamesClearsCommonOnScopeChange() throws {
-        let fixture = try makeState()
-        fixture.state.apply(.toggleCommonOnly)
-
-        fixture.state.apply(.setScope(.names))
-
-        #expect(fixture.state.filters.commonOnly == false)
-        #expect(fixture.state.filters.scope == .names)
-    }
-
     @Test("a filter press re-pages to the first page")
     func filterPressResetsTheWindow() async throws {
         let fixture = try DictionarySearchStateFixture(extraWords: JMDictFixtureDatabase.bulkWords(

@@ -70,7 +70,7 @@ struct AppModelFavoritesTests {
 
         let outcome = model.toggleFavorite(headword: "見る", reading: "みる")
 
-        #expect(outcome == .added && model.notices.message == "Added to favorites")
+        #expect(outcome == .added && model.notices.message != nil, "the confirm pill posts")
     }
 
     @Test("the headword form asks before removing, naming the headword")

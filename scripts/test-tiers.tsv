@@ -33,7 +33,6 @@ suite	AppModelArchiveRunGateTests	2	State
 suite	AppModelArchiveTests	2	State
 suite	AppModelArchiveTranslationBoundaryTests	2	State
 suite	AppModelArchiveTranslationRowStartTests	2	State
-suite	AppModelArchiveTranslationStoreTests	2	State
 suite	AppModelArchiveTranslationTests	2	State
 suite	AppModelArchiveWriteBackTests	2	State
 suite	AppModelCloudDisclosureTests	2	State
@@ -52,7 +51,6 @@ suite	AppModelLookupTests	2	State
 suite	AppModelModelDeletionHandoverTests	2	State
 suite	AppModelModelDeletionTests	2	State
 suite	AppModelModelSelectionTests	2	State
-suite	AppModelOverlayDefaultTests	2	State
 suite	AppModelPauseTests	2	State
 suite	AppModelPhaseMachineWiringTests	2	State
 suite	AppModelRetranslateAppleLaneTests	2	State
@@ -71,7 +69,6 @@ suite	AppModelSessionTests	2	State
 suite	AppModelStopConfirmationTests	2	State
 suite	AppModelTests	2	State
 suite	AppModelToastWiringTests	2	State
-suite	AppModelTranslationEngineKindTests	2	State
 suite	AppModelTranslationEngineTests	2	State
 suite	AppModelTranslationForwardingTests	2	State
 suite	AppModelTranslationHighFidelityTests	2	State
@@ -82,7 +79,6 @@ suite	AppleTierAvailabilityWaitTests	2	Translation
 suite	AppleTranslationAvailabilityTests	2	Translation
 suite	ArchiveAtomicAppendTests	2	Archive
 suite	ArchiveCredentialCaptureTests	1	State
-suite	ArchiveLanguageBadgeTests	2	UI
 suite	ArchiveLanguageChipAccessibilityTests	2	UI
 suite	ArchiveLanguageSetTests	2	Archive
 suite	ArchiveModelsFormattingTests	2	Archive
@@ -167,7 +163,6 @@ suite	FileImportJobRunTests	2	State
 suite	FileImportJobTests	1	State
 suite	FileImportJobWindowCarryTests	2	State
 suite	FileImportMapperTests	2	State
-suite	FileImportSurfaceRunTests	2	UI
 suite	FileImportSurfaceTests	2	UI
 suite	FileProbeTests	2	Audio
 suite	FileProbeTracksTests	2	Audio
@@ -205,7 +200,6 @@ suite	LLMTranslationEngineStateTests	2	Translation
 suite	LLMTranslationEngineTests	2	Translation
 suite	LLMTranslationPromptTests	2	Translation
 suite	LatencyStateTests	2	State
-suite	LivePartialStateTests	2	State
 suite	LiveRecordingTests	2	Archive
 suite	LookupAnswerTests	2	Dictionary
 suite	LookupCrossPathConsistencyTests	2	Dictionary
@@ -223,7 +217,6 @@ suite	ModelLocatorTests	2	Model
 suite	ModelRemovalTests	2	Model
 suite	ModelVerifierTests	1	Model
 suite	NoticeCenterTests	2	State
-suite	NoticeCenterToneTests	2	State
 suite	OverlayPlacementTests	2	UI
 suite	OverlayPresentationTests	2	UI
 suite	OverlaySettingsTests	2	UI
@@ -299,7 +292,6 @@ suite	TranscriptScrollPinTests	2	UI
 suite	TransientRetryLadderTests	1	Translation
 suite	TranslationConnectionTesterTests	2	Translation
 suite	TranslationEngineFactoryTests	2	Translation
-suite	TranslationPillTests	2	UI
 suite	TranslationQueueErrorCopyTests	2	Translation
 suite	TranslationQueueFallbackTests	2	Translation
 suite	TranslationQueueRetranslateTests	2	Translation

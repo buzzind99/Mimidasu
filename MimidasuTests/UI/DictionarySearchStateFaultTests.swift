@@ -4,9 +4,8 @@ import Testing
 
 /// Regressions for dictionary-mode search state that outgrew the main suite:
 /// a fault that is not a missing database names itself, a filter press answers
-/// the debounced query rather than the live field, a successful landing prunes
-/// the expansions its rows dropped, a floor total still counts at the ceiling,
-/// a filtered total over the same bound reads exact with no `+`,
+/// the debounced query rather than the live field, a floor total still counts
+/// at the ceiling, a filtered total over the same bound reads exact with no `+`,
 /// and the close wipes the query and the filters together without letting the
 /// filters resurrect the search. Split from `DictionarySearchStateTests` so
 /// neither suite exceeds the type-body budget.
@@ -160,28 +159,6 @@ struct DictionarySearchStateFaultTests {
         #expect(state.debouncedQuery.isEmpty)
         #expect(state.outcome.isEmpty)
         #expect(state.isSearching == false)
-    }
-
-    @Test("a new query's landing prunes the expansions its rows dropped")
-    func landingPrunesExpansions() async throws {
-        let fixture = try makeState()
-        let state = fixture.state
-
-        state.query = "あめ"
-        #expect(await pollUntil { state.outcome.hits.count == 4 })
-        let ame = try #require(state.outcome.hits.first { hit in hit.headword == "飴" })
-        let ameKey = DictionarySearchState.lookupKey(for: ame)
-        state.lookupState.toggle(
-            key: ameKey, candidate: LookupCandidate(text: "飴", reading: "あめ")
-        )
-        #expect(state.lookupState.expanded == [ameKey])
-
-        // A new query, no filter press: nothing prunes until the landing,
-        // which drops 飴 — its row is not in 食べる's result. Without the
-        // landing pass the expansion outlives the rows that made it.
-        state.query = "たべる"
-        #expect(await pollUntil { state.outcome.hits.map(\.entSeq) == [1_358_280] })
-        #expect(state.lookupState.expanded.isEmpty)
     }
 
     @Test("a common-only search over a headroom-bound population carries no `+`")

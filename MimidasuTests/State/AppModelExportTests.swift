@@ -267,14 +267,19 @@ struct AppModelExportTests {
         #expect(sut.model.exportFilenameBase == "mimidasu-session")
     }
 
-    @Test("the filename sanitizer maps separators and rejects empty stems")
-    func filenameSanitizer() {
-        #expect(SessionExporter.sanitizedFilenameStem("Lecture 3") == "Lecture 3")
-        #expect(SessionExporter.sanitizedFilenameStem("a/b:c\\d") == "a-b-c-d")
-        #expect(SessionExporter.sanitizedFilenameStem("  spaced  ") == "spaced")
-        #expect(SessionExporter.sanitizedFilenameStem("...hidden") == "hidden")
-        #expect(SessionExporter.sanitizedFilenameStem("..") == nil)
-        #expect(SessionExporter.sanitizedFilenameStem("   ") == nil)
+    @Test(
+        "the filename sanitizer maps separators and rejects empty stems",
+        arguments: [
+            (input: "Lecture 3", expected: "Lecture 3"),
+            (input: "a/b:c\\d", expected: "a-b-c-d"),
+            (input: "  spaced  ", expected: "spaced"),
+            (input: "...hidden", expected: "hidden"),
+            (input: "..", expected: nil),
+            (input: "   ", expected: nil),
+        ]
+    )
+    func filenameSanitizer(input: String, expected: String?) {
+        #expect(SessionExporter.sanitizedFilenameStem(input) == expected)
     }
 
     @Test("live mode keeps the shared default filename and the live metadata")

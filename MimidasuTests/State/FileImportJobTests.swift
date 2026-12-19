@@ -245,37 +245,32 @@ struct FileImportJobTests {
         #expect(asr.decodeCalls == 0)
     }
 
-    @Test("a decoder failure racing a latched cancel restages cancelled, not decode-failed")
-    func decoderFailureWithCancelRestagesCancelled() async {
-        let slot = FileImportJobSlot()
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            makeDecoderFn: { _, _, _ in
-                slot.flags?.latchCancel()
-                throw FileDecodeError.audioFileOpenFailed("fake")
-            }
-        )
-        slot.job = harness.job
-        slot.flags = harness.job.flags
-
-        await FileImportJobFixtures.pressAndProceed(harness)
-
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
-        #expect(harness.job.staging.noticeBody?.contains("could not be decoded") == false)
-        #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
+    enum CancelRacePoint {
+        case decoderFailure
+        case checkoutReturn
     }
 
-    @Test("cancel latched during a checkout that still returns the engine restages cancelled")
-    func checkoutCancelThatReturnsEngineRestagesCancelled() async {
+    @Test(
+        "a latched cancel racing decoder creation or checkout restages cancelled",
+        arguments: [CancelRacePoint.decoderFailure, .checkoutReturn]
+    )
+    func cancelRaceRestagesCancelled(point: CancelRacePoint) async {
         let slot = FileImportJobSlot()
         let asr = FileImportFakeASR()
+        let checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> any FileImportASR)?
+        let makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)?
+        switch point {
+        case .checkoutReturn:
+            checkoutFn = { _, _ in slot.flags?.latchCancel(); return asr }
+            makeDecoderFn = nil
+        case .decoderFailure:
+            checkoutFn = nil
+            makeDecoderFn = { _, _, _ in slot.flags?.latchCancel(); throw FileDecodeError.audioFileOpenFailed("fake") }
+        }
         let harness = FileImportJobFixtures.makeHarness(
             asr: asr, decoder: FileImportFakeDecoder(),
-            checkoutFn: { _, _ in
-                slot.flags?.latchCancel()
-                return asr
-            }
+            checkoutFn: checkoutFn,
+            makeDecoderFn: makeDecoderFn
         )
         slot.job = harness.job
         slot.flags = harness.job.flags
@@ -284,9 +279,14 @@ struct FileImportJobTests {
 
         #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
         #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
-        #expect(!harness.recorder.snapshots.map(\.jobState).contains(.preparing))
         #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
-        #expect(asr.decodeCalls == 0)
+        switch point {
+        case .decoderFailure:
+            #expect(harness.job.staging.noticeBody?.contains("could not be decoded") == false)
+        case .checkoutReturn:
+            #expect(!harness.recorder.snapshots.map(\.jobState).contains(.preparing))
+            #expect(asr.decodeCalls == 0)
+        }
     }
 
     // MARK: - Short quiet speech without VAD

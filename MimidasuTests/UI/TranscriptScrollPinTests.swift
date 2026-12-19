@@ -135,8 +135,10 @@ struct TranscriptScrollPinTests {
 
     // MARK: - Jump-button visibility
 
-    @Test("the up button hides until the content top leaves the tolerance")
-    func upButtonFollowsDistanceToTop() {
+    @Test("the up button follows the distance to the top; the down button tracks the pin")
+    func visibilityMapping() {
+        // Up: hides until the content top leaves the tolerance, and
+        // before any tick there is no top to measure.
         #expect(!TranscriptScrollPin.visibility(pinned: true, snapshot: nil, mode: .live).up)
         #expect(
             !TranscriptScrollPin.visibility(
@@ -148,10 +150,8 @@ struct TranscriptScrollPinTests {
                 pinned: true, snapshot: snapshot(offsetY: 9), mode: .live
             ).up
         )
-    }
 
-    @Test("the down button tracks the pin flag, including before any tick")
-    func downButtonTracksPin() {
+        // Down: tracks the pin flag, including before any tick.
         #expect(!TranscriptScrollPin.visibility(pinned: true, snapshot: nil, mode: .live).down)
         #expect(TranscriptScrollPin.visibility(pinned: false, snapshot: nil, mode: .live).down)
         #expect(

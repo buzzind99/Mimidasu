@@ -5,52 +5,35 @@ import Testing
 /// title/icon/gradient-choice/disabled gate per phase (including the
 /// model-check gating that must not disable Stop), the ASR dot tone, the
 /// translation detail line with its fallback-latch override, and the
-/// ENGINES card's engine-name row.
+/// ENGINES card's engine-name row. The translation pill's tone/label
+/// mapping lives in the extension below, sharing the one tone scale.
 @Suite("Sidebar status mapping", Tier2Trait())
 struct SidebarStatusTests {
 
     // MARK: - Session capsule
 
     @Test(
-        "idle-family phases offer Start and are enabled once the model check settles",
-        arguments: [SessionPhase.idle, .needsModel, .failed("boom")]
-    )
-    func startPhases(phase: SessionPhase) {
-        let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
-
-        #expect(!status.isLiveSession)
-        #expect(status.sessionTitle == "Start session")
-        #expect(status.sessionIcon == "play.fill")
-        #expect(!status.isSessionDisabled)
-    }
-
-    @Test(
-        "transition phases offer Start but disable the capsule",
+        "each phase maps to its capsule's live flag, title, icon, and gate",
         arguments: [
-            (SessionPhase.starting, "Starting…"),
-            (SessionPhase.stopping, "Stopping…"),
+            (SessionPhase.idle, false, "Start session", "play.fill", false),
+            (.needsModel, false, "Start session", "play.fill", false),
+            (.failed("boom"), false, "Start session", "play.fill", false),
+            (.starting, false, "Starting…", "play.fill", true),
+            (.stopping, false, "Stopping…", "play.fill", true),
+            (.running, true, "Stop session", "stop.fill", false),
+            (.sourceLost, true, "Stop session", "stop.fill", false),
+            (.paused, true, "Stop session", "stop.fill", false)
         ]
     )
-    func transitionPhases(phase: SessionPhase, expectedTitle: String) {
+    func phaseCapsule(
+        phase: SessionPhase, isLive: Bool, title: String, icon: String, disabled: Bool
+    ) {
         let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
 
-        #expect(!status.isLiveSession)
-        #expect(status.sessionTitle == expectedTitle)
-        #expect(status.sessionIcon == "play.fill")
-        #expect(status.isSessionDisabled)
-    }
-
-    @Test(
-        "live phases offer Stop and stay reachable",
-        arguments: [SessionPhase.running, .sourceLost, .paused]
-    )
-    func livePhases(phase: SessionPhase) {
-        let status = SidebarStatus.map(phase: phase, isCheckingModel: false)
-
-        #expect(status.isLiveSession)
-        #expect(status.sessionTitle == "Stop session")
-        #expect(status.sessionIcon == "stop.fill")
-        #expect(!status.isSessionDisabled)
+        #expect(status.isLiveSession == isLive)
+        #expect(status.sessionTitle == title)
+        #expect(status.sessionIcon == icon)
+        #expect(status.isSessionDisabled == disabled)
     }
 
     @Test(
@@ -255,5 +238,78 @@ struct SidebarStatusTests {
             SidebarStatus.map(phase: .idle, isCheckingModel: false).asrDot
                 == TranslationPill.map(status: .idle, activeEngine: .apple, fallbackActive: false).tone
         )
+    }
+}
+
+/// The translation pill mapping: tone × engine label per status, and the
+/// fallback-latch override — a latched `.ready` is degraded (yellow),
+/// not healthy (green).
+extension SidebarStatusTests {
+
+    @Test(
+        "healthy ready/translating is green with the active engine's label",
+        arguments: [
+            (TranslationStatus.ready, ActiveTranslationEngine.apple, "On-device"),
+            (.translating, .apple, "On-device"),
+            (.ready, .external, "External"),
+            (.translating, .external, "External")
+        ]
+    )
+    func healthyIsGreen(status: TranslationStatus, engine: ActiveTranslationEngine, label: String) {
+        let pill = TranslationPill.map(status: status, activeEngine: engine)
+
+        #expect(pill.tone == .green)
+        #expect(pill.label == label)
+    }
+
+    @Test("a latched ready is yellow, not green")
+    func latchedReadyIsYellow() {
+        let pill = TranslationPill.map(
+            status: .ready, activeEngine: .apple, fallbackActive: true
+        )
+
+        #expect(pill.tone == .yellow)
+        #expect(pill.label == "On-device")
+    }
+
+    @Test("degraded is yellow on-device regardless of the latch flag")
+    func degradedIsYellowOnDevice() {
+        for fallbackActive in [false, true] {
+            let pill = TranslationPill.map(
+                status: .degraded("degraded", .permanent),
+                activeEngine: .apple,
+                fallbackActive: fallbackActive
+            )
+
+            #expect(pill.tone == .yellow)
+            #expect(pill.label == "On-device")
+        }
+    }
+
+    @Test("unavailable is red with the active engine's label, latch or not")
+    func unavailableIsRed() {
+        for (engine, label) in [(ActiveTranslationEngine.apple, "On-device"), (.external, "External")] {
+            let pill = TranslationPill.map(
+                status: .unavailable("failed", .permanent),
+                activeEngine: engine,
+                fallbackActive: engine == .apple
+            )
+
+            #expect(pill.tone == .red)
+            #expect(pill.label == label)
+        }
+    }
+
+    @Test("retrying is yellow external; idle is neutral")
+    func retryingAndIdle() {
+        let retrying = TranslationPill.map(status: .retrying("2 retries left"), activeEngine: .external)
+
+        #expect(retrying.tone == .yellow)
+        #expect(retrying.label == "External")
+
+        let idle = TranslationPill.map(status: .idle, activeEngine: .apple)
+
+        #expect(idle.tone == .neutral)
+        #expect(idle.label == "On-device")
     }
 }
