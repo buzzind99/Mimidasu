@@ -58,7 +58,10 @@ final class ArchiveTranslationJob {
     enum Event: Equatable, Sendable {
         case started(total: Int)
         case progress(processed: Int, total: Int)
-        case finished(translated: Int, failedIndexes: [Int])
+        /// `sessionID` is the finishing run's own: the empty-scope path
+        /// posts this without a begin, so it cannot ride `lastRun` (which
+        /// still names the previous run, possibly another session's).
+        case finished(sessionID: Int64, translated: Int, failedIndexes: [Int])
         case cancelled(translated: Int)
         case unavailable(reason: String)
         /// The run's external credential changed under it: sending stopped
@@ -135,7 +138,8 @@ final class ArchiveTranslationJob {
     /// the walk unrevoked, which is the pre-wiring behavior tests drive.
     @ObservationIgnored var captureCredential: (@MainActor (TranslationProvider) -> String?)?
 
-    /// Compares the credential captured at the walk's first sentence
+    /// Compares the credential captured at resolution — or, for
+    /// resolutions that carry none, at the walk's first sentence —
     /// against the currently stored one. A rotation stops the run exactly
     /// like a deletion. The walk calls this once per sentence, so the
     /// comparison costs one secure-store read per sentence — accepted
@@ -181,7 +185,7 @@ final class ArchiveTranslationJob {
         let indexes = Self.indexes(for: request)
         guard !indexes.isEmpty else {
             endActivity()
-            onEvent?(.finished(translated: 0, failedIndexes: []))
+            onEvent?(.finished(sessionID: request.sessionID, translated: 0, failedIndexes: []))
             return
         }
         let resolutionTask = Task { @MainActor [weak self] in
@@ -330,8 +334,7 @@ final class ArchiveTranslationJob {
         if capturedCredential == nil {
             capturedCredential = .some(captureCredential(provider))
         }
-        guard let captured = capturedCredential ?? nil else { return false }
-        guard !credentialStillValid(provider, captured) else { return false }
+        guard let captured = capturedCredential ?? nil, !credentialStillValid(provider, captured) else { return false }
         isRevoked = true
         return true
     }
@@ -340,6 +343,9 @@ final class ArchiveTranslationJob {
         if let progress = runProgress {
             lastRun?.processed = progress.processed
         }
+        // The finishing run's session, captured before the activity winds
+        // down: the claim and `lastRun` (set by `beginRun`) agree here.
+        let sessionID = claimedRequest?.sessionID ?? lastRun?.request.sessionID
         endActivity()
         // Revocation dispatches first: exactly one terminal event posts,
         // and a credential trip is never reported as a finish or a cancel.
@@ -347,8 +353,11 @@ final class ArchiveTranslationJob {
             onEvent?(.revoked(provider: runProvider, translated: translatedCount))
         } else if isCancelled || Task.isCancelled {
             onEvent?(.cancelled(translated: translatedCount))
-        } else {
-            onEvent?(.finished(translated: translatedCount, failedIndexes: failureIndexes))
+        } else if let sessionID {
+            onEvent?(.finished(
+                sessionID: sessionID, translated: translatedCount,
+                failedIndexes: failureIndexes
+            ))
         }
     }
 

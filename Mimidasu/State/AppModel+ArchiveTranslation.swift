@@ -31,10 +31,12 @@ extension AppModel {
         archiveTranslationJob.onEvent = { [weak self] event in
             self?.handleArchiveTranslationEvent(event)
         }
-        // Credential-equality revocation: the walk captures the stored key
-        // at its first sentence and re-reads it before each send, so a
-        // rotation or deletion stops the run instead of sending on a
-        // credential the user already replaced.
+        // Credential-equality revocation: the credential the engine was
+        // built with is captured at resolution — this closure only
+        // supplies the fallback first-sentence capture for resolutions
+        // that carry none — and the stored key is re-read before each
+        // send, so a rotation or deletion stops the run instead of
+        // sending on a credential the user already replaced.
         archiveTranslationJob.captureCredential = { [weak self] provider in
             self?.translationSettings.key(for: provider)
         }
@@ -286,10 +288,12 @@ extension AppModel {
     private func handleArchiveTranslationEvent(_ event: ArchiveTranslationJob.Event) {
         switch event {
         case let .started(total):
+            dismissTranslationRevokedCard()
             postArchiveTranslationProgress(processed: 0, total: total)
         case let .progress(processed, total):
             postArchiveTranslationProgress(processed: processed, total: total)
-        case let .finished(translated, failedIndexes):
+        case let .finished(sessionID, translated, failedIndexes):
+            dismissTranslationRevokedCard(sessionID: sessionID)
             postArchiveTranslationSummary(translated: translated, failedIndexes: failedIndexes)
         case .cancelled:
             toasts.dismiss(key: ToastKey.archiveTranslation)
@@ -318,12 +322,32 @@ extension AppModel {
             total: run.total
         )
         toasts.post(
-            key: "translationRevoked-\(run.request.sessionID)",
+            key: translationRevokedKey(sessionID: run.request.sessionID),
             style: .yellowPersistent,
             title: notice.title,
             body: notice.body,
             isClosable: true
         )
+    }
+
+    /// The revocation card's key, scoped to the session its run served.
+    private func translationRevokedKey(sessionID: Int64) -> String {
+        "translationRevoked-\(sessionID)"
+    }
+
+    /// The started-run spelling: `beginRun` sets `lastRun` before posting
+    /// `.started`, so the starting run's session is the latest run's. A
+    /// re-run's start supersedes the stale card a revoked run left standing.
+    private func dismissTranslationRevokedCard() {
+        guard let run = archiveTranslationJob.lastRun else { return }
+        dismissTranslationRevokedCard(sessionID: run.request.sessionID)
+    }
+
+    /// Dismisses the revocation card for `sessionID`: the finishing run's
+    /// own session rides the `.finished` event, because an empty-scope
+    /// finish never begins a run and `lastRun` still names its predecessor.
+    private func dismissTranslationRevokedCard(sessionID: Int64) {
+        toasts.dismiss(key: translationRevokedKey(sessionID: sessionID))
     }
 
     /// The keyed progress card: per-key dedup replaces it in place, so the

@@ -276,7 +276,7 @@ struct ArchiveTranslationJobActivityTests {
 
         #expect(job.activity == .idle)
         #expect(job.lastRun == seeded, "the empty scope leaves the record untouched")
-        #expect(recorder.events == [.finished(translated: 0, failedIndexes: [])])
+        #expect(recorder.events == [.finished(sessionID: 42, translated: 0, failedIndexes: [])])
         #expect(resolutions.withLock { count in count } == 0, "the resolver is never consulted")
     }
 

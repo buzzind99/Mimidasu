@@ -70,6 +70,6 @@ struct ArchiveTranslationJobResponseTests {
         #expect(recorder.landedIndexes.isEmpty, "a malformed answer never lands")
         #expect(job.translatedCount == 0)
         #expect(job.failureIndexes == [0, 1, 2], "every sentence fails")
-        #expect(recorder.events.last == .finished(translated: 0, failedIndexes: [0, 1, 2]))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 0, failedIndexes: [0, 1, 2]))
     }
 }

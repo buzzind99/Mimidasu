@@ -83,7 +83,7 @@ struct ArchiveTranslationJobTests {
             .progress(processed: 1, total: 3),
             .progress(processed: 2, total: 3),
             .progress(processed: 3, total: 3),
-            .finished(translated: 3, failedIndexes: [])
+            .finished(sessionID: 42, translated: 3, failedIndexes: [])
         ])
         #expect(job.lastRun?.kind == .google)
         #expect(job.lastRun?.request == request)
@@ -115,7 +115,7 @@ struct ArchiveTranslationJobTests {
         #expect(job.translatedCount == 2)
         #expect(job.failureIndexes == [1, 2])
         #expect(job.lastRun?.processed == 4, "the progress count includes the failures")
-        #expect(recorder.events.last == .finished(translated: 2, failedIndexes: [1, 2]))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1, 2]))
         #expect(job.activity == .idle)
     }
 
@@ -136,7 +136,7 @@ struct ArchiveTranslationJobTests {
         #expect(job.translatedCount == 2, "the lost write is not counted as a success")
         #expect(job.failureIndexes == [1], "the lost write becomes a retryable failure")
         #expect(job.lastRun?.processed == 3)
-        #expect(recorder.events.last == .finished(translated: 2, failedIndexes: [1]))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1]))
     }
 
     @Test("an engine-reported CancellationError fails that sentence and the walk continues")
@@ -158,7 +158,7 @@ struct ArchiveTranslationJobTests {
         )
         #expect(recorder.landedIndexes == [0, 2])
         #expect(job.failureIndexes == [1])
-        #expect(recorder.events.last == .finished(translated: 2, failedIndexes: [1]))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 2, failedIndexes: [1]))
     }
 
     // MARK: - Cancel
@@ -297,7 +297,7 @@ struct ArchiveTranslationJobTests {
             engine.recordedBatches == [["s0"], ["s1"], ["s2"], ["s3"], ["s4"]],
             "only the sentences still missing ran"
         )
-        #expect(recorder.events.last == .finished(translated: 3, failedIndexes: []))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
     }
 
     @Test("an all-scope rerun after a cancel re-translates from the first sentence")
@@ -483,7 +483,7 @@ extension ArchiveTranslationJobTests {
         await job.run()
 
         #expect(recorder.landedIndexes == [0, 1, 2])
-        #expect(recorder.events.last == .finished(translated: 3, failedIndexes: []))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
         #expect(!recorder.events.contains { event in
             if case .revoked = event {
                 return true
@@ -512,7 +512,7 @@ extension ArchiveTranslationJobTests {
 
         #expect(recorder.landedIndexes == [0, 1, 2])
         #expect(captures.withLock { current in current } == 0)
-        #expect(recorder.events.last == .finished(translated: 3, failedIndexes: []))
+        #expect(recorder.events.last == .finished(sessionID: 42, translated: 3, failedIndexes: []))
     }
 
     @Test("a key rotated between resolution and the first sentence revokes before any send")
@@ -545,5 +545,47 @@ extension ArchiveTranslationJobTests {
         #expect(recorder.landedIndexes.isEmpty)
         #expect(recorder.events.contains(.revoked(provider: .google, translated: 0)))
         #expect(recorder.events.last == .revoked(provider: .google, translated: 0))
+    }
+
+    @Test("a key deleted mid-walk stops the run with only the revoked terminal")
+    func keyDeletionRevokesMidWalk() async {
+        let job = makeJob()
+        let engine = ScriptedEngine()
+        let currentKey = Mutex<String?>("key-one")
+        let comparedCaptures = Mutex<[String?]>([])
+        job.resolveEngine = { _, _ in .ready(engine: engine, kind: .google, capturedCredential: nil) }
+        job.captureCredential = { _ in
+            currentKey.withLock { current in current }
+        }
+        job.credentialStillValid = { _, captured in
+            comparedCaptures.withLock { current in current.append(captured) }
+            return captured == currentKey.withLock { current in current }
+        }
+        let recorder = Recorder()
+        job.onEvent = recorder.recordEvent
+        job.land = { sessionID, index, translation in
+            let landing = recorder.recordLanding(sessionID, index, translation)
+            // The user deletes the key after the first landing.
+            currentKey.withLock { current in current = nil }
+            return landing
+        }
+
+        #expect(job.claim(ArchiveTranslationJobFixtures.makeRequest()))
+        await job.run()
+
+        #expect(recorder.landedIndexes == [0], "the first sentence landed before the deletion")
+        #expect(engine.recordedBatches == [["s0"]])
+        #expect(
+            comparedCaptures.withLock { current in current } == ["key-one", "key-one"],
+            "each check compares the captured credential against the stored one"
+        )
+        #expect(recorder.events.contains(.revoked(provider: .google, translated: 1)))
+        #expect(recorder.events.last == .revoked(provider: .google, translated: 1))
+        #expect(!recorder.events.contains { event in
+            if case .finished = event {
+                return true
+            }
+            return false
+        }, "a deletion revocation never also posts finished")
     }
 }
