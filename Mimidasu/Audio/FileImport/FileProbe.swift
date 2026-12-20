@@ -80,8 +80,9 @@ enum DurationVerdict: Equatable, Sendable {
 ///
 /// The cascade is asset-first: an asset that opens decides duration,
 /// tracks, and protection, and a one-buffer legibility pull proves the
-/// chosen track actually reads. Only when the asset never opens does the
-/// probe fall back to a sequential audio-file header read. Nothing here
+/// chosen track actually reads. Only when the asset layer cannot open the
+/// file — or opens it trackless and unplayable — does the probe fall back
+/// to a sequential audio-file header read. Nothing here
 /// decodes beyond that single pull. Track selection lives in
 /// `FileProbe+Tracks.swift`, the pure policy helpers in
 /// `FileProbe+Policy.swift`, and the audio-file fallback in
@@ -132,7 +133,8 @@ public enum FileProbe {
 
     /// Containers and payloads the platform stack reads when the file is
     /// intact, including common extension equivalents. A failure to open
-    /// one of these names a corrupt file, not an unsupported format.
+    /// one of these names a corrupt file — or an undecodable codec when
+    /// the asset layer opened it — not an unsupported format.
     static let knownSupportedExtensions: Set<String> = [
         "mp4", "mov", "m4v", "m4a", "m4b", "mp3", "wav", "wave",
         "aiff", "aif", "aifc", "caf", "caff", "flac", "aac"

@@ -29,9 +29,9 @@ public enum FileDecodeError: Error, Equatable, Sendable {
 /// from whatever PCM layout arrives, downmixed to mono, and resampled
 /// through a converter when the source rate differs — the same
 /// request-then-verify discipline the live capture resampler uses.
-/// The timeline anchors at the first buffer's presentation timestamp
-/// (exposed as `startOffsetSeconds`), never assumed zero; the
-/// audio-file route has no presentation timeline and anchors at zero.
+/// The timeline anchors at the first buffer's presentation timestamp when
+/// valid (exposed as `startOffsetSeconds`; zero when absent or invalid);
+/// the audio-file route has no presentation timeline and anchors at zero.
 /// Sample extraction lives in `FileAudioDecoder+Samples.swift` and the
 /// converter/source plumbing in `FileAudioDecoder+Convert.swift`.
 public actor FileAudioDecoder {
@@ -41,7 +41,8 @@ public actor FileAudioDecoder {
     public private(set) var startOffsetSeconds: Double = 0
 
     /// Samples handed out so far across all chunks. The job uses this
-    /// as its progress numerator and decoded-samples backstop anchor.
+    /// only as its decoded-samples backstop anchor; progress derives
+    /// from the job's own window counters.
     public var totalSamplesDecoded: Int {
         handedOutSamples
     }

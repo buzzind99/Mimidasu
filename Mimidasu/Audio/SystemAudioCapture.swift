@@ -211,7 +211,8 @@ final class SystemAudioCapture: NSObject, AudioCapturing, @unchecked Sendable {
     }
 
     /// Whether the capture is suspended mid-session (rig alive, IOProc
-    /// stopped). Read by `SessionController` tests and the resume guards.
+    /// stopped). Read by the capture tests and the data-path pre-filter;
+    /// `resume()` reads paused state under the same lock directly.
     var isPaused: Bool {
         state.withLock { current in current.isPaused }
     }
