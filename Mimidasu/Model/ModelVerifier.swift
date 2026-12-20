@@ -10,8 +10,10 @@ import Synchronization
 /// date), so all choices coexist and any size or mtime change invalidates
 /// the verdict and forces a re-hash.
 ///
-/// Residual risk (accepted; same trust model as `ModelDownloader`, which
-/// trusts the file at the well-known path after download-time verification)
+/// Residual risk (accepted): a file replaced at the same path with the
+/// same size and modification date is trusted without re-hashing — the
+/// same trust model as `ModelDownloader`, which trusts the file at the
+/// well-known path after download-time verification.
 enum ModelVerifier {
     /// User-facing copy for a file whose digest does not match the pin.
     static let checksumMismatchMessage =
