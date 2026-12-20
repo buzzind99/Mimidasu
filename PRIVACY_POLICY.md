@@ -1,6 +1,6 @@
 # Mimidasu Privacy Policy
 
-**Effective date: December 13, 2026**
+**Effective date: December 20, 2026**
 
 Mimidasu is a macOS application that transcribes Japanese system audio in real
 time and translates it to a language you choose (English by default). It is
@@ -74,6 +74,10 @@ All storage is local to your Mac:
   reopen them in Recent/Saved; sessions with no transcribed sentences are
   not archived. Exports are files you create and control through the
   standard save/export dialogs.
+- **Files you import** — if you choose an audio or video file to
+  transcribe, Mimidasu reads that file on your device and archives the
+  resulting transcript locally like any other session. The file itself
+  stays where it is and is never uploaded; no audio from it is saved.
 - **Starred words (Favorites)** — stored locally in Application Support
   (favorites database) on your Mac only.
 - **Settings and preferences** are stored in the app's local preferences.
