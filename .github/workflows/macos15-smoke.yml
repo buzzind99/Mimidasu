@@ -1,0 +1,92 @@
+name: macos15-runtime-smoke
+
+on:
+  workflow_dispatch: {}   # manual only
+
+permissions:
+  contents: read
+
+jobs:
+  build-runtime:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: brew install cmake ninja
+      - name: Build CrispASR runtime (Metal, floor-pinned)
+        run: ./scripts/build_runtime.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-frameworks
+          path: local/frameworks/crispasr   # contents become the artifact root
+          include-hidden-files: true        # keep the .ggml_native marker faithful
+          overwrite: true                   # allow re-running all jobs in one run
+          retention-days: 7
+
+  smoke-15:
+    runs-on: macos-15
+    needs: build-runtime
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest installed Xcode and report versions
+        run: |
+          XCODE=$(python3 -c "import glob,re; ps=glob.glob('/Applications/Xcode_*.app'); print(max(ps, key=lambda p: [int(x) for x in re.search(r'Xcode_([0-9]+(?:\.[0-9]+)*)', p).group(1).split('.')]) if ps else '/Applications/Xcode.app')")
+          sudo xcode-select -s "$XCODE"
+          sw_vers; xcodebuild -version
+          SDK=$(xcrun --sdk macosx --show-sdk-version)
+          echo "macOS SDK: $SDK"
+          python3 -c "import sys; v=tuple(map(int, sys.argv[1].split('.'))); sys.exit(0 if v >= (15, 5) else 1)" "$SDK"
+      - name: Install the exact runtime built on macos-latest
+        uses: actions/download-artifact@v4
+        with:
+          name: crispasr-frameworks
+          path: local/frameworks/crispasr
+      # The live suite's gate opens only the Lite GGUF (ModelTestFixtures);
+      # Haas/Full downloads would test nothing, so fetch Lite only and
+      # verify it against the app's pinned SHA-256 (ASRModelChoice.lite).
+      - name: Fetch the pinned Lite dev model (gitignored locally)
+        run: |
+          mkdir -p models
+          curl -fL --retry 3 --retry-all-errors -o models/sensevoice-small-q8_0.gguf \
+            https://huggingface.co/cstr/sensevoice-small-GGUF/resolve/e1ad67de9d05137a6a0b02beba1fd66e28df6ae4/sensevoice-small-q8_0.gguf
+          echo "6b84003db9da214c129bcdbb1c471d25b211775a905aecb253dd23aebf18b7f4  models/sensevoice-small-q8_0.gguf" | shasum -a 256 -c -
+      # test.sh seeds the dictionary artifacts (tokenizer + JMDict) on every
+      # run, even for this ASR-only selection — provision its tools here:
+      # cargo for build_tokenizer.sh, zstd for build_dictionary.sh.
+      - name: Bootstrap (signing xcconfig + project) and tools
+        run: |
+          brew install xcodegen zstd rust
+          ./scripts/bootstrap.sh
+      - name: Live ASR tests on macOS 15.x
+        run: ./scripts/test.sh --fast -only-testing:MimidasuTests/CrispASREngineLiveTests
+      # The suite is gated on the dylib binding + Lite model existing, and
+      # --fast disables test.sh's skip-baseline: if the runtime failed to
+      # load on 15.x the suite would SKIP and still read PASS. Fail loudly
+      # here unless the tests genuinely ran.
+      - name: Assert the live suite actually ran (no silent skips)
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open("build/test-results.json"))
+          total, skipped, failed = d.get("totalTestCount"), d.get("skippedTests"), d.get("failedTests")
+          print(f"live suite: total={total} skipped={skipped} failed={failed}")
+          if total is None or skipped is None or failed is None or total == 0 or skipped or failed:
+              print("FAIL: live suite did not actually run clean (skipped/failed above)")
+              sys.exit(1)
+          PY
+      # GitHub Mac runners have no real GPU: ggml requests MTL, finds no
+      # device, and falls back to CPU. The dylib still had to LOAD on 15.x
+      # (every LC_LOAD companion resolved) — the load signal this workflow
+      # exists to check — but say plainly which backend ran the transcribe.
+      - name: Report which GPU backend the run exercised
+        if: always()
+        run: |
+          if grep -q "falling back to auto" build/xcodebuild.log; then
+            echo "::warning::No Metal device on this runner: ggml fell back to auto (CPU). The 15.x load/ABI/transcribe path ran; Metal kernel execution stays proven only on real hardware."
+          elif grep -q "using preferred GPU backend" build/xcodebuild.log; then
+            echo "MTL backend selected on the 15.x runner."
+          else
+            echo "::warning::No GPU-backend diagnostic found in the test log; backend exercised is unknown."
+          fi
