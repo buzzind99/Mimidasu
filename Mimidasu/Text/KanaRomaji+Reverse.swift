@@ -281,8 +281,6 @@ private extension KanaRomaji {
             && vowelOnsets.contains(characters[index + 2]))
     }
 
-    /// A geminating consonant at `index`: a doubled non-`n` consonant, or the
-    /// digraph geminates `tch`/`ssh` (which no single letter doubles).
     /// A doubled non-`n` consonant at `index` — the geminate that reads back
     /// as っ. Shared by the scanner's three doubled-consonant tests.
     static func isDoubledConsonant(at index: Int, in characters: [Character]) -> Bool {
@@ -293,6 +291,8 @@ private extension KanaRomaji {
             && character != "n"
     }
 
+    /// A doubled consonant or a digraph geminate (`tch`/`ssh`, which no
+    /// single letter doubles) at `index`.
     static func isSokuon(at index: Int, in characters: [Character]) -> Bool {
         if isDoubledConsonant(at: index, in: characters) {
             return true
@@ -430,8 +430,9 @@ private extension KanaRomaji {
     /// prolongs).
     static let rowVowels: [Character: Character] = {
         var map: [Character: Character] = [:]
-        // The base rows are `reverseRows` — the one row list — plus the two
-        // kana no row carries: ゔ (the forward "vu") and the historical pair.
+        // The base rows are `reverseRows` — the one row list — plus the
+        // three kana no row carries: ゔ (the forward "vu") and the
+        // historical pair (ゐ/ゑ).
         for row in reverseRows {
             for (mora, vowel) in zip(row.morae, row.vowels) {
                 map[mora] = vowel
