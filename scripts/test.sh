@@ -3,19 +3,34 @@
 #   scripts/test.sh --fast   skip coverage (no instrumentation, no cov parse)
 #   scripts/test.sh --tier 0|1|2|3   tier selection (see scripts/test-tiers.tsv):
 #     0 smoke picks · 1 affected (codegraph -d 2 ∩ manifest + risk overlay, cap 8)
-#     · 2 full-minus-live (coverage gates; --fast allowed mid-work)
-#     · 3 full incl. live suites. No flag = tier 3 (legacy behavior).
+#     · 2 full-minus-live (optional fast pre-check; coverage gates run, floors informational)
+#     · 3 full incl. live suites — the gate (floors enforce). No flag = tier 3.
 #     Tiers 0/1 always skip coverage+gates (selection runs). No --tier value is
 #     combined with explicit -only-testing: args (explicit selection wins).
 #   scripts/test.sh --audit-tiers   validate scripts/test-tiers.tsv only, exit
 #   scripts/test.sh <extra xcodebuild args...>
-#   MIMIDASU_PARALLEL_TESTING=1 scripts/test.sh   run suites across cloned
-#     destinations (-parallel-testing-enabled YES -maximum-parallel-testing-
-#     workers, MIMIDASU_PARALLEL_WORKERS workers, default 4). Measured
-#     2026-12-19: hangs mid-run on this stack (Xcode 27, macOS TEST_HOST
-#     destination) at 4 and 2 workers vs ~106s serial — adoption rejected,
-#     keep off. Never combine with live (Tier3) suites — cloned
-#     destinations race artifact seeding.
+#   Parallel testing (`-parallel-testing-enabled YES
+#   -maximum-parallel-testing-workers N`, MIMIDASU_PARALLEL_WORKERS workers,
+#   default 4) is on by default for tier0/tier1 selections and explicit
+#   -only-testing selections of at most 16 suites, and off for full
+#   tier2/tier3 runs. Measured 2026-12-20: on this stack (Xcode 27, macOS
+#   TEST_HOST destination) parallel testing does not spawn clone host
+#   processes; it enables Swift Testing parallelism inside the one host
+#   process. Small selections measure about 2x faster (8 heavy suites:
+#   36.5s serial vs 17.4s parallel). Full tier2 selections are
+#   nondeterministic under it (host-process death, hangs, and poll-budget
+#   timeouts across repeated runs; serial tier2 passes in about 113s),
+#   so full runs stay serial. Force on anywhere with
+#   MIMIDASU_PARALLEL_TESTING=1, off with MIMIDASU_PARALLEL_TESTING=0.
+#   Parallel attempts are bounded by MIMIDASU_PARALLEL_TIMEOUT seconds
+#   (default 300; must be a positive number when a parallel attempt runs
+#   — invalid values fail fast instead of running unbounded; expiry
+#   kills the process group, exit 124). Auto-
+#   enabled attempts that then fail rerun once serially and the serial
+#   verdict stands; forced parallel never falls back. Serial runs are
+#   unbounded.
+#   Never combine with live (Tier3) suites — cloned destinations race
+#   artifact seeding (guard below).
 #
 # xcodegen generate → xcodebuild test (output captured to build/xcodebuild.log)
 # → xcresulttool test summary (+ per-line xccov export when coverage is on) →
@@ -84,7 +99,7 @@ fi
 # An explicit -only-testing: in the passthrough args always wins (targeted runs).
 EXPLICIT_ONLY=0
 for a in ${args[@]+"${args[@]}"}; do
-  case "$a" in -only-testing:*|-only-testing) EXPLICIT_ONLY=1 ;; esac
+  case "$a" in -only-testing:*|-only-testing=*|-only-testing) EXPLICIT_ONLY=1 ;; esac
 done
 TIER_ARGS_FILE="build/.tier-args.txt"
 : > "$TIER_ARGS_FILE"
@@ -109,12 +124,44 @@ if [[ "$TIER" -lt 2 && "$FAST" -eq 0 && "$EXPLICIT_ONLY" -eq 0 ]]; then
   FAST=1
   echo "==> coverage/gates: skipped (tier $TIER selection run)"
 fi
+# Parallel-testing mode resolution (see header): forced by env, else auto
+# for small selections only. Auto counts explicit -only-testing suites;
+# tier0/tier1 selections are bounded by construction (tier0 is 47
+# single-test flags; tier1 caps at 8 suites).
+PARALLEL_MODE="${MIMIDASU_PARALLEL_TESTING:-auto}"
+parallel_on=0
+parallel_forced=0
+if [[ "$PARALLEL_MODE" == "1" ]]; then
+  parallel_on=1
+  parallel_forced=1
+elif [[ "$PARALLEL_MODE" == "auto" ]]; then
+  if [[ "$EXPLICIT_ONLY" -eq 1 ]]; then
+    only_count=0
+    prev_was_only=0
+    for a in ${args[@]+"${args[@]}"}; do
+      if [[ "$prev_was_only" -eq 1 ]]; then
+        only_count=$((only_count + 1))
+        prev_was_only=0
+      else
+        case "$a" in
+          -only-testing:*|-only-testing=*) only_count=$((only_count + 1)) ;;
+          -only-testing) prev_was_only=1 ;;
+        esac
+      fi
+    done
+    if [[ "$only_count" -le 16 ]]; then
+      parallel_on=1
+    fi
+  elif [[ "$TIER" -lt 2 ]]; then
+    parallel_on=1
+  fi
+fi
 # Parallel testing clones destinations and races artifact seeding; never run a
 # live (tier3) suite under clones. Decide from the resolved selection, not the
 # tier label: an explicit -only-testing can pull a live suite into any tier,
 # tier1's changed-test group can include one, and a default tier3 full run
 # always includes them.
-if [[ "${MIMIDASU_PARALLEL_TESTING:-0}" == "1" ]]; then
+if [[ "$parallel_on" -eq 1 ]]; then
   tier3_suites=()
   while IFS=$'\t' read -r kind sid stier sarea; do
     [[ "$kind" == "suite" && "$stier" == "3" ]] && tier3_suites+=("$sid")
@@ -131,6 +178,7 @@ if [[ "${MIMIDASU_PARALLEL_TESTING:-0}" == "1" ]]; then
     else
       case "$a" in
         -only-testing:*) suite_id="${a#-only-testing:}" ;;
+        -only-testing=*) suite_id="${a#-only-testing=}" ;;
         -only-testing) prev_was_only=1; continue ;;
       esac
     fi
@@ -145,8 +193,12 @@ if [[ "${MIMIDASU_PARALLEL_TESTING:-0}" == "1" ]]; then
     done
   done
   if [[ "$live_selected" -eq 1 ]]; then
-    echo "error: parallel testing would run live (tier3) suite(s) under cloned destinations (hangs on this stack; races artifact seeding). Unset MIMIDASU_PARALLEL_TESTING, use --tier 2, or target a non-live suite." >&2
-    exit 2
+    if [[ "$parallel_forced" -eq 1 ]]; then
+      echo "error: parallel testing would run live (tier3) suite(s) under cloned destinations (hangs on this stack; races artifact seeding). Unset MIMIDASU_PARALLEL_TESTING, use --tier 2, or target a non-live suite." >&2
+      exit 2
+    fi
+    parallel_on=0
+    echo "==> parallel testing: off (selection includes a live tier3 suite)"
   fi
 fi
 
@@ -159,7 +211,7 @@ RESULT_BUNDLE="build/cov.xcresult"
 BUILD_LOG="build/xcodebuild.log"
 
 rm -rf "$RESULT_BUNDLE" build/test-results.json "$BUILD_LOG" build/cov.json \
-  build/lcov.info
+  build/lcov.info build/xcodebuild-parallel.log
 
 # Stamp-skip: regenerate only when project.yml, the signing xcconfig, or
 # the source file tree changed (add/remove/rename under the target dirs
@@ -192,26 +244,79 @@ else
 fi
 
 parallel_args=()
-if [[ "${MIMIDASU_PARALLEL_TESTING:-0}" == "1" ]]; then
+if [[ "$parallel_on" -eq 1 ]]; then
   parallel_args=(-parallel-testing-enabled YES -maximum-parallel-testing-workers "${MIMIDASU_PARALLEL_WORKERS:-4}")
   echo "==> parallel testing: on (workers ${MIMIDASU_PARALLEL_WORKERS:-4})"
+elif [[ "$PARALLEL_MODE" == "auto" && "$EXPLICIT_ONLY" -eq 0 && "$TIER" -ge 2 ]]; then
+  echo "==> parallel testing: off (full tier$TIER run; set MIMIDASU_PARALLEL_TESTING=1 to force)"
 fi
 
-echo "==> xcodebuild test (output → $BUILD_LOG)"
-set +e
-# `${arr[@]+"${arr[@]}"}` expands to nothing (not an error) when the array is
-# empty — plain `"${arr[@]}"` trips zsh's `set -u` on empty arrays.
-xcodebuild test \
-  -project Mimidasu.xcodeproj \
-  -scheme Mimidasu \
-  -destination 'platform=macOS,arch=arm64' \
-  ${coverage_args[@]+"${coverage_args[@]}"} \
-  ${parallel_args[@]+"${parallel_args[@]}"} \
-  -resultBundlePath "$RESULT_BUNDLE" \
-  -quiet \
-  ${args[@]+"${args[@]}"} > "$BUILD_LOG" 2>&1
-build_status=$?
-set -e
+# One xcodebuild attempt into RESULT_BUNDLE/BUILD_LOG using the current
+# parallel_args (empty = serial); $1 is a wall-clock bound in seconds
+# (0 = unbounded). Sets build_status (124 when the bound expires).
+run_xcodebuild() {
+  rm -rf "$RESULT_BUNDLE" "$BUILD_LOG" build/test-results.json build/cov.json \
+    build/lcov.info
+  echo "==> xcodebuild test (output → $BUILD_LOG)"
+  set +e
+  # `${arr[@]+"${arr[@]}"}` expands to nothing (not an error) when the array is
+  # empty — plain `"${arr[@]}"` trips zsh's `set -u` on empty arrays.
+  if [[ "$1" -gt 0 ]]; then
+    python3 scripts/lib/run_bounded.py "$1" "$BUILD_LOG" xcodebuild test \
+      -project Mimidasu.xcodeproj \
+      -scheme Mimidasu \
+      -destination 'platform=macOS,arch=arm64' \
+      ${coverage_args[@]+"${coverage_args[@]}"} \
+      ${parallel_args[@]+"${parallel_args[@]}"} \
+      -resultBundlePath "$RESULT_BUNDLE" \
+      -quiet \
+      ${args[@]+"${args[@]}"}
+  else
+    xcodebuild test \
+      -project Mimidasu.xcodeproj \
+      -scheme Mimidasu \
+      -destination 'platform=macOS,arch=arm64' \
+      ${coverage_args[@]+"${coverage_args[@]}"} \
+      ${parallel_args[@]+"${parallel_args[@]}"} \
+      -resultBundlePath "$RESULT_BUNDLE" \
+      -quiet \
+      ${args[@]+"${args[@]}"} > "$BUILD_LOG" 2>&1
+  fi
+  build_status=$?
+  set -e
+}
+
+if [[ "$parallel_on" -eq 1 ]]; then
+  # Validate before the attempt: garbage, zero, negative, or non-finite
+  # values must fail fast here — the `[[ -gt 0 ]]` gate in run_xcodebuild
+  # would otherwise read them as unbounded and silently hang forever.
+  PARALLEL_TIMEOUT_RAW="${MIMIDASU_PARALLEL_TIMEOUT:-300}"
+  if ! PARALLEL_TIMEOUT=$(python3 -c 'import math, sys
+try:
+    value = float(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+print(value) if math.isfinite(value) and value > 0 else sys.exit(1)' "$PARALLEL_TIMEOUT_RAW"); then
+    echo "error: MIMIDASU_PARALLEL_TIMEOUT must be a positive number of seconds (got '$PARALLEL_TIMEOUT_RAW'); refusing an unbounded parallel attempt" >&2
+    exit 2
+  fi
+  run_xcodebuild "$PARALLEL_TIMEOUT"
+  if [[ "$build_status" -eq 124 ]]; then
+    echo "==> parallel testing timed out after ${PARALLEL_TIMEOUT}s"
+  fi
+else
+  run_xcodebuild 0
+fi
+# Auto-enabled parallel is an optimization, not the verdict: if the
+# parallel attempt fails, rerun serially once and let that run decide
+# (its log/bundle replace the parallel ones; the parallel log is kept
+# alongside for triage). Forced parallel (env=1) never falls back.
+if [[ "$parallel_on" -eq 1 && "$parallel_forced" -eq 0 && "$build_status" -ne 0 ]]; then
+  echo "==> parallel testing failed (xcodebuild exit $build_status); falling back to serial"
+  cp "$BUILD_LOG" build/xcodebuild-parallel.log 2>/dev/null || true
+  parallel_args=()
+  run_xcodebuild 0
+fi
 
 if [ "$build_status" -ne 0 ] && [ ! -d "$RESULT_BUNDLE" ]; then
   elapsed=$(python3 -c "import time; print(f'{time.time() - $t_start:.1f}')")
