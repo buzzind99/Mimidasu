@@ -34,6 +34,15 @@ extension ReadingAnnotator {
         // in a transcript reads あさって so the ruby and the romaji agree
         // with it.
         "明後日": "あさって",
+        // The lexicon has no 初見 row at all: it splits the prefix
+        // 初(はつ) from the verb stem 見(み), so mechanical concatenation
+        // reads はつみ — the reading the dictionary carries only for the
+        // name Hatsumi — while the common noun, and the popup's first
+        // entry, is しょけん. No single token ever bears this surface, so
+        // the pair-fusion pass in `transcribe` manufactures the whole
+        // surface the key matches; without it 初見で読む (sight-reading)
+        // even takes 見's noun row and reads はつみる.
+        "初見": "しょけん",
         // Bound-form numerals: the number takes a ひと/ふた/よん stem instead
         // of its cardinal. The tokenizer always splits these into numeral +
         // counter, so mechanical fusion can only ever produce the cardinal

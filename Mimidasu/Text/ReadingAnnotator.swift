@@ -348,7 +348,20 @@ final class ReadingAnnotator: @unchecked Sendable {
                 accumulate(token, surface: surface, into: &pending)
                 i += 1
             } else if !fuse(&pending, with: token, surface: surface, into: &segments) {
-                if let merged = sokuonMergedSpan(
+                if let fused = surfaceOverrideSpan(
+                    at: i, surface: surface, tokens: tokens, scalars: scalars
+                ) {
+                    // Lemma and pos stay nil, as on the numeral fusion's
+                    // segments: neither half-token's lexicon row is the
+                    // fused word's row (初's base is the prefix itself), and
+                    // the tap resolves by surface + furigana reading.
+                    segments.append(emit(
+                        surface: fused.surface, reading: fused.kana,
+                        lemma: nil, pos: nil, isBound: false
+                    ))
+                    cursor = tokens[fused.end].end
+                    i = fused.end + 1
+                } else if let merged = sokuonMergedSpan(
                     at: i, surface: surface, tokens: tokens, scalars: scalars
                 ) {
                     segments.append(emit(
@@ -521,6 +534,53 @@ final class ReadingAnnotator: @unchecked Sendable {
         }
         guard end > index else { return nil }
         return SokuonMerge(surface: mergedSurface, kana: kana, pieces: pieces, end: end)
+    }
+
+    /// Manufactures the whole surface an override key matches, from the
+    /// tokens the lexicon split it across. IPADIC splits some dictionary
+    /// words token-wise (初見 → 初(はつ) + 見(み)), so no single token's
+    /// surface ever matches the word's `surfaceReadings` key and the
+    /// halves keep their mechanical readings. When the next token is
+    /// adjacent — or separated only by whitespace, which ASR output
+    /// inserts between words (初 見) — and the combined surface, gap
+    /// folded into it, hits the table, the tokens merge into one segment
+    /// carrying the table's reading. The check repeats so the longest
+    /// tabled surface wins. Any other gap (、 between 初 and 見) blocks
+    /// the merge, keeping genuinely separate words — and the productive
+    /// 初+stem compounds with no table entry (初笑い) — on their own
+    /// segments and readings.
+    private struct SurfaceOverrideMerge {
+        var surface: String
+        var kana: String
+        var end: Int
+    }
+
+    private func surfaceOverrideSpan(
+        at index: Int, surface: String,
+        tokens: [DictionaryToken], scalars: [Unicode.Scalar]
+    ) -> SurfaceOverrideMerge? {
+        var mergedSurface = surface
+        var kana: String?
+        var end = index
+        var previousEnd = tokens[index].end
+        while end + 1 < tokens.count {
+            let next = tokens[end + 1]
+            let nextSurface = ReadingAlignment.scalarSlice(next, of: scalars)
+            var gap = ""
+            if next.start > previousEnd {
+                gap = ReadingAlignment.scalarSlice(scalars, from: previousEnd, to: next.start)
+            }
+            guard next.start >= previousEnd,
+                  gap.unicodeScalars.allSatisfy(\.properties.isWhitespace),
+                  let reading = Self.surfaceReading(mergedSurface + gap + nextSurface)
+            else { break }
+            mergedSurface += gap + nextSurface
+            kana = reading
+            end += 1
+            previousEnd = next.end
+        }
+        guard end > index, let kana else { return nil }
+        return SurfaceOverrideMerge(surface: mergedSurface, kana: kana, end: end)
     }
 
     private static func isSokuon(_ scalar: Unicode.Scalar) -> Bool {

@@ -325,4 +325,69 @@ struct ReadingAnnotatorOverridesTests {
             ["明後日", "asatte", "あさって"], ["から", "kara", nil], ["の", "no", nil]
         ])
     }
+
+    /// The lexicon has no 初見 row: it splits the prefix 初(はつ) from the
+    /// verb stem 見(み), so the halves' mechanical readings say はつみ
+    /// while the dictionary's common noun — the popup's first entry — is
+    /// しょけん. The pair fusion manufactures the whole surface the
+    /// override keys on, so the ruby and romaji land on しょけん.
+    @Test("fuses the split 初+見 pair onto the dictionary reading (初見すぎた → shoken sugita, not hatsu mi sugita)")
+    func splitShokenFusesOntoTheDictionaryReading() throws {
+        let annotator = makeAnnotator(tokens(
+            ["初", "見", "すぎ", "た"], readings: ["はつ", "み", "すぎ", "た"]
+        ))
+
+        let segments = try #require(annotator.segments(for: "初見すぎた"))
+
+        #expect(describe(segments) == [
+            ["初見", "shoken", "しょけん"], ["すぎ", "sugi", nil], ["た", "ta", nil]
+        ])
+        // A manufactured segment: neither half's lexicon row is the fused
+        // word's row, so no lemma rides along for the tap fallback.
+        #expect(segments.first?.lemma == nil)
+    }
+
+    /// ASR output spaces words out; the whitespace gap folds into the
+    /// fused surface and the override still matches with it folded away.
+    @Test("fuses a spaced 初+見 pair onto the dictionary reading (初 見 → shoken)")
+    func spacedShokenFusesOntoTheDictionaryReading() throws {
+        let annotator = makeAnnotator(spacedTokens(
+            ["初", "見"], readings: ["はつ", "み"]
+        ))
+
+        let segments = try #require(annotator.segments(for: "初 見"))
+
+        #expect(describe(segments) == [["初 見", "shoken", "しょけん"]])
+    }
+
+    /// A non-whitespace span between the halves means two words, not one
+    /// split word — the fusion must leave them (and their readings) alone.
+    @Test("a punctuation span between 初 and 見 blocks the fusion (初、見 stays split)")
+    func punctuatedShokenStaysSplit() throws {
+        let annotator = makeAnnotator(tokens(
+            ["初", "、", "見"], readings: ["はつ", nil, "み"]
+        ))
+
+        let segments = try #require(annotator.segments(for: "初、見"))
+
+        #expect(describe(segments) == [
+            ["初", "hatsu", "はつ"], ["、", "、", nil], ["見", "mi", "み"]
+        ])
+    }
+
+    /// Iteration stops at the first pair with no table entry: a productive
+    /// 初+stem compound the lexicon also splits keeps its mechanical
+    /// reading instead of being swept into a fusion.
+    @Test("a split pair with no table entry keeps its mechanical reading (初笑い → hatsu warai)")
+    func splitPairWithoutEntryStaysMechanical() throws {
+        let annotator = makeAnnotator(tokens(
+            ["初", "笑い"], readings: ["はつ", "わらい"]
+        ))
+
+        let segments = try #require(annotator.segments(for: "初笑い"))
+
+        #expect(describe(segments) == [
+            ["初", "hatsu", "はつ"], ["笑い", "warai", "わらい"]
+        ])
+    }
 }

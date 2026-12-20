@@ -63,6 +63,15 @@ struct ReadingAnnotatorLiveTests {
         ])
     }
 
+    @Test("fuses the split 初見 onto the dictionary reading in a sentence (初見すぎた → shoken sugita)")
+    func shokenSugitaFuses() throws {
+        let segments = try segments("初見すぎた")
+
+        #expect(describe(segments) == [
+            ["初見", "shoken", "しょけん"], ["すぎ", "sugi", nil], ["た", "ta", nil]
+        ])
+    }
+
     // MARK: single-word readings
 
     @Test("kanji words carry their IPADIC reading as romaji and furigana", arguments: [
@@ -76,6 +85,7 @@ struct ReadingAnnotatorLiveTests {
         ("八歳", "hassai", "はっさい"),
         ("一日", "ichinichi", "いちにち"),
         ("笑", "wara", "わら"),
+        ("初見", "shoken", "しょけん"),
         ("600回", "roppyakkai", "ろっぴゃっかい"),
         ("私", "watashi", "わたし"),
         ("お母さん", "okaasan", "おかあさん"),
