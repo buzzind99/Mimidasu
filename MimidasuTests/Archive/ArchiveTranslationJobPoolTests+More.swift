@@ -269,6 +269,7 @@ extension ArchiveTranslationJobPoolTests {
             sentenceCount: 6, bound: 2, drain: .twoStrikeExtends
         )
 
+        drive.gate.discardBankedPermits()
         drive.clock.advance(by: .seconds(61))
         drive.sleepGate.releaseSlices(3)
         if probeOutcomeKind == .strike {
@@ -405,12 +406,30 @@ extension ArchiveTranslationJobPoolTests {
             "the cold window starts narrow"
         )
 
-        releasePermits(gate, 25)
+        // Drive the failure's own completion sequentially instead of banking
+        // 25 permits and assuming the failure sentence is among the first 25
+        // completions: gate resume order is not launch order, so its first
+        // segment can be starved behind later refills. The top-up then
+        // releases only the permits still needed to reach 25 completions,
+        // keeping the window capped at 2 for the checkpoint.
+        await releaseUntil(gate, maxReleases: 30, pollTimeout: 0.1) {
+            job.failureIndexes.contains(spec.failureIndex)
+        }
+        let completionsAtFailure = fake.completionsCount
+        if completionsAtFailure < 25 {
+            releasePermits(gate, 25 - completionsAtFailure)
+        }
+        // The sequential drive above can release a permit past the failure
+        // landing under load, so raw counts overshoot 25; the exact
+        // accounting survives as invariants over whatever count landed:
+        // exactly one failure, every other completion translated, and the
+        // landed count offset by the spec's lost-write case.
         #expect(
             await pollUntil(timeout: 10) {
-                fake.completionsCount == 25
-                    && job.translatedCount == 24
-                    && recorder.landedIndexes.count == spec.landedAtFirstCheckpoint
+                fake.completionsCount >= 25
+                    && job.translatedCount == fake.completionsCount - 1
+                    && recorder.landedIndexes.count == fake.completionsCount + (spec.landedAtFirstCheckpoint - 25)
+                    && job.failureIndexes == [spec.failureIndex]
                     && fake.currentInFlight == 2
                     && fake.peakInFlight == 2
             },
@@ -420,8 +439,9 @@ extension ArchiveTranslationJobPoolTests {
         releasePermits(gate, 25)
         #expect(
             await pollUntil(timeout: 10) {
-                fake.completionsCount == 50
-                    && job.translatedCount == 49
+                fake.completionsCount >= 50
+                    && job.translatedCount == fake.completionsCount - 1
+                    && job.failureIndexes == [spec.failureIndex]
                     && fake.currentInFlight == 3
                     && fake.peakInFlight == 3
             },
@@ -432,8 +452,8 @@ extension ArchiveTranslationJobPoolTests {
             releasePermits(gate, 25)
             #expect(
                 await pollUntil(timeout: 10) {
-                    fake.completionsCount == 75
-                        && job.translatedCount == 74
+                    fake.completionsCount >= 75
+                        && job.translatedCount == fake.completionsCount - 1
                         && fake.currentInFlight == 4
                         && fake.peakInFlight == 4
                 },
@@ -500,6 +520,9 @@ extension ArchiveTranslationJobPoolTests {
     /// halves the window once, probes relaunch two-wide after expiry, and
     /// the first probe landing closes the episode.
     func driveAimDEpisode(_ drive: AimDRampDrive) async {
+        // The two-release bound is load-bearing: it caps the permits this
+        // drive can bank, so the four-wide wave launches exactly (entered
+        // 54) and only the two scripted failures complete (52).
         await releaseUntil(drive.gate, maxReleases: 2) { drive.job.failureIndexes.count == 2 }
         #expect(
             await pollUntil(timeout: 10) {
@@ -521,11 +544,13 @@ extension ArchiveTranslationJobPoolTests {
             "the rest of the wave lands during the cooldown and the job parks"
         )
 
+        let enteredBeforeProbes = drive.fake.enteredCount
+        drive.gate.discardBankedPermits()
         drive.clock.advance(by: .seconds(31))
         drive.sleepGate.releaseSlices(3)
         #expect(
             await pollUntil(timeout: 10) {
-                drive.fake.enteredCount == 56 && drive.fake.currentInFlight == 2
+                drive.fake.enteredCount == enteredBeforeProbes + 2 && drive.fake.currentInFlight == 2
             },
             "probes launch two-wide, proving the window halved only once"
         )

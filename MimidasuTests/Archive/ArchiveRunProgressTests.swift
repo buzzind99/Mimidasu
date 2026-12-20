@@ -82,7 +82,7 @@ struct ArchiveRunProgressTests {
             await pollUntil(timeout: resultTimeout) { job.runProgress?.processed == 1 },
             "the first sentence advances the progress"
         )
-        await flushObservations()
+        await activityEmissions.settle()
 
         #expect(
             job.runProgress

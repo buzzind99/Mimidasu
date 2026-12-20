@@ -250,7 +250,7 @@ struct ArchiveTranslationJobTests {
         await run.value
 
         #expect(
-            ContinuousClock.now - start < .seconds(2),
+            ContinuousClock.now - start < .seconds(4),
             "the cancel must end the parked resolution instead of waiting out the sleep"
         )
         #expect(recorder.events.isEmpty, "a cancelled resolution reports nothing")

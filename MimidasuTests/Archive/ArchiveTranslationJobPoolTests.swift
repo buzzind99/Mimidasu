@@ -164,7 +164,7 @@ struct ArchiveTranslationJobPoolTests {
             sleepGate?.releaseAll()
             releasePermits(gate, 40)
             sleepGate?.releaseAll()
-            if await pollUntil(timeout: 2) { job.activity == .idle } {
+            if await pollUntil(timeout: 5) { job.activity == .idle } {
                 break
             }
         }
@@ -175,15 +175,24 @@ struct ArchiveTranslationJobPoolTests {
     }
 
     /// Releases permits one at a time until the observable holds, bounded
-    /// by the airborne count: gate resume order is not launch order under
-    /// load, so one release may complete the wrong child.
+    /// by a generous release budget: gate resume order is not launch order
+    /// under load, so a release may complete the wrong child and several
+    /// releases can pass before the observable lands. The pre-check keeps
+    /// an already-true observable from banking a permit nobody needs;
+    /// callers re-assert under their own `#expect`. `pollTimeout` bounds
+    /// each release's wait: a drive that needs many sequential releases
+    /// passes a short one, since every release before the observable's own
+    /// flight burns the full poll.
     func releaseUntil(
-        _ gate: CountingGate, maxReleases: Int = 4,
+        _ gate: CountingGate, maxReleases: Int = 8, pollTimeout: TimeInterval = 2,
         _ observable: @MainActor () -> Bool
     ) async {
+        if await pollUntil(timeout: 0.1, observable) {
+            return
+        }
         for _ in 0 ..< maxReleases {
             gate.release()
-            if await pollUntil(timeout: 1, observable) {
+            if await pollUntil(timeout: pollTimeout, observable) {
                 return
             }
         }
@@ -660,9 +669,9 @@ extension ArchiveTranslationJobPoolTests {
         drive.fake.script(text: "s54", outcome: .throwError(.serverError(500)), hookValue: 60, hookFires: 1)
         drive.fake.script(text: "s55", outcome: .throwError(.serverError(500)), hookValue: 60, hookFires: 1)
 
-        await releaseUntil(drive.gate, maxReleases: 4) { drive.job.runProgress?.isPausedForRateLimit == true }
+        await releaseUntil(drive.gate) { drive.job.runProgress?.isPausedForRateLimit == true }
         #expect(await pollUntil(timeout: 10) { drive.job.runProgress?.isPausedForRateLimit == true }, "the opener pauses new launches")
-        await releaseUntil(drive.gate, maxReleases: 4) { drive.job.failureIndexes.count == 4 }
+        await releaseUntil(drive.gate) { drive.job.failureIndexes.count == 4 }
         #expect(
             await pollUntil(timeout: 10) {
                 drive.job.failureIndexes.count == 4
@@ -672,14 +681,21 @@ extension ArchiveTranslationJobPoolTests {
             "the wave drains into the cooldown wait"
         )
 
+        let enteredBeforeProbes = drive.fake.enteredCount
+        drive.gate.discardBankedPermits()
         drive.clock.advance(by: .seconds(11))
         drive.sleepGate.releaseSlices(3)
-        #expect(await pollUntil(timeout: 10) { drive.fake.enteredCount == 56 && drive.fake.currentInFlight == 2 }, "probes launch two-wide")
-        let probeWaveEntered = drive.fake.enteredCount
-        await releaseUntil(drive.gate, maxReleases: 2) { drive.job.failureIndexes.contains(54) || drive.job.failureIndexes.contains(55) }
         #expect(
             await pollUntil(timeout: 10) {
-                drive.fake.enteredCount > probeWaveEntered
+                drive.fake.enteredCount == enteredBeforeProbes + 2
+                    && drive.fake.currentInFlight == 2
+            },
+            "probes launch two-wide"
+        )
+        await releaseUntil(drive.gate) { drive.job.failureIndexes.contains(54) || drive.job.failureIndexes.contains(55) }
+        #expect(
+            await pollUntil(timeout: 10) {
+                drive.fake.enteredCount > enteredBeforeProbes + 2
                     && drive.job.runProgress?.isPausedForRateLimit == false
             },
             "the closing probe clears the deadline and refills launch"
