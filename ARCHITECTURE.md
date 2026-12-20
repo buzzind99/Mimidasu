@@ -19,7 +19,9 @@ shown. Finalized sentences and their translations also persist to a local
 SQLite **session archive** (Recent/Saved, multi-language re-translation)
 that can be reopened, exported, and browsed without re-running capture, and
 a live session can be paused and resumed without tearing down the capture
-rig.
+rig. A user-chosen audio or video file can be imported in its place and is
+transcribed into an archived session through the same pipeline (see
+File import).
 
 ## System overview
 
@@ -77,6 +79,10 @@ Sidecars off the main flow:
   one failure verdict) plus every finalized sentence and landed translation
   persisting to `archives.sqlite`; Recent/Saved browsing, interrupted-session
   sweep, bulk multi-language re-translation, and archive-aware export.
+- **FileImportJob / FileProbe / FileAudioDecoder** — file import: a
+  user-chosen audio/video file is probed, decoded to 16 kHz mono, walked
+  through the same ASR engine in windows, and landed as an archived
+  session (`source_kind=file`); the original file is read in place.
 - **SessionExporter** — TXT / SRT / VTT / JSON.
 - **ToastCenter / NoticeCenter** — every error/status surface.
 
@@ -917,7 +923,8 @@ for the CLI and dev builds.
   transaction: the `recording` row a first sentence creates and that
   sentence land together or not at all. One schema creates `sessions`
   (status, timestamps, active `duration_ms`, `paused_ms`,
-  target/model/chunk metadata, `saved`, `name`), `sentences`
+  target/model/chunk metadata, `saved`, `name`, provenance
+  `source_kind`/`source_ext`/`file_size_bytes`), `sentences`
   (`(session_id, idx)` PK, spans, lang, transcript), `translations`
   (`(session_id, idx, lang)` PK, text, nullable `engine`), and
   `session_languages` membership, all with cascading deletes. The schema is
@@ -1013,6 +1020,21 @@ for the CLI and dev builds.
   row's `paused_ms` but never finalizes; stop from paused closes the pause
   span first. Export uses the normal exporter, with JSON metadata from the
   Archived session and the Session name as the filename stem.
+
+### File import (`Audio/FileImport/`, `State/FileImport/`, `UI/FileImport*`)
+- **Admission:** `FileProbe` classifies the chosen file (container/codec
+  refusals, track pick, 6-hour duration cap with a 2-minute estimate
+  band) and picks the decode route; `FileAudioDecoder` delivers 16 kHz
+  mono float32, verifying the delivered format like the live resampler.
+- **Run:** `FileImportJob` walks the file in 60-second windows (12-second
+  pieces, 1-second pulls) through the selected ASR engine; sentences and
+  translations land through `FileImportWriter` exactly as live ones do,
+  stamped `source_kind=file` with `source_ext`/`file_size_bytes`. The
+  original file is read in place under security-scoped access; only the
+  transcript persists.
+- **UI:** the drop tile/surface stages a file, shows run progress (an ETA
+  once five speech windows are measured), and opens the finished session
+  in the archive; an interrupted run keeps its landed sentences.
 
 ### UI (`UI/`, SwiftUI `@MainActor`)
 - **Main window:** fixed 282 pt sidebar — brand header (耳 mark, Mimidasu,
@@ -1160,6 +1182,9 @@ opaque C handles stay inside the engine and HAL ownership types.
 7. On Stop: capture stops, engine finish/drain, translation queue drains
    (bounded), and the archive row is finalized as a Recent; the session
    becomes exportable.
+8. File import skips capture: `FileImportJob` feeds decoded windows to
+   the same engine and lands sentences and translations through the same
+   archive writes, with `source_kind=file`.
 
 ## JSON session file (authoritative interchange format)
 
