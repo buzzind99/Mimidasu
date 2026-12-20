@@ -52,7 +52,7 @@ enum InstalledJMDict {
             || FileManager.default.fileExists(atPath: raw.path)
         else { return nil }
         // Stage beside the destination under a per-process name, then
-        // replace atomically: parallel test clones installing at the
+        // replace atomically: parallel suites installing at the
         // same moment must never observe a half-copied or missing file
         // at the shared destination.
         let staging = destination
@@ -81,9 +81,9 @@ enum InstalledJMDict {
                 do {
                     try FileManager.default.moveItem(at: staging, to: destination)
                 } catch {
-                    // A racing clone installed between the existence check
+                    // A racing suite installed between the existence check
                     // and the move; fall back to the atomic replace so this
-                    // clone adopts the shared destination instead of
+                    // suite adopts the shared destination instead of
                     // disabling its live suites.
                     _ = try FileManager.default.replaceItemAt(
                         destination, withItemAt: staging, backupItemName: nil, options: []

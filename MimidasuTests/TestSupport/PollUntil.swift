@@ -1,7 +1,8 @@
 import Foundation
 
-/// The one bounded-poll loop every wait delegates to: checks `condition`,
-/// and while it does not hold, runs `betweenPolls` (TimerPump's run-loop
+/// The bounded-poll loop `pollUntil` and TimerPump's condition pump
+/// delegate to: checks `condition`, and while it does not hold, runs
+/// `betweenPolls` (TimerPump's run-loop
 /// pump) and awaits briefly so pending work makes progress first. Returns
 /// `false` on timeout so callers assert explicitly and the failure names
 /// the expectation, not the helper. The deadline is a monotonic clock, so
@@ -28,7 +29,7 @@ func pollCore(
 /// cooperative pool) make progress first — the wait ends as soon as the
 /// awaited state is observable, never at a fixed delay.
 ///
-/// The default budget is sized for a loaded machine (parallel clones
+/// The default budget is sized for a loaded machine (parallel suites
 /// queue for the main actor); passes return on the first true check, so
 /// the larger budget costs nothing on the happy path.
 ///
