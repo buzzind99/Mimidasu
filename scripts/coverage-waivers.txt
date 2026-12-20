@@ -11,5 +11,5 @@
 #           window is author convention (only expiry < today is enforced).
 #           A missing or unreadable waivers file also FAILS the run.
 # Blank lines and lines starting with # are ignored. Risk-file lines
-# (see RISK_PATTERNS in scripts/test.sh) need a waiver to stay uncovered;
+# (see RISK_PATTERNS in scripts/lib/coverage_gates.py) need a waiver to stay uncovered;
 # a waived line still counts as uncovered in the 85% overall figure.

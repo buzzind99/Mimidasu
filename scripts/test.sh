@@ -5,7 +5,8 @@
 #     0 smoke picks · 1 affected (codegraph -d 2 ∩ manifest + risk overlay, cap 8)
 #     · 2 full-minus-live (optional fast pre-check; coverage gates run, floors informational)
 #     · 3 full incl. live suites — the gate (floors enforce). No flag = tier 3.
-#     Tiers 0/1 always skip coverage+gates (selection runs). No --tier value is
+#     Tiers 0/1 skip coverage+gates when tier selection actually applies
+#     (an explicit -only-testing run keeps its gates). No --tier value is
 #     combined with explicit -only-testing: args (explicit selection wins).
 #   scripts/test.sh --audit-tiers   validate scripts/test-tiers.tsv only, exit
 #   scripts/test.sh <extra xcodebuild args...>
@@ -29,7 +30,7 @@
 #   enabled attempts that then fail rerun once serially and the serial
 #   verdict stands; forced parallel never falls back. Serial runs are
 #   unbounded.
-#   Never combine with live (Tier3) suites — cloned destinations race
+#   Never combine with live (Tier3) suites — parallel testing races
 #   artifact seeding (guard below).
 #
 # xcodegen generate → xcodebuild test (output captured to build/xcodebuild.log)
@@ -38,8 +39,8 @@
 # folder-floor gates, the changed-line gate (added executable lines vs HEAD:
 # ≥85% overall, 100% on risk files unless waived in
 # scripts/coverage-waivers.txt), a skip-baseline check (fails above 8 skips),
-# uncovered lines in failed folders only (capped), wall time (total +
-# coverage parse + coverage write).
+# uncovered lines in failed folders only (capped), wall time (tests + res
+# parse + cov parse + cov write = total).
 # Full detail: build/xcodebuild.log, build/test-results.json,
 # build/lcov.info, build/cov-html/index.html.
 # Exits non-zero if tests fail, the result bundle is missing, or a coverage
@@ -156,8 +157,8 @@ elif [[ "$PARALLEL_MODE" == "auto" ]]; then
     parallel_on=1
   fi
 fi
-# Parallel testing clones destinations and races artifact seeding; never run a
-# live (tier3) suite under clones. Decide from the resolved selection, not the
+# Parallel testing races artifact seeding; never run a live (tier3) suite
+# in parallel. Decide from the resolved selection, not the
 # tier label: an explicit -only-testing can pull a live suite into any tier,
 # tier1's changed-test group can include one, and a default tier3 full run
 # always includes them.
