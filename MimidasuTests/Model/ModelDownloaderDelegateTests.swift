@@ -121,7 +121,8 @@ struct ModelDownloaderDelegateTests {
         let tempFile = try #require(try ModelTestFixtures.cloneRepoModel())
         let destination = temporary.fileURL("installed.gguf")
         let store = makeVerdictStore(in: temporary)
-        let downloader = ModelDownloader(destination: destination, verdictStore: store)
+        // The cloned fixture matches the Lite pin, so pin the choice explicitly.
+        let downloader = ModelDownloader(choice: .lite, destination: destination, verdictStore: store)
         let task = try makeDownloadTask()
 
         downloader.urlSession(.shared, downloadTask: task, didFinishDownloadingTo: tempFile)

@@ -54,7 +54,7 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
     /// tests inject a temp destination and a no-op or suspended transport so
     /// `begin()`'s file arms run without network.
     init(
-        choice: ASRModelChoice = .lite,
+        choice: ASRModelChoice = .haas,
         destination: URL? = nil,
         verdictStore: ModelVerifier.VerdictStore = .shared,
         makeSession: @escaping (URLSessionDownloadDelegate) -> URLSession = { delegate in

@@ -32,13 +32,16 @@ struct ModelDownloaderTests {
     }
 
     /// A transport whose task factory never starts network work: `begin()`
-    /// runs its file-side effects and stops before any transfer.
+    /// runs its file-side effects and stops before any transfer. The choice
+    /// defaults to Lite because the cloned repo fixtures match the Lite pin.
     private func makeOfflineTransport(
+        choice: ASRModelChoice = .lite,
         destination: URL,
         verdictStore: ModelVerifier.VerdictStore,
         makeTask: @escaping (URLSession) -> URLSessionDownloadTask? = { _ in nil }
     ) -> ModelDownloader {
         ModelDownloader(
+            choice: choice,
             destination: destination,
             verdictStore: verdictStore,
             makeSession: { _ in URLSession(configuration: .ephemeral) },
@@ -78,8 +81,8 @@ struct ModelDownloaderTests {
             ModelDownloader(choice: .full, destination: injected).destination == injected
         )
 
-        // The default initializer derives the Lite destination too.
-        #expect(ModelDownloader().destination == ModelLocator.downloadedURL(for: .lite))
+        // The default initializer derives the default (Balanced) destination too.
+        #expect(ModelDownloader().destination == ModelLocator.downloadedURL(for: .haas))
     }
 
     @Test(
