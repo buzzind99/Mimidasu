@@ -3,7 +3,7 @@
 // MARK: - Synthetic entries
 
 /// The synthetic entries themselves, split out of the database builder's
-/// type body. See `JMDictFixtureDatabase`'s doc comment for what each pins.
+/// type body. See `JMDictFixtureDatabase` for what each pins.
 extension JMDictFixtureDatabase {
     /// `count` kana-only entries whose readings all begin with `readingPrefix`,
     /// for the tests that need more rows on screen than one page of search

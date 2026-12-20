@@ -148,7 +148,7 @@ extension SessionAction {
     }
 }
 
-/// The production-site spec table names every write site.
+/// The production-site table names every write site.
 @Suite(Tier2Trait())
 struct ProductionWriteSiteSpecTests {
 
@@ -169,8 +169,8 @@ struct ProductionWriteSiteSpecTests {
         "Mimidasu/State/AppModel+SessionLifecycle.swift"
     ]
 
-    /// Every one of the production sites appears in the spec table.
-    @Test("the spec table covers every production write site")
+    /// Every one of the production sites appears in the table.
+    @Test("the table covers every production write site")
     func specCoversAllProductionSites() {
         let covered = Set(ProductionSiteTable.sites.map { site in site.number })
         #expect(covered == Set(1 ... 19), "sites covered: \(covered.sorted())")
@@ -189,7 +189,7 @@ struct ProductionWriteSiteSpecTests {
         return "(none)"
     }
 
-    /// The spec table names **every** production call site, in the function
+    /// The table names **every** production call site, in the function
     /// the table says, and the production sources name nothing the table
     /// forgot.
     ///
@@ -200,7 +200,7 @@ struct ProductionWriteSiteSpecTests {
     /// removed one, or one re-homed to another function cannot slip past,
     /// while a line shift above a site does not trip it. Rows sharing one
     /// call site (the multi-phase arms) collapse to one entry per key.
-    @Test("the spec table names every production reducePhase call site")
+    @Test("the table names every production reducePhase call site")
     func specTableMatchesTheProductionCallSites() throws {
         // The call sites production makes: "file#action" → enclosing functions.
         var found: [String: Set<String>] = [:]
@@ -233,7 +233,7 @@ struct ProductionWriteSiteSpecTests {
             #expect(
                 found[key] == expected[key],
                 """
-                the production call site and the spec table disagree at \(key).
+                the production call site and the table disagree at \(key).
                 production: \(found[key]?.sorted() ?? [])
                 the table: \(expected[key]?.sorted() ?? [])
                 """

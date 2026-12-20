@@ -110,7 +110,7 @@ struct ModelVerifierTests {
         try handle.write(contentsOf: Data([0x5A])) // corrupt content, same size
         try handle.close()
         // Restore the recorded mtime so the persisted key still matches —
-        // the documented residual risk of a `cp -p` replacement.
+        // the known residual risk of a `cp -p` replacement.
         try FileManager.default.setAttributes([.modificationDate: recordedMtime], ofItemAtPath: file.path)
 
         let relaunched = ModelVerifier.VerdictStore(url: store.url)

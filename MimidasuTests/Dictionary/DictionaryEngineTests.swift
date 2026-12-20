@@ -299,7 +299,8 @@ struct DictionaryEngineTests {
 /// Gate B lives here: the runtime performs no normalization, so every span
 /// must index the original input's Unicode scalars by construction — the
 /// adversarial tests pin it. The shared `LiveDictionaryRuntime` backs the
-/// suite (see its doc comment for the leak-test footprint constraint).
+/// suite (one shared handle, so no second concurrent load pollutes the
+/// leak test's process-wide footprint measure).
 @Suite("DictionaryEngine live runtime", .enabled(if: LiveDictionaryRuntime.isAvailable), Tier3Trait())
 struct DictionaryEngineLiveTests {
 

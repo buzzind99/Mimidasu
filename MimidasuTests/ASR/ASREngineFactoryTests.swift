@@ -6,8 +6,8 @@ import Testing
 /// reuse, and stale-model retirement. The warm paths need the native dylib to
 /// bind — when it can't (no `MIMIDASU_ASR_DYLIB`, no local/frameworks checkout),
 /// those tests are gated off by `.enabled(if:)` over the shared probe
-/// `TestEnvironment.nativeASRDylibAvailable` (documented environment
-/// exclusion); the mock/nil fallbacks run everywhere.
+/// `TestEnvironment.nativeASRDylibAvailable`, which excludes environments
+/// without the dylib; the mock/nil fallbacks run everywhere.
 ///
 /// The suite is serialized: the factory's warm engine is a process global,
 /// so its tests must not race each other. No other suite drives the real

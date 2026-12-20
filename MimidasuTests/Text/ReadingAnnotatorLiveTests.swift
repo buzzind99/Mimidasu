@@ -177,7 +177,7 @@ struct ReadingAnnotatorLiveTests {
         #expect(describe(segments) == [["二十日", "hatsuka", "はつか"]])
     }
 
-    @Test("fuses 二十歳 with the geminated counter (にじゅっさい; はたち is lost — documented)")
+    @Test("fuses 二十歳 with the geminated counter (にじゅっさい; the はたち reading is not produced)")
     func nijussai() throws {
         let segments = try segments("二十歳")
 

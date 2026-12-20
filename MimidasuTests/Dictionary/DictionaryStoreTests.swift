@@ -381,7 +381,7 @@ final class DictionaryStoreTests {
 
     // MARK: default locations
 
-    @Test("composes the documented destination path")
+    @Test("composes the default destination path")
     func defaultDictionaryPath() {
         let path = DictionaryStore.defaultDictionaryURL.path
 

@@ -423,7 +423,7 @@ extension ArchiveTranslationJobPoolTests {
         // landing under load, so raw counts overshoot 25; the exact
         // accounting survives as invariants over whatever count landed:
         // exactly one failure, every other completion translated, and the
-        // landed count offset by the spec's lost-write case.
+        // landed count offset by the scenario's lost-write case.
         #expect(
             await pollUntil(timeout: 10) {
                 fake.completionsCount >= 25

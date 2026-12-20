@@ -14,7 +14,7 @@ struct AudioLevelsTests {
         let expected: Float
     }
 
-    @Test("rms and the silence floor match their documented values", arguments: [
+    @Test("rms and the silence floor match their pinned values", arguments: [
         Row(summary: "rms of empty input is zero", samples: [], expected: 0),
         Row(
             summary: "rms of a constant buffer equals its amplitude",
@@ -24,7 +24,7 @@ struct AudioLevelsTests {
         Row(summary: "rms squares before averaging, so sign cancels", samples: [0.5, -0.5], expected: 0.5),
         Row(summary: "the silence floor pins the -60 dBFS threshold", samples: nil, expected: 0.001)
     ])
-    func levelsMatchDocumentedValues(row: Row) {
+    func levelsMatchPinnedValues(row: Row) {
         let actual: Float = if let samples = row.samples {
             AudioLevels.rms(of: samples)
         } else {

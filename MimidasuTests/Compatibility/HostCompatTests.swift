@@ -170,7 +170,7 @@ struct HostCompatTests {
         #expect(readCount == 4)
 
         // The old recents cap knows no kinds: keeping one evicts the file
-        // rows too. That downgrade loss is the documented behavior — this
+        // rows too. That downgrade loss is the behavior under test — this
         // pins the SQL executing, and exactly what it does.
         try database.execute("""
         DELETE FROM sessions WHERE saved = 0 AND status != 'recording'
