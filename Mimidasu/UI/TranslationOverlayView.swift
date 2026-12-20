@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Translation-only overlay content: a scrollable, bottom-pinned list of
 /// every finalized translation (timestamp + EN text), hosted by
-/// `TranslationOverlayHostingView` inside `TranslationOverlayPanel`
-/// (TranslationOverlayWindow.swift). Scroll behavior mirrors
+/// `TranslationOverlayHostingView` (TranslationOverlayWindow.swift)
+/// inside `TranslationOverlayPanel` (OverlayPanel.swift). Scroll behavior mirrors
 /// `TranscriptView` via the shared `PinnedScrollModel`.
 struct TranslationOverlayView: View {
     var model: AppModel

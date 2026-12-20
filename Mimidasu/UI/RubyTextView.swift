@@ -29,7 +29,8 @@ struct RubyTextView: View, @MainActor Equatable {
     /// never shift the kanji. Off by default; the HUD's live partial opts in.
     var reservesAnnotationLine = false
     /// Whether render-time segment resolutions go through the annotator's
-    /// cache. Hosts rendering a live partial — a growing 6–10 Hz revision of
+    /// cache. Hosts rendering a live partial — a growing ~1 Hz
+    /// (step-spaced) revision of
     /// the in-flight sentence — opt out: every revision is a distinct string
     /// that will never be queried again, so caching it only churns the
     /// store. Excluded from `==` (no effect on rendered output).

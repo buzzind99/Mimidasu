@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Live strip: LIVE indicator + the in-flight partial,
 /// pinned below the transcript in the main window. Isolated so the
-/// high-frequency partial state (6–10 Hz) re-renders only this view,
+/// high-frequency partial state (step-spaced, ~1 Hz) re-renders only
+/// this view,
 /// never the transcript.
 struct LiveStripView: View {
     var live: LivePartialState
@@ -60,8 +61,8 @@ struct LiveStripView: View {
         }
     }
 
-    /// Slot = annotation 13 + surface 22 + annotation 13, sized to the
-    /// tallest mode (romaji: reserved line above + surface + romaji
+    /// Slot sized to the tallest mode (romaji: reserved line above +
+    /// surface + romaji
     /// below); every component scales with the UI scale, so the slot does
     /// too. Holding the slot height keeps mode toggles and empty↔filled
     /// transitions from resizing the transcript viewport above.

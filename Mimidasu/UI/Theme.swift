@@ -235,7 +235,7 @@ enum Theme {
 
     /// Offset both dictionary rows drop trailing controls onto the headword
     /// line: the controls are top-aligned to the row, the 26pt headword sets
-    /// the first line, and their 22pt boxes need half the difference.
+    /// the first line, and the drop aligns their 22pt boxes within it.
     static let dictionaryTrailingLineDrop: CGFloat = 4
 }
 

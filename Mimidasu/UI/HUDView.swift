@@ -6,8 +6,8 @@ import SwiftUI
 /// renders: a live partial tick re-renders the partial section alone, an
 /// entries or pin change re-renders the completed section alone, and a
 /// cursor-mode change refreshes the completed section; annotation and scale
-/// changes refresh both. Hosted by `HUDHostingView` inside `HUDPanel`
-/// (HUDWindow.swift).
+/// changes refresh both. Hosted by `HUDHostingView` (HUDWindow.swift)
+/// inside `HUDPanel` (OverlayPanel.swift).
 struct HUDView: View {
     var model: AppModel
     var live: LivePartialState

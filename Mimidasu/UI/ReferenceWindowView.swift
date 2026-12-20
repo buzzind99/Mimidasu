@@ -4,7 +4,7 @@ import SwiftUI
 /// The reference window's identity: the scene's title, its scene id, its fixed
 /// size, and the one constant every AppKit title-match site compares against.
 ///
-/// The window started life as the Favorites list, and three observers in two
+/// The window started life as the Favorites list, and four observers in two
 /// files recognize it by `window.title`. Renaming the scene without routing
 /// them through a constant is how one of them silently stops firing, with no
 /// error anywhere.
