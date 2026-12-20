@@ -232,7 +232,7 @@ struct AppModelCloudDisclosureTests {
         )
         #expect(sut.model.translationSession.providerAwaitingDisclosure == nil)
         #expect(
-            await pollUntil(timeout: 5) { !sut.model.archiveTranslationRunning },
+            await pollUntil(timeout: resultTimeout) { !sut.model.archiveTranslationRunning },
             "the sheet-less Apple start winds down"
         )
     }

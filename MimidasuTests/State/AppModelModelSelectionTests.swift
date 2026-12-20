@@ -53,10 +53,16 @@ struct AppModelModelSelectionTests {
         model.phase = .idle
 
         model.selectModel(.lite)
-        await pollUntil { model.asrModelSettings.selected == .lite && model.modelURL == liteURL }
+        #expect(
+            await pollUntil { model.asrModelSettings.selected == .lite && model.modelURL == liteURL },
+            "selecting lite re-resolves into modelURL"
+        )
 
         model.selectModel(.haas)
-        await pollUntil { model.asrModelSettings.selected == .haas && model.modelURL == haasURL }
+        #expect(
+            await pollUntil { model.asrModelSettings.selected == .haas && model.modelURL == haasURL },
+            "selecting haas re-resolves into modelURL"
+        )
 
         #expect(model.asrModelSettings.selected == .haas)
         #expect(model.modelURL == haasURL)

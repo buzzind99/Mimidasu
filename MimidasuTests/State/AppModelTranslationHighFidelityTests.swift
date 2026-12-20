@@ -198,7 +198,7 @@ struct AppModelTranslationHighFidelityTests {
 
         model.stop()
         #expect(
-            await pollUntil(timeout: 5) { model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { model.phase == .idle },
             "stop() winds the phase down to idle"
         )
     }

@@ -279,11 +279,11 @@ struct AppModelFileImportReviewFixTests {
         )
 
         await model.pressTranscribe()
-        #expect(await pollUntil(timeout: 5) { model.pendingImportDiscardPromptCount == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pendingImportDiscardPromptCount == 1 })
 
         model.respondImportPrompt(keep: true)
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportFailure }
         #expect(card?.title == "Transcription failed")
         #expect(card?.body.contains("after 1 sentence had been saved") == true)
@@ -332,7 +332,7 @@ struct AppModelFileImportReviewFixTests {
         model.phase = .stopping
         model.sessionTeardownDidFinish(at: ContinuousClock.now)
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.phase == .idle && !model.pendingModelRefresh
                 && model.modelURL == directoryURL.appendingPathComponent("\(ASRModelChoice.haas.rawValue).gguf")
                 && model.asrModelSettings.selected == .haas
@@ -394,7 +394,7 @@ struct FileImportJobReviewFixTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
         #expect(harness.job.staging.noticeTitle == "File unavailable")
         #expect(asr.decodeCalls == 0)
         #expect(harness.projection.summaries.isEmpty)
@@ -426,7 +426,7 @@ struct FileImportJobReviewFixTests {
         harness.job.flags.latchQuit()
         harness.job.resolvePrompt(keep: false)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.discarded] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.discarded] })
         #expect(harness.projection.summaries.isEmpty)
     }
 
@@ -481,7 +481,7 @@ struct FileImportJobReviewFixTests {
             harness.job.resolvePrompt(keep: true)
         }
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         switch path {
         case .failure:
             guard case .failedWithLanded = harness.recorder.terminals.first else {
@@ -573,7 +573,7 @@ struct FileImportJobReviewFixTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case .completed = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -607,7 +607,7 @@ struct FileImportJobReviewFixTests {
 
         // The quit settle still finalizes the landed sentence; the prompt
         // is never presented and no terminal reaches the recorder.
-        #expect(await pollUntil(timeout: 5) { !harness.projection.summaries.isEmpty })
+        #expect(await pollUntil(timeout: resultTimeout) { !harness.projection.summaries.isEmpty })
         #expect(harness.projection.summaries.first?.status == .interrupted)
         #expect(harness.recorder.prompts.isEmpty)
         #expect(harness.recorder.terminals.isEmpty)
@@ -625,7 +625,7 @@ struct FileImportJobReviewFixTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         let states = harness.recorder.snapshots.map(\.jobState)
         guard let preparing = states.firstIndex(of: .preparing),
               let transcribing = states.firstIndex(of: .transcribing)

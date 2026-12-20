@@ -237,7 +237,14 @@ private final class LaneCancellableEngine: TranslationEngine, @unchecked Sendabl
     var onRetry: (@Sendable (RetryProgress) -> Void)?
     var onRateLimit: (@Sendable (TimeInterval?) -> Void)?
 
+    private struct ParkState {
+        var opened = false
+        var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var cancelled: Set<UUID> = []
+    }
+
     private let state = Mutex([[String]]())
+    private let parkState = Mutex(ParkState())
 
     var recordedBatches: [[String]] {
         state.withLock { batches in batches }
@@ -246,7 +253,65 @@ private final class LaneCancellableEngine: TranslationEngine, @unchecked Sendabl
     func translate(_ texts: [String]) async throws -> [String] {
         state.withLock { batches in batches.append(texts) }
         try Task.checkCancellation()
-        try await Task.sleep(for: .seconds(30))
+        // Cancellation releases a parked wait (the handler below) and lets
+        // `checkCancellation` surface it. The wait is also bounded: if the
+        // cancellation under test never arrives, the park times out and the
+        // call returns normally so the failure assertions report the
+        // regression instead of the suite hanging on the gate.
+        await withTaskCancellationHandler {
+            await parkBounded()
+        } onCancel: {
+            openPark()
+        }
+        try Task.checkCancellation()
         return texts.map { text in "JA:\(text)" }
+    }
+
+    private func parkBounded() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.parkUntilOpened() }
+            group.addTask { try? await Task.sleep(for: .seconds(30)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func parkUntilOpened() async {
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = parkState.withLock { current -> Bool in
+                    if current.opened || current.cancelled.contains(waiterID) {
+                        return true
+                    }
+                    current.waiters[waiterID] = continuation
+                    return false
+                }
+                if resumeNow {
+                    continuation.resume()
+                }
+            }
+        } onCancel: {
+            parkState.withLock { current in
+                current.cancelled.insert(waiterID)
+                current.waiters.removeValue(forKey: waiterID)?.resume()
+            }
+        }
+        parkState.withLock { current in
+            current.waiters[waiterID] = nil
+            current.cancelled.remove(waiterID)
+        }
+    }
+
+    private func openPark() {
+        let waiters = parkState.withLock { current -> [CheckedContinuation<Void, Never>] in
+            current.opened = true
+            let parked = Array(current.waiters.values)
+            current.waiters.removeAll()
+            return parked
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 }

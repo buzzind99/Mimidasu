@@ -77,9 +77,12 @@ struct ArchiveTranslationPartialSummaryTests {
         for _ in 0 ..< 3 {
             if sut.model.archiveTranslationJob.failureIndexes.contains(0) { break }
             engineGate.release()
-            _ = await pollUntil(timeout: resultTimeout) {
-                fake.completionsCount > completionsSeen
-            }
+            #expect(
+                await pollUntil(timeout: resultTimeout) {
+                    fake.completionsCount > completionsSeen
+                },
+                "the released flight completes before the next permit is released"
+            )
             completionsSeen = fake.completionsCount
         }
         #expect(

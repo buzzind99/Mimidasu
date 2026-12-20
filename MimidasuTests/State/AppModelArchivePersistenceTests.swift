@@ -65,7 +65,7 @@ struct AppModelArchivePersistenceTests {
         // (5 s): with a landed sentence and no hosted `.translationTask` in
         // tests, nothing consumes the backlog. `makeSUT` injects a short bound;
         // the stop still winds down through the same drain-expiry path.
-        #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "stop winds down")
     }
 
     private let sentenceFinal = ASREvent.final(

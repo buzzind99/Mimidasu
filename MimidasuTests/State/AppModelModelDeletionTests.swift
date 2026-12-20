@@ -1,6 +1,5 @@
 import Foundation
 @testable import Mimidasu
-import Synchronization
 import Testing
 
 /// Tests `AppModel`'s model-delete command over a scratch models directory:
@@ -291,23 +290,21 @@ struct AppModelModelDeletionHandoverTests {
 
         // The pass snapshots the pre-delete map but finishes only after the
         // delete released it — an untracked pass, so the delete cannot await it.
-        let released = Mutex(false)
+        let gate = SyncPark()
         let staleResolver: @Sendable (ASRModelChoice) -> URL? = { choice in
             if choice == .lite {
-                var spins = 0
-                while !released.withLock({ flag in flag }), spins < 600 {
-                    Thread.sleep(forTimeInterval: 0.005)
-                    spins += 1
-                }
+                gate.park()
             }
             return directory.appendingPathComponent(choice.ggufFileName)
         }
         let stalePass = Task { await model.refreshModelAvailability(resolve: staleResolver) }
         #expect(await pollUntil { model.isCheckingModel }, "the stale pass is in flight")
+        #expect(await pollUntil { gate.isEntered }, "the stale pass is parked inside the resolver")
 
         let deleted = await model.deleteDownloadedModel(.lite)
-        released.withLock { flag in flag = true }
+        gate.open()
         await stalePass.value
+        #expect(!gate.timedOut, "the stale-pass gate opened before its deadline")
 
         #expect(deleted)
         #expect(
@@ -342,23 +339,21 @@ struct AppModelModelDeletionHandoverTests {
 
         // The pass resolves all three files (including the deleted model's old
         // path) but finishes only after the delete released it.
-        let released = Mutex(false)
+        let gate = SyncPark()
         let staleResolver: @Sendable (ASRModelChoice) -> URL? = { choice in
             if choice == .haas {
-                var spins = 0
-                while !released.withLock({ flag in flag }), spins < 600 {
-                    Thread.sleep(forTimeInterval: 0.005)
-                    spins += 1
-                }
+                gate.park()
             }
             return directory.appendingPathComponent(choice.ggufFileName)
         }
         let stalePass = Task { await model.refreshModelAvailability(resolve: staleResolver) }
         #expect(await pollUntil { model.isCheckingModel }, "the pass is in flight")
+        #expect(await pollUntil { gate.isEntered }, "the pass is parked inside the resolver")
 
         let deleted = await model.deleteDownloadedModel(.haas)
-        released.withLock { flag in flag = true }
+        gate.open()
         await stalePass.value
+        #expect(!gate.timedOut, "the stale-pass gate opened before its deadline")
 
         #expect(deleted)
         #expect(model.modelAvailability[.full] == fullURL, "the pass's discovery survives the delete")

@@ -206,7 +206,7 @@ struct ArchiveTranslationRevokedCardTests {
         )))
         let runTask = Task { await seeded.model.archiveTranslationJob.run() }
         #expect(
-            await pollUntil(timeout: 5) { gated.enteredCount > 0 },
+            await pollUntil(timeout: resultTimeout) { gated.enteredCount > 0 },
             "the re-run reached its first send"
         )
         // Parked on its first send, the run has started but not finished:

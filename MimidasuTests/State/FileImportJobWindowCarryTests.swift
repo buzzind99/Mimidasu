@@ -42,7 +42,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -81,7 +81,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -117,7 +117,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case .completed = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -157,7 +157,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -202,7 +202,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -248,7 +248,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -288,7 +288,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -334,7 +334,7 @@ struct FileImportJobWindowCarryTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -386,7 +386,7 @@ struct FileImportJobCarryEdgeTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -429,7 +429,7 @@ struct FileImportJobCarryEdgeTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -476,7 +476,7 @@ struct FileImportJobCarryEdgeTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return

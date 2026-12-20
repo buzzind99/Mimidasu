@@ -211,7 +211,7 @@ struct AppModelSessionBeginFailureTests {
 
         gate.open()
         #expect(
-            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle },
             "the stop winds the session down to idle"
         )
 
@@ -247,7 +247,7 @@ struct AppModelSessionBeginFailureTests {
 
         gate.open()
         #expect(
-            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle },
             "the interrupted begin winds down to idle"
         )
 
@@ -284,7 +284,7 @@ struct AppModelSessionBeginFailureTests {
 
         gate.open()
         #expect(
-            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle },
             "the stop winds the failing begin down to idle"
         )
 
@@ -329,7 +329,7 @@ private extension AppModelSessionBeginFailureTests {
         )
 
         sut.model.stop()
-        #expect(await pollUntil(timeout: 5) { sut.model.phase == .idle }, "the session winds down")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "the session winds down")
         let surviving = sut.model.toasts.toasts.first { toast in
             toast.key == ToastKey.dictionarySearchDegraded
         }
@@ -447,7 +447,7 @@ private extension AppModelSessionBeginFailureTests {
             )
 
             sut.model.stop()
-            #expect(await pollUntil(timeout: 5) { sut.model.phase == .idle }, "the session winds down")
+            #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "the session winds down")
         }
     }
 
@@ -479,7 +479,7 @@ private extension AppModelSessionBeginFailureTests {
 
         sut.model.stop()
         #expect(
-            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle },
             "the stop supersedes attempt 1"
         )
 

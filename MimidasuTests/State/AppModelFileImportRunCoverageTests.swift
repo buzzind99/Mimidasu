@@ -71,12 +71,12 @@ struct AppModelFileImportRunCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         switch toggle {
         case .on:
             #expect(model.importStaging == nil, "the lock released at the terminal stretch")
             #expect(model.pane.entries.count == 1)
-            #expect(await pollUntil(timeout: 5) {
+            #expect(await pollUntil(timeout: resultTimeout) {
                 model.archiveTranslationJob.activity.isBusy
                     || model.archiveTranslationJob.lastRun != nil
             }, "the toggle-on kick claimed the bulk run")
@@ -100,14 +100,14 @@ struct AppModelFileImportRunCoverageTests {
         #expect(model.importStaging?.jobState == .cancelling)
         gate.open()
 
-        #expect(await pollUntil(timeout: 5) { model.pendingImportDiscardPromptCount == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pendingImportDiscardPromptCount == 1 })
         #expect(model.importStaging?.jobState == .prompting)
         let stagedName = model.importStaging?.fileName
         model.swapStagedFile(url: URL(fileURLWithPath: "/tmp/other.wav"), securityScoped: false)
         #expect(model.importStaging?.fileName == stagedName, "swaps are refused while prompting")
 
         model.respondImportPrompt(keep: true)
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         #expect(model.archiveProjection.summaries.first?.status == .interrupted)
         #expect(model.importStaging == nil)
     }
@@ -119,11 +119,11 @@ struct AppModelFileImportRunCoverageTests {
         #expect(await pollUntil { gate.isEntered })
         model.cancelImportRun()
         gate.open()
-        #expect(await pollUntil(timeout: 5) { model.pendingImportDiscardPromptCount == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pendingImportDiscardPromptCount == 1 })
 
         model.respondImportPrompt(keep: false)
 
-        #expect(await pollUntil(timeout: 5) { model.importStaging == nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging == nil })
         #expect(model.archiveProjection.summaries.isEmpty)
         #expect(model.pane.openSessionID == nil)
     }
@@ -163,7 +163,7 @@ struct AppModelFileImportRunCoverageTests {
         await model.pressTranscribe()
         #expect(await pollUntil { asr.decodeCalls >= 1 })
 
-        #expect(await pollUntil(timeout: 5) { model.importStaging == nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging == nil })
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportFailure }
         #expect(card?.title == "Transcription failed")
         #expect(model.archiveProjection.summaries.isEmpty)
@@ -181,7 +181,7 @@ struct AppModelFileImportRunCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) { model.importStaging == nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging == nil })
         let card = model.toasts.toasts.first { toast in
             toast.key == ToastKey.fileImportFinalizeLost
         }
@@ -209,7 +209,7 @@ struct AppModelFileImportRunCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         #expect(model.archiveProjection.summaries.first?.status == .interrupted)
         let card = model.toasts.toasts.first { toast in
             toast.key == ToastKey.fileImportInterrupted
@@ -232,7 +232,7 @@ struct AppModelFileImportRunCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportOpenUnavailable }
         })
         #expect(model.pane.openSessionID == nil)
@@ -262,7 +262,7 @@ struct AppModelFileImportRunCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.importStaging?.noticeTitle == "No speech detected"
         })
         #expect(model.importStaging?.jobState == .staged)
@@ -531,7 +531,7 @@ struct FileImportJobCoverageTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .failedWithLanded(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected failedWithLanded, got \(harness.recorder.terminals)")
             return

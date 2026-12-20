@@ -604,6 +604,7 @@ extension AppModelArchiveTranslationTests {
             await pollUntil(timeout: resultTimeout) { run.sleepGate.parkCount >= 1 },
             "the emptied pool parks in the cooldown wait"
         )
+        run.engineGate.discardBankedPermits()
         run.clock.advance(by: .seconds(61))
         run.sleepGate.releaseAll()
         #expect(

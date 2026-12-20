@@ -236,7 +236,7 @@ struct FileImportJobTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
         #expect(harness.job.staging.jobState == .staged)
         #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
         let states = harness.recorder.snapshots.map(\.jobState)
@@ -277,7 +277,7 @@ struct FileImportJobTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
         #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
         #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
         switch point {
@@ -312,7 +312,7 @@ struct FileImportJobTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .completed(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -355,7 +355,7 @@ struct FileImportJobTests {
         #expect(await pollUntil { harness.recorder.prompts == [1] })
         harness.job.resolvePrompt(keep: false)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.finalizeLost] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.finalizeLost] })
         #expect(deleteRows.value.count == 2, "the failed delete retries once")
         let row = deleteRows.value.first ?? 0
         let summary = harness.store.summaryResult(id: row).successValue ?? nil
@@ -408,7 +408,7 @@ struct FileImportJobTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.prompts == [1] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.prompts == [1] })
         #expect(harness.job.pendingFailureNotice?.title == "Couldn’t save the transcript")
         #expect(harness.job.pendingFailureNotice?.body.contains("after 1 sentence had been saved") == true)
         #expect(harness.job.pendingFailureNotice?.body.contains("nothing was kept") == false)
@@ -416,7 +416,7 @@ struct FileImportJobTests {
         #expect(harness.job.staging.noticeBody?.contains("after 1 sentence had been saved") == true)
 
         harness.job.resolvePrompt(keep: true)
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case let .interruptedKeep(sessionID) = harness.recorder.terminals.first else {
             Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
             return

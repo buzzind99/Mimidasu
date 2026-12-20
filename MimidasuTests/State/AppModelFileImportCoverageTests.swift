@@ -148,7 +148,7 @@ struct AppModelFileImportCoverageTests {
         #expect(model.importStaging?.fileName == "first.wav", "the initial probe's file stands")
         #expect(model.importStaging?.isProbing == true, "the refused swap starts no second probe")
 
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
         guard case .ready = model.importStaging?.probeOutcome else {
             Issue.record("the initial probe must land ready")
             return
@@ -167,7 +167,7 @@ struct AppModelFileImportCoverageTests {
             url: URL(fileURLWithPath: "/tmp/mimidasu-import-missing-swap.m4a"),
             securityScoped: false
         )
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
         #expect(model.importStaging?.swapRejection == .unreadable)
         #expect(model.importStaging?.fileName == "mimidasu-import-lock-fixture.m4a")
 
@@ -182,7 +182,7 @@ struct AppModelFileImportCoverageTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.importStaging?.noticeTitle == "No speech detected"
         })
         #expect(model.importStaging?.swapRejection == nil, "the stale rejection is cleared")
@@ -199,7 +199,7 @@ struct AppModelFileImportCoverageTests {
             url: URL(fileURLWithPath: "/tmp/mimidasu-import-missing-swap.m4a"),
             securityScoped: false
         )
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
         #expect(model.importStaging?.swapRejection == .unreadable)
         var seams = AppModelFileImportLockFixtures.testSeams(model: model)
         seams.probeFn = { _, _ in .failed(.noAudioTrack) }
@@ -513,7 +513,7 @@ struct AppModelFileImportCheckoutEdgeTests {
         }
         gate.open()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.importStaging?.jobState == .staged
                 && model.importStaging?.noticeTitle == "Transcription cancelled"
         })
@@ -556,7 +556,7 @@ struct AppModelFileImportCheckoutEdgeTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportInterrupted }
         })
         let openCard = model.toasts.toasts.first { toast in

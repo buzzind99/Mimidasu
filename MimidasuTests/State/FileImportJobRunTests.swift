@@ -45,7 +45,7 @@ struct FileImportJobRunTests {
         case .keep:
             #expect(harness.job.staging.jobState == .prompting)
             harness.job.resolvePrompt(keep: true)
-            #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+            #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
             guard case let .interruptedKeep(sessionID) = harness.recorder.terminals.first else {
                 Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
                 return
@@ -55,7 +55,7 @@ struct FileImportJobRunTests {
             #expect(FileImportJobFixtures.storedEntries(harness, id: sessionID).count == 1)
         case .discard:
             harness.job.resolvePrompt(keep: false)
-            #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.discarded] })
+            #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.discarded] })
             #expect(harness.projection.summaries.isEmpty)
         }
     }
@@ -91,7 +91,7 @@ struct FileImportJobRunTests {
         #expect(harness.job.staging.noticeTitle == "Transcription failed")
         #expect(harness.job.staging.noticeBody?.contains("after 1 sentence had been saved") == true)
         harness.job.resolvePrompt(keep: true)
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case .interruptedKeep = harness.recorder.terminals.first else {
             Issue.record("expected interruptedKeep, got \(harness.recorder.terminals)")
             return
@@ -316,7 +316,7 @@ struct FileImportJobRunTests {
             // drains window one's sentence, and settles it interrupted —
             // silently: no terminal reaches the recorder.
             gate.open()
-            #expect(await pollUntil(timeout: 5) { !harness.projection.summaries.isEmpty })
+            #expect(await pollUntil(timeout: resultTimeout) { !harness.projection.summaries.isEmpty })
         }
         #expect(harness.projection.summaries.first?.status == .interrupted)
         #expect(harness.recorder.terminals.isEmpty)
@@ -341,7 +341,7 @@ struct FileImportJobRunTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals.count == 1 })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case .completed = harness.recorder.terminals.first else {
             Issue.record("expected completed, got \(harness.recorder.terminals)")
             return
@@ -378,7 +378,7 @@ struct FileImportJobRunTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
         #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
         #expect(asr.decodeCalls == 2, "the producer stopped instead of decoding on")
     }
@@ -537,17 +537,17 @@ struct FileImportJobPreStartEdgeTests {
             await FileImportJobFixtures.pressAndProceed(harness)
             switch latch {
             case .cancelAtStatRecheck:
-                #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
                 #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
                 #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
                 #expect(asr.decodeCalls == 0)
             case .cancelOnTranscribingPublish:
-                #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.restaged] })
+                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
                 #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
                 #expect(harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
                 #expect(asr.decodeCalls == 0)
             case .cancelDuringVAD:
-                #expect(await pollUntil(timeout: 5) { harness.recorder.terminals == [.discarded] })
+                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.discarded] })
                 #expect(asr.vadCalls == 1)
                 #expect(asr.decodeCalls == 0)
             case .abortBeforePreflight, .abortDuringStat:

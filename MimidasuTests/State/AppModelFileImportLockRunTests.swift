@@ -84,10 +84,10 @@ struct AppModelFileImportRunGateTests {
         await model.confirmImportPhase2Cancellation()
 
         #expect(model.archiveTranslationJob.isCancelled)
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             checkoutCancelled.value == [true]
         }, "checkout observed the cancellation already landed")
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil },
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil },
                 "the completed import auto-opens after the stretch")
     }
 
@@ -125,7 +125,7 @@ struct AppModelFileImportRunGateTests {
         #expect(model.importStaging?.jobState == .cancelling)
         gate.open()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             model.importStaging?.jobState == .staged
                 && model.importStaging?.noticeTitle == "Transcription cancelled"
         })
@@ -233,11 +233,11 @@ struct AppModelFileImportRunGateTests {
 
         switch row {
         case .recordVanished:
-            #expect(await pollUntil(timeout: 5) {
+            #expect(await pollUntil(timeout: resultTimeout) {
                 model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportKick }
             })
         case .busy, .keyRemoved, .probeCleared:
-            #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+            #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         }
         let card = model.toasts.toasts.first { toast in toast.key == ToastKey.fileImportKick }
         switch row {
@@ -315,14 +315,14 @@ struct AppModelFileImportRunGateTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         guard let sessionID = model.pane.openSessionID else {
             Issue.record("the completed import auto-opened")
             return
         }
         let stored = model.archive.sessionResult(id: sessionID).successValue ?? nil
         #expect(stored?.entries.count == 2, "both pieces landed before the kick claim reads them")
-        #expect(await pollUntil(timeout: 5) { model.archiveTranslationJob.lastRun != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.archiveTranslationJob.lastRun != nil })
         #expect(
             model.archiveTranslationJob.lastRun?.request.translated == [0],
             "the claim snapshot carries the already-translated index"
@@ -406,7 +406,7 @@ struct AppModelFileImportSeamEdgeTests {
         model.phase = .idle
         AppModelFileImportLockFixtures.claimDummyBulkRun(model: model)
         model.stageImportedFile(url: wav, securityScoped: false)
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
 
         await model.pressTranscribe()
         #expect(model.pendingImportPhase2Confirmation, "the busy bulk job gates the press")

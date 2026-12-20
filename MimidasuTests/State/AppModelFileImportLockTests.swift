@@ -88,7 +88,7 @@ struct AppModelFileImportLockTests {
         model.modelURL = sentinel
 
         model.stageImportedFile(url: url, securityScoped: false)
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
         await model.refreshModelAvailability()
 
         #expect(model.modelAvailability.isEmpty, "availability publishes under lock (nil stub resolves nothing)")
@@ -98,7 +98,7 @@ struct AppModelFileImportLockTests {
 
         model.cancelStaging()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             !model.pendingModelRefresh && model.modelURL == nil && model.phase == .needsModel
         }, "X-cancel spawns the drain unprompted")
         #expect(!model.pendingModelRefresh)
@@ -124,7 +124,7 @@ struct AppModelFileImportLockTests {
         model.phase = .idle
 
         model.stageImportedFile(url: wav, securityScoped: false)
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
         model.modelAvailability = [:]
         #expect(model.modelAvailability.isEmpty, "cleared so the adopts' own publication is what the assertions below read")
         await model.adoptDownloadedModel(.lite)
@@ -144,7 +144,7 @@ struct AppModelFileImportLockTests {
 
         model.cancelStaging()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             !model.pendingModelRefresh && !model.isCheckingModel
                 && model.asrModelSettings.selected == .haas
         }, "X-cancel spawns the drain unprompted")
@@ -173,7 +173,7 @@ struct AppModelFileImportLockTests {
         model.asrModelSettings.select(.haas)
 
         model.stageImportedFile(url: wav, securityScoped: false)
-        #expect(await pollUntil(timeout: 5) { model.importStaging?.isProbing == false })
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
 
         let sentinel = AppModelFileImportLockFixtures.tempFileURL()
         model.modelAvailability = [.lite: sentinel]
@@ -189,7 +189,7 @@ struct AppModelFileImportLockTests {
         model.cancelStaging()
 
         #expect(model.importStaging == nil)
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             !model.pendingModelRefresh && !model.isCheckingModel
                 && model.asrModelSettings.selected == .haas
                 && model.modelAvailability[.lite]
@@ -288,7 +288,7 @@ struct AppModelFileImportLockTests {
 
         await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: 5) { model.pane.openSessionID != nil })
+        #expect(await pollUntil(timeout: resultTimeout) { model.pane.openSessionID != nil })
         #expect(model.importStaging == nil)
         #expect(!model.toasts.toasts.contains { toast in toast.key == ToastKey.fileImportManualKick })
     }
@@ -322,7 +322,7 @@ struct AppModelFileImportLockTests {
 
         await model.drainDeferredModelRefresh()
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             calls.value == ["mimidasu-selected-model.gguf/false"]
         })
         #expect(model.modelURL == selected)

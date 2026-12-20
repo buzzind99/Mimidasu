@@ -287,7 +287,7 @@ struct AppModelPauseTests {
         gate.release()
 
         #expect(
-            await pollUntil(timeout: 5) { sut.model.phase == .idle },
+            await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle },
             "the stop winds the paused session down"
         )
         #expect(
@@ -364,7 +364,7 @@ struct AppModelPauseTests {
         )
 
         sut.model.stop()
-        #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "stop winds down")
 
         #expect(
             await pollUntil { ((try? sut.store.loadSummaries().get()) ?? []).first?.status == .complete },

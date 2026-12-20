@@ -179,7 +179,7 @@ struct AppModelSessionTests {
         gate.open()
         // Teardown runs through a detached engine finish and the queue drain
         // (5 s bound) — give it the same headroom.
-        #expect(await pollUntil(timeout: 5) { sut.model.phase == .idle }, "the stop winds down to idle")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "the stop winds down to idle")
 
         #expect(sut.model.live.partial == "")
         // Teardown must run (and beat the resumed begin, whose tail is a
@@ -346,11 +346,15 @@ struct AppModelSessionTests {
         // shutdown ran a second teardown over the staged one and if the
         // await branch were deleted (retirement would then land before
         // "staged.stop" is ever recorded).
+        let gate = AsyncGate()
         sut.model.stopTask = Task {
-            try? await Task.sleep(for: .milliseconds(200))
+            await gate.wait()
             sut.log.record("staged.stop")
         }
-        await sut.model.shutdownForTermination()
+        #expect(await pollUntil { gate.isEntered }, "the staged stop is in flight")
+        let shutdown = Task { await sut.model.shutdownForTermination() }
+        gate.open()
+        await shutdown.value
 
         #expect(sut.model.phase == .idle)
         #expect(

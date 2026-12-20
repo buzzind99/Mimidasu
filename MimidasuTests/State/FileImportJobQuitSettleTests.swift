@@ -38,7 +38,7 @@ struct FileImportJobQuitSettleTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             completeAttempts.withLock { current in current } >= 1
         })
         _ = await harness.job.finishForQuit(timeout: .seconds(5))
@@ -84,7 +84,7 @@ struct FileImportJobQuitSettleTests {
         await FileImportJobFixtures.pressAndProceed(harness)
         #expect(await pollUntil { harness.recorder.prompts == [1] })
         harness.job.resolvePrompt(keep: true)
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             attempts.withLock { current in current >= 1 }
         })
         _ = await harness.job.finishForQuit(timeout: .seconds(5))
@@ -191,7 +191,7 @@ struct FileImportJobQuitSettleTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             harness.job.staging.jobState == .staged
                 && harness.job.staging.noticeTitle == trigger.noticeTitle
         })
@@ -232,7 +232,7 @@ struct FileImportJobQuitSettleTests {
         #expect(await pollUntil { harness.recorder.prompts == [1] })
         harness.job.resolvePrompt(keep: false)
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             harness.projection.summaries.first?.status == .interrupted
         })
         _ = await harness.job.finishForQuit(timeout: .seconds(5))
@@ -263,7 +263,7 @@ struct FileImportJobQuitSettleTests {
 
         await FileImportJobFixtures.pressAndProceed(harness)
 
-        #expect(await pollUntil(timeout: 5) {
+        #expect(await pollUntil(timeout: resultTimeout) {
             attempts.withLock { current in current } >= 1
         })
         _ = await harness.job.finishForQuit(timeout: .seconds(5))
@@ -297,7 +297,7 @@ struct FileImportJobQuitSettleTests {
         let finished = await harness.job.finishForQuit(timeout: .seconds(5))
 
         #expect(finished)
-        #expect(await pollUntil(timeout: 5) { !harness.projection.summaries.isEmpty })
+        #expect(await pollUntil(timeout: resultTimeout) { !harness.projection.summaries.isEmpty })
         #expect(harness.projection.summaries.first?.status == .interrupted)
         #expect(harness.recorder.terminals.isEmpty)
     }

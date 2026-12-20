@@ -193,7 +193,7 @@ struct RetranslatePlanContextTests {
         model.retranslate.retranslateSentence(second)
         defer { gate.openGate() }
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 model.retranslate.pendingRetranslations == [3, 5]
             },
             "both parked retries own their markers"
