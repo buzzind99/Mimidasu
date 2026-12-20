@@ -2,7 +2,7 @@
 """Format probe for the pinned JMDict_Extended + JMnedict assets.
 
 Stream-parses the compiled JMDict_Extended JSON and the JMnedict names JSON
-and hard-fails on any mismatch with the documented input contracts — the
+and hard-fails on any mismatch with the expected input formats — the
 tripwire against silent upstream format drift (run before every DB build;
 also usable standalone via `scripts/build_dictionary.sh --probe-only`).
 

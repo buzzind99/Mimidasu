@@ -104,7 +104,7 @@ def main(json_path, names_json_path, db_path, zst_path, probe_log_path,
     version = header.get("version", "?").strip('"')
     dict_date = header.get("dictDate", "?").strip('"')
 
-    # --- schema (plan §3 — no FTS, exact headwords.text queries only) ------------
+    # --- schema (no FTS; exact headwords.text queries only) ----------------------
     # headwords/senses are WITHOUT ROWID with the query path as PRIMARY KEY:
     # headwordRowsSQL's WHERE text = ? becomes the PK prefix seek and senseSQL's
     # WHERE entry_id = ? ORDER BY ord a prefix range scan with ordering built in,

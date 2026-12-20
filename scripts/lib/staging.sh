@@ -1052,7 +1052,7 @@ EOF
 #
 # Usage: stage_verify_seal "$APP" dmg|mas
 #
-# Reads the caller globals documented at the top of this file (REPO_ROOT,
+# Reads the caller globals listed at the top of this file (REPO_ROOT,
 # SIGN_IDENTITY, CS_HARDEN — an array that may be unset or empty), plus
 # MAS_PROFILE (for the mas channel only; the .provisionprofile to embed) and
 # SEAL_ENTITLEMENTS (both channels; the entitlements plist to seal with;

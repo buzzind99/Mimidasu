@@ -13,10 +13,10 @@
 # in Mimidasu/Dictionary/JMDictPin.swift; this script cross-checks the two and
 # hard-fails on drift, so a pin bump must touch both files or nothing builds.
 # The probe runs before every build and hard-fails on any mismatch with the
-# documented input contract — on a pin bump it is the tripwire against silent
-# upstream format drift, and the DB is only ever built from a probed-pass
-# asset. (The only exception is the up-to-date skip: when the versioned
-# artifact for this pin already exists and passes `zstd -t`, plain
+# input contract the probe enforces — on a pin bump it is the tripwire against
+# silent upstream format drift, and the DB is only ever built from a
+# probed-pass asset. (The only exception is the up-to-date skip: when the
+# versioned artifact for this pin already exists and passes `zstd -t`, plain
 # invocations exit early without re-downloading, re-probing, or rebuilding;
 # --rebuild forces the full path.)
 #
@@ -677,7 +677,7 @@ echo "==> Probing format (full report: ${PROBE_LOG})"
 python3 "${REPO_ROOT}/scripts/jmdict_probe.py" "${JSON_PATH}" "${NAME_JSON_PATH}" "${PROBE_LOG}"
 if [[ "${MODE}" == "probe" ]]; then
   echo
-  echo "Probe passed. The pinned asset matches the documented contract."
+  echo "Probe passed. The pinned asset matches the expected input contract."
   exit 0
 fi
 
