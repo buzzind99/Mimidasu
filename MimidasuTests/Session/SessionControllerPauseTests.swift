@@ -122,16 +122,16 @@ struct SessionControllerPauseTests {
 
     @Test("pause disarms the no-audio watchdog")
     func pauseDisarmsWatchdog() async throws {
-        let sut = makeSUT(silenceGracePeriod: .milliseconds(100))
+        let sut = makeSUT(silenceGracePeriod: .milliseconds(300))
         _ = try await sut.controller.begin(modelURL: nil, modelID: "test-model")
         let warning = WarningFlag()
         sut.controller.onNoAudioDetected = { warning.fire() }
         sut.controller.armNoAudioWatchdog()
 
         await sut.controller.pause()
-        try? await Task.sleep(for: .milliseconds(300))
+        let fired = await pollUntil(timeout: settleTimeout) { warning.fired }
 
-        #expect(!warning.fired)
+        #expect(!fired, "pause disarms the watchdog before its grace fires")
     }
 
     // MARK: - Resume
@@ -206,13 +206,16 @@ struct SessionControllerPauseTests {
         // test — continuing would await a gate nothing ever entered.
         try #require(await pollUntil { park.isEntered }, "the pause flush is airborne")
 
-        // stop()'s channel latch runs before its first suspension: the yield
-        // hands it the main actor while the flush is still parked, so pause()
-        // wakes to the stop owning the teardown and skips its delivery. The
-        // channel's finish consumes the pending flush, and it cannot be
-        // awaited directly while the gate is held.
+        // stop()'s channel latch runs before its first suspension: poll for
+        // that latch while the flush is still parked, so pause() wakes to
+        // the stop owning the teardown and skips its delivery. The channel's
+        // finish consumes the pending flush, and it cannot be awaited
+        // directly while the gate is held.
         let stopTask = Task { await sut.controller.stop() }
-        await Task.yield()
+        try #require(
+            await pollUntil { sut.controller.stopRequested },
+            "the stop latched while the flush is airborne"
+        )
         park.open()
         await stopTask.value
         await pauseTask.value

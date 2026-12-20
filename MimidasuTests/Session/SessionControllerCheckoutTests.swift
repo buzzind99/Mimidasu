@@ -63,7 +63,7 @@ struct SessionControllerCheckoutTests {
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
         }
-        await SessionTestSettle.settle()
+        #expect(await pollUntil { controller.checkoutInProgress }, "checkout claimed the slot behind the parked warm-up")
         #expect(
             log.names == ["factory mimidasu-warmup.gguf allowMock=false"],
             "checkout waits for the warm-up instead of loading in parallel"
@@ -134,7 +134,7 @@ struct SessionControllerCheckoutTests {
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: checkoutURL) { true }
         }
-        await SessionTestSettle.settle()
+        #expect(await pollUntil { controller.checkoutInProgress }, "checkout claimed the slot behind the parked predecessor")
         #expect(
             log.names == ["factory mimidasu-warmup.gguf"],
             "neither the successor load nor the checkout build starts beside the predecessor"

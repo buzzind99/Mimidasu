@@ -62,7 +62,7 @@ struct SessionControllerCheckoutClaimTests {
 
         // Requested mid-checkout: must not spawn a competing load.
         await controller.warmUpIfNeeded(modelURL: otherURL)
-        await SessionTestSettle.settle()
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: otherURL) == nil)
         #expect(
             log.names == ["factory mimidasu-checkout-claim.gguf allowMock=false"],
             "no warm-up load runs while the checkout owns the factory engine"
@@ -162,12 +162,10 @@ struct SessionControllerCheckoutClaimTests {
         let beginTask = Task {
             try await controller.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
         }
-        var spins = 0
-        while !controller.beginInProgress, spins < 1000 {
-            await Task.yield()
-            spins += 1
-        }
-        #expect(controller.beginInProgress, "begin claimed its slot at entry")
+        try #require(
+            await pollUntil(timeout: resultTimeout) { controller.beginInProgress },
+            "begin claimed its slot at entry"
+        )
 
         let thrown = await #expect(throws: ASREngineError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }

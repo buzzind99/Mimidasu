@@ -177,7 +177,7 @@ struct SessionLifecycleTests {
 
     private func stopAndWait(_ sut: HostSUT) async {
         sut.model.stop()
-        #expect(await pollUntil(timeout: 8) { sut.model.phase == .idle }, "stop winds down")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.model.phase == .idle }, "stop winds down")
     }
 
     private let sentenceFinal = ASREvent.final(

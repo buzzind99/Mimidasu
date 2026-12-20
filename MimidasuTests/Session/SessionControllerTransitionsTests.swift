@@ -138,7 +138,7 @@ struct SessionControllerTransitionsTests {
             ),
             "the HAL start completes before the teardown"
         )
-        let warned = await pollUntil(timeout: 0.2) { warning.fired }
+        let warned = await pollUntil(timeout: settleTimeout) { warning.fired }
         #expect(!warned, "the stop-owned resume must not arm a watchdog after teardown")
     }
 

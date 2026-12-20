@@ -2,14 +2,6 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Bounded wait proving absence of activity: gives a (buggy) warm-up
-/// spawn a window to run before asserting it did not.
-enum SessionTestSettle {
-    static func settle() async {
-        try? await Task.sleep(for: .milliseconds(200))
-    }
-}
-
 /// Tests `SessionController` over the injected `makeEngine` / `makeCapture`
 /// seams: `begin()` wiring and its failure arms, the
 /// capture-chunk → engine-push path, the poll timer's event loop (latency
@@ -152,7 +144,8 @@ struct SessionControllerTests {
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        await SessionTestSettle.settle()
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil)
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil)
 
         #expect(log.names.isEmpty)
     }

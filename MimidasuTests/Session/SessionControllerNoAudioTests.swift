@@ -104,15 +104,15 @@ struct SessionControllerNoAudioTests {
 
     @Test("stop cancels a pending watchdog")
     func stopCancelsWatchdog() async throws {
-        let sut = makeSUT(silenceGracePeriod: .milliseconds(30))
+        let sut = makeSUT(silenceGracePeriod: .milliseconds(300))
         var warned = false
         sut.controller.onNoAudioDetected = { warned = true }
         _ = try await sut.controller.begin(modelURL: modelURL, modelID: modelID)
 
         sut.controller.armNoAudioWatchdog()
         await sut.controller.stop()
-        try? await Task.sleep(for: .milliseconds(80))
+        let fired = await pollUntil(timeout: settleTimeout) { warned }
 
-        #expect(!warned)
+        #expect(!fired, "stop cancels the pending watchdog before its grace fires")
     }
 }

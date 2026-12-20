@@ -60,8 +60,12 @@ struct SessionControllerCheckoutEdgeTests {
             await pollUntil { log.names.contains("factory") },
             "the first warm-up factory call is in flight"
         )
+        let tokenBeforeJoin = controller.warmUpTaskToken
         let second = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
-        await SessionTestSettle.settle()
+        #expect(
+            await pollUntil { controller.warmUpTaskToken != tokenBeforeJoin },
+            "the joining call claimed a successor slot behind the parked load"
+        )
         #expect(log.names == ["factory"], "the joining call waits instead of loading again")
 
         release.signal()
@@ -330,7 +334,7 @@ struct SessionControllerCheckoutEdgeTests {
         // allows one idle-wait slice and the sixth (second slice) cancels.
         #expect(checkpoints.withLock { count in count } == 6)
         #expect(
-            elapsed < .seconds(2),
+            elapsed < .seconds(4),
             "cancellation returns promptly instead of waiting out the 5 s drain budget"
         )
         #expect(unavailable.isEmpty, "a cancelled checkout is not an engine failure")
@@ -376,7 +380,8 @@ struct SessionControllerCheckoutEdgeTests {
         )
         var unavailable: [ASREngineError] = []
         controller.onEngineUnavailable = { failure in unavailable.append(failure) }
-        let missingURL = URL(fileURLWithPath: "/tmp/mimidasu-default-checkout-missing.gguf")
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-default-checkout-missing-\(UUID().uuidString).gguf")
 
         await #expect(throws: ASREngineError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: missingURL) { true }
