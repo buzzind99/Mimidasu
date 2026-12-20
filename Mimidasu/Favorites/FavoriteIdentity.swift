@@ -132,11 +132,10 @@ struct FavoriteIdentity: Equatable, Sendable {
     /// bound token still matches on its exact surface, so spoken ない — a
     /// bound token itself — lights as before.
     ///
-    /// One caveat the lexicon owns, not this matcher: on the Full model
-    /// (UniDic) an aspectual content verb rides a 非自立可能 subentry and
-    /// arrives bound, so 行っています's 行っ stays dark for a starred 行く
-    /// where the Lite model lights it. The flag is the lexicon's own
-    /// self-standing judgement.
+    /// One caveat the lexicon owns, not this matcher: under a UniDic
+    /// lexicon an aspectual content verb rides a 非自立可能 subentry and
+    /// arrives bound, so 行っています's 行っ stays dark for a starred 行く.
+    /// The flag is the lexicon's own self-standing judgement.
     func matches(_ segment: ReadingSegment) -> Bool {
         if !segment.surface.isEmpty, containsKey(segment.surface) {
             return true
