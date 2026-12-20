@@ -175,6 +175,12 @@ extension FileImportJob {
             do {
                 chunk = try await decoder.nextChunk(maxSamples: Self.chunkPullSamples)
             } catch {
+                // A decode failure surfacing after cancellation was
+                // requested (the decoder's own teardown included) is the
+                // cancellation speaking, not a fresh decode death.
+                if context.flags.isCancelled {
+                    throw FileImportRunSignal.cancelled
+                }
                 throw FileImportRunSignal.producerDied(.decode)
             }
             guard let chunk else {
