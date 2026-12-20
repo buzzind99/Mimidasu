@@ -332,7 +332,16 @@ struct CrispASREngineSpanTests {
         library.detectBackendResult = "funasr"
         let modelURL = try tmp.write(Data("gguf".utf8), named: "funasr-default.gguf")
         let engine = try CrispASREngine(modelPath: modelURL, library: library)
-        defer { unsetenv("CRISPASR_FUNASR_ENC_CACHE") }
+        // The environment is process-global: save any prior value and
+        // restore it exactly, rather than destroying it with an unset.
+        let priorValue = getenv("CRISPASR_FUNASR_ENC_CACHE").map { value in String(cString: value) }
+        defer {
+            if let priorValue {
+                setenv("CRISPASR_FUNASR_ENC_CACHE", priorValue, 1)
+            } else {
+                unsetenv("CRISPASR_FUNASR_ENC_CACHE")
+            }
+        }
 
         try engine.prepare()
 

@@ -41,7 +41,7 @@ struct TranslationQueueFallbackTests {
 
         _ = Task { await queue.run(with: dead) }
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .unavailable = queue.status {
                     return true
                 }
@@ -53,7 +53,7 @@ struct TranslationQueueFallbackTests {
 
         let replacementWorker = Task { await queue.run(with: replacement) }
         #expect(
-            await pollUntil(timeout: 5) { sink.resultIndexes.count == 2 },
+            await pollUntil(timeout: resultTimeout) { sink.resultIndexes.count == 2 },
             "the replacement run replays both pending sentences"
         )
 
@@ -90,7 +90,7 @@ struct TranslationQueueFallbackTests {
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let deadWorker = Task { await queue.run(with: dead) }
         #expect(
-            await pollUntil(timeout: 5) { queue.status == .translating },
+            await pollUntil(timeout: resultTimeout) { queue.status == .translating },
             "worker A holds the sentence in an in-flight batch"
         )
 
@@ -99,14 +99,14 @@ struct TranslationQueueFallbackTests {
         let replacement = EchoTranslationEngine()
         let liveWorker = Task { await queue.run(with: replacement) }
         #expect(
-            await pollUntil(timeout: 5) { queue.status == .ready },
+            await pollUntil(timeout: resultTimeout) { queue.status == .ready },
             "worker B parks after publishing .ready"
         )
 
         dead.openGate()
 
         #expect(
-            await pollUntil(timeout: 5) { sink.resultIndexes == [0] },
+            await pollUntil(timeout: resultTimeout) { sink.resultIndexes == [0] },
             "the stale run's re-queued batch replays on the newer run"
         )
         #expect(replacement.recordedBatches.count == 1, "the newer run replays the batch once")
@@ -130,16 +130,17 @@ struct TranslationQueueFallbackTests {
 
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
 
-        // Sleeps only long enough to be observably in-flight: cancellation
-        // must interrupt it, so a lost propagation fails in ~2 s instead of
-        // stalling the suite.
-        let sleeper = EchoTranslationEngine(transform: { _ in
-            try await Task.sleep(for: .seconds(2))
-            return "unreachable"
-        })
-        let worker = Task { await queue.run(with: sleeper) }
+        // Parked on the counting gate, so the batch stays observably in
+        // flight for as long as the test needs instead of for a timed
+        // window. The parked acquire is cancellation-responsive: the
+        // engine releases the gate from its cancellation handler and
+        // `checkCancellation` then throws, so cancelling the worker
+        // interrupts the flight instead of stalling the suite.
+        let gate = CountingGate()
+        let parked = PeakTrackingEngine(gate: gate)
+        let worker = Task { await queue.run(with: parked) }
         #expect(
-            await pollUntil(timeout: 5) { queue.status == .translating },
+            await pollUntil(timeout: resultTimeout) { queue.status == .translating },
             "the batch is observably in flight"
         )
 
@@ -155,7 +156,7 @@ struct TranslationQueueFallbackTests {
         let replacement = EchoTranslationEngine()
         let replacementWorker = Task { await queue.run(with: replacement) }
         #expect(
-            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
+            await pollUntil(timeout: resultTimeout) { sink.resultIndexes.count == 1 },
             "the replacement run replays the re-queued batch"
         )
         #expect(sink.resultIndexes == [0])
@@ -185,14 +186,14 @@ struct TranslationQueueFallbackTests {
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let worker = Task { await queue.run(with: engine) }
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 sink.statuses.contains(.retrying("External translation failed, 2 retries left"))
             },
             "the retry report surfaces while the batch is still in flight"
         )
         engine.openGate()
         #expect(
-            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
+            await pollUntil(timeout: resultTimeout) { sink.resultIndexes.count == 1 },
             "the released batch delivers"
         )
         worker.cancel()
@@ -212,7 +213,7 @@ struct TranslationQueueFallbackTests {
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let worker = Task { await queue.run(with: engine) }
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .unavailable = queue.status {
                     return true
                 }
@@ -246,7 +247,7 @@ struct TranslationQueueFallbackTests {
         queue.enqueue(makeSentence(index: 0, text: sentenceText))
         let worker = Task { await queue.run(with: engine) }
         #expect(
-            await pollUntil(timeout: 5) { sink.resultIndexes.count == 1 },
+            await pollUntil(timeout: resultTimeout) { sink.resultIndexes.count == 1 },
             "the batch delivers and settles at .ready"
         )
         #expect(queue.status == .ready)

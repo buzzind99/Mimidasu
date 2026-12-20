@@ -225,7 +225,7 @@ struct AppleTierAvailabilityTests {
         #expect(await pollUntil { sut.probe == (true, pair) }, "the fresh probe lands")
 
         gate.yield(())
-        let staleOverwrote = await pollUntil(timeout: 0.5) {
+        let staleOverwrote = await pollUntil(timeout: 2) {
             sut.probe == (false, pair)
         }
         #expect(!staleOverwrote, "the superseded landing is dropped")
@@ -243,7 +243,7 @@ struct AppleTierAvailabilityTests {
         sut.beginProbe(for: pair)
         sut.supersedeInFlightProbe()
         gate.yield(())
-        let staleLanded = await pollUntil(timeout: 0.5) {
+        let staleLanded = await pollUntil(timeout: 2) {
             sut.probe.installed
         }
 

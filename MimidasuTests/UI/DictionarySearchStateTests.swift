@@ -228,15 +228,47 @@ struct DictionarySearchStateTests {
 
     @Test("a search started before the close does not land afterwards")
     func landingAfterCloseIsDropped() async throws {
-        let fixture = try makeState()
-        let state = fixture.state
+        // The scan is parked inside the engine's lazy open, so the search is
+        // genuinely in flight when the close lands. A fixed sleep after the
+        // close could expire before a rogue landing under parallel load and
+        // pass vacuously; the park runs on the detached scan thread, so it
+        // never touches the main actor.
+        let built = try JMDictFixtureDatabase.build()
+        defer { built.remove() }
+        let url = built.url
+        let park = SyncPark()
+        // Registered before the wait: an aborted test still opens the park so
+        // the detached scan cannot block a thread forever.
+        defer { park.open() }
+        let engine = DictionarySearchEngine(resolveDatabase: {
+            park.park()
+            return url
+        }, tokenize: { _ in nil })
+        let lookup = JMDictLookup(resolveDatabase: { url })
+        let model = AppModel(
+            favorites: isolatedFavorites(),
+            archive: isolatedArchive(),
+            jmDictLookup: lookup,
+            dictionarySearch: engine
+        )
+        let state = DictionarySearchState(model: model, lookup: lookup)
 
         state.query = "あめ"
+        try #require(
+            await pollUntil { park.isEntered },
+            "the gated scan is in flight"
+        )
         state.resetForClose()
-        // Past the debounce *and* past any in-flight scan: nothing repopulates
-        // the screen the user just closed.
-        try await Task.sleep(for: DictionarySearchState.searchDebounce * 4)
+        park.open()
 
+        // The released scan's landing is attempted and counted as discarded:
+        // with the generation guard gone nothing counts, so this poll times
+        // out instead of the emptiness asserts below passing vacuously.
+        #expect(
+            await pollUntil { state.discardedLandings == 1 },
+            "the stale landing counts as discarded"
+        )
+        #expect(!park.timedOut, "the scan gate opened before its deadline")
         #expect(state.debouncedQuery.isEmpty)
         #expect(state.outcome.isEmpty)
         #expect(state.isSearching == false)
@@ -263,7 +295,8 @@ struct DictionarySearchStateTests {
         #expect(state.unavailable == false)
         #expect(state.lookupState.expanded.isEmpty)
         // The reset's own `query = ""` write must not leave a pending task that
-        // fires 150ms later.
+        // fires 150ms later. A poll cannot observe an absence, so sleeping
+        // past the debounce is the sanctioned way to see a respawn.
         try await Task.sleep(for: DictionarySearchState.searchDebounce * 3)
         #expect(state.debouncedQuery.isEmpty)
         #expect(state.outcome.isEmpty)

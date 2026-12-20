@@ -1,3 +1,4 @@
+import Foundation
 @testable import Mimidasu
 import Synchronization
 import Testing
@@ -108,6 +109,11 @@ struct ReadingAnnotatorGuardTests {
 
     @Test("the static entry point returns the shared annotator's annotations", arguments: [true, false])
     func staticEntryPointReturnsSharedAnnotations(caching: Bool) throws {
+        // Prime the shared engine's first open under the env lock: that open
+        // resolves `MIMIDASU_DICT` through the process env, so it must not
+        // land inside a parallel env test's locked override window. A failed
+        // prime is not cached by the engine and simply re-probes below.
+        _ = dictionaryEnvLock.withLock { DictionaryEngine.shared.tokenize("こんにちは") }
         let segments = try #require(ReadingAnnotator.segments(for: "こんにちは", caching: caching))
 
         let expected: [[String?]] = LiveDictionaryRuntime.isAvailable

@@ -125,11 +125,16 @@ struct CrispASREngineSpanExclusivityTests {
 
         let pcm = loudSecond
         let spanTask = Task.detached { try engine.decodeSpan(pcm: pcm, languageCode: "ja") }
-        // Give the span time to register and reach its idle wait. Entry is
-        // impossible while the streaming decode holds the session (the
-        // check-and-increment is one lock scope), so the assertions do not
-        // depend on this settling.
-        _ = await pollUntilOffMain(timeout: 0.2) { false }
+        // Wait for the span to register as a waiter. Entry is impossible
+        // while the streaming decode holds the session (the
+        // check-and-increment is one lock scope), so the assertions below
+        // are structural, not timing-based.
+        try #require(
+            await pollUntilOffMain {
+                crispEngineState(engine) { current in current.spanWaiters } == 1
+            },
+            "the span decode registered as a waiter while the streaming decode is held"
+        )
         #expect(crispEngineState(engine) { current in current.spanInFlight } == 0)
         #expect(
             library.transcribeSegmentCalls.isEmpty,
@@ -199,9 +204,8 @@ struct CrispASREngineSpanExclusivityTests {
             },
             "the span decode registered as a waiter while the streaming decode is held"
         )
-        // Let the waiter reach its idle wait before close latches (waiting
-        // itself mutates no state this test can observe).
-        _ = await pollUntilOffMain(timeout: 0.2) { false }
+        // No settle before close: the poll above already gated on waiter
+        // registration, and the next poll observes close's latch directly.
 
         let closeTask = Task.detached { engine.close() }
         try #require(
@@ -217,7 +221,7 @@ struct CrispASREngineSpanExclusivityTests {
 
         #expect(closed, "the drained decode let close free the session")
         #expect(
-            closeElapsed < .seconds(2),
+            closeElapsed < .seconds(4),
             "close must wake on the decode completion, not wait out its 5 s grace"
         )
         #expect(library.closeSessionCount == 1)

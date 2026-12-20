@@ -59,11 +59,17 @@ struct SystemAudioCaptureTeardownTests {
         #expect(recorder.chunks.count == 1)
 
         let stopReturned = DispatchSemaphore(value: 0)
+        let stopAboutToCall = DispatchSemaphore(value: 0)
         let stopThread = Thread {
+            // Signal before invoking stop() so the negative wait below
+            // starts from a thread known to be at the call, not one that
+            // may not have been scheduled yet.
+            stopAboutToCall.signal()
             capture.stop()
             stopReturned.signal()
         }
         stopThread.start()
+        #expect(stopAboutToCall.wait(timeout: .now() + 2) == .success)
         #expect(stopReturned.wait(timeout: .now() + 0.2) == .timedOut)
 
         deliveryGate.unlock()

@@ -1,3 +1,4 @@
+import Foundation
 @testable import Mimidasu
 import Testing
 
@@ -15,6 +16,10 @@ struct ReadingAnnotatorCollapseSweepLiveTests {
     /// them stranded.
     @Test("a stranded opening is never left unresolved", arguments: peelOnlySentences)
     func strandedOpeningIsResolved(input: String) throws {
+        // Prime the shared engine's first open under the env lock: that open
+        // resolves `MIMIDASU_DICT` through the process env, so it must not
+        // land inside a parallel env test's locked override window.
+        _ = dictionaryEnvLock.withLock { DictionaryEngine.shared.tokenize("こんにちは") }
         let raw = try #require(DictionaryEngine.shared.tokenize(input))
         let fixed = ReadingAnnotator.repairedTokens(raw, of: input) { window in
             DictionaryEngine.shared.tokenize(window)
@@ -45,6 +50,7 @@ struct ReadingAnnotatorCollapseSweepLiveTests {
     /// breadth over *inputs*, not a second copy of the ladder's assertions.
     @Test("no shape in the corpus leaves a stranded opening")
     func corpusLeavesNoStrandedOpening() {
+        _ = dictionaryEnvLock.withLock { DictionaryEngine.shared.tokenize("こんにちは") }
         var stranded: [String] = []
 
         for text in Self.corpus() {

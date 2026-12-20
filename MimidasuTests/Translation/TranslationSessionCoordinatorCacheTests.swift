@@ -92,7 +92,7 @@ struct TranslationSessionCoordinatorCacheTests {
         let coordinator = makeCoordinator(settings: settings, transport: transport)
 
         let probe = Task { await coordinator.verifyAndSelect(.openai) }
-        let started = await pollUntil(timeout: 5) {
+        let started = await pollUntil(timeout: resultTimeout) {
             gate.withLock { stored in stored != nil }
         }
         #expect(started, "the probe reached the transport")
@@ -137,14 +137,14 @@ struct TranslationSessionCoordinatorCacheTests {
         let coordinator = makeCoordinator(settings: settings, transport: transport)
 
         let first = Task { await coordinator.verifyModel("", for: .openai) }
-        let firstStarted = await pollUntil(timeout: 5) {
+        let firstStarted = await pollUntil(timeout: resultTimeout) {
             gates.withLock { stored in stored.count == 1 }
         }
         #expect(firstStarted, "the first probe reached the transport")
         guard firstStarted else { return }
 
         let second = Task { await coordinator.verifyModel("", for: .openai) }
-        let secondStarted = await pollUntil(timeout: 5) {
+        let secondStarted = await pollUntil(timeout: resultTimeout) {
             gates.withLock { stored in stored.count == 2 }
         }
         #expect(secondStarted, "the second probe reached the transport")
@@ -153,7 +153,7 @@ struct TranslationSessionCoordinatorCacheTests {
         gates.withLock { stored in
             stored.removeFirst().resume()
         }
-        let retried = await pollUntil(timeout: 5) {
+        let retried = await pollUntil(timeout: resultTimeout) {
             gates.withLock { stored in stored.count == 2 }
         }
         #expect(retried, "the superseded probe's compatible retry reached the transport")
@@ -200,7 +200,7 @@ struct TranslationSessionCoordinatorCacheTests {
         let coordinator = makeCoordinator(settings: settings, transport: transport)
 
         let probe = Task { await coordinator.verifyModel("", for: .openai) }
-        let started = await pollUntil(timeout: 5) {
+        let started = await pollUntil(timeout: resultTimeout) {
             gate.withLock { stored in stored != nil }
         }
         #expect(started, "the probe reached the transport")
@@ -210,7 +210,7 @@ struct TranslationSessionCoordinatorCacheTests {
             stored?.resume()
             stored = nil
         }
-        let retried = await pollUntil(timeout: 5) {
+        let retried = await pollUntil(timeout: resultTimeout) {
             gate.withLock { stored in stored != nil }
         }
         #expect(retried, "the compatible retry reached the transport")
@@ -255,7 +255,7 @@ struct TranslationSessionCoordinatorCacheTests {
         let engine = try #require(coordinator.makeExternalEngine(for: .openai))
 
         let run = Task { try await engine.translate(["こんにちは"]) }
-        let started = await pollUntil(timeout: 5) {
+        let started = await pollUntil(timeout: resultTimeout) {
             gate.withLock { stored in stored != nil }
         }
         #expect(started, "the compatible retry reached the transport")

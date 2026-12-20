@@ -55,7 +55,7 @@ struct ModelDownloaderTests {
 
         downloader.cancel()
         downloader.cancel()
-        await flushObservations()
+        await emissions.settle()
 
         #expect(emissions.values.isEmpty, "idle cancel must not republish .idle")
     }
@@ -121,7 +121,7 @@ struct ModelDownloaderTests {
         let downloader = makeOfflineTransport(destination: file, verdictStore: store)
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .done = downloader.state {
                     return true
                 }
@@ -132,7 +132,7 @@ struct ModelDownloaderTests {
 
         let emissions = ObservedValuesRecorder(read: { downloader.state })
         downloader.start()
-        await flushObservations()
+        await emissions.settle()
 
         #expect(downloader.state == .done(file), "the re-check trusts the persisted verdict again")
         #expect(
@@ -156,14 +156,14 @@ struct ModelDownloaderTests {
 
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) { downloader.state == .done(file) },
+            await pollUntil(timeout: resultTimeout) { downloader.state == .done(file) },
             "the recorded verdict finishes done"
         )
         try FileManager.default.removeItem(at: file)
 
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .downloading = downloader.state {
                     return true
                 }
@@ -187,7 +187,7 @@ struct ModelDownloaderTests {
 
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .downloading = downloader.state {
                     return true
                 }
@@ -215,7 +215,7 @@ struct ModelDownloaderTests {
 
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .downloading = downloader.state {
                     return true
                 }
@@ -229,7 +229,7 @@ struct ModelDownloaderTests {
 
         let emissions = ObservedValuesRecorder(read: { downloader.state })
         downloader.start()
-        await flushObservations()
+        await emissions.settle()
 
         #expect(emissions.values.isEmpty, "a second start while already downloading is a no-op")
     }
@@ -255,7 +255,7 @@ struct ModelDownloaderTests {
 
         downloader.start()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .downloading = downloader.state {
                     return true
                 }
@@ -264,7 +264,7 @@ struct ModelDownloaderTests {
         )
         downloader.cancel()
         #expect(
-            await pollUntil(timeout: 5) {
+            await pollUntil(timeout: resultTimeout) {
                 if case .idle = downloader.state {
                     return true
                 }

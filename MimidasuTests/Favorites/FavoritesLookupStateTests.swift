@@ -126,7 +126,7 @@ struct FavoritesLookupStateTests {
 
         sut.toggle(subject)
 
-        #expect(await pollUntil(timeout: 5) { sut.phase(for: subject) != .loading }, "the failed lookup lands")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.phase(for: subject) != .loading }, "the failed lookup lands")
         if case .failed = sut.phase(for: subject) {} else {
             Issue.record("a failed open did not land as failed: \(sut.phase(for: subject))")
         }
@@ -151,7 +151,7 @@ struct FavoritesLookupStateTests {
         // label.
         let unknown = FavoritesLookupState(lookupRow: { _ in throw Boom() })
         unknown.toggle(word)
-        #expect(await pollUntil(timeout: 5) { unknown.phase(for: word) != .loading })
+        #expect(await pollUntil(timeout: resultTimeout) { unknown.phase(for: word) != .loading })
         #expect(unknown.phase(for: word) == .failed("Unexpected dictionary error: boom."))
         #expect(unknown.discardedLandings == 0)
 
@@ -159,7 +159,7 @@ struct FavoritesLookupStateTests {
         // copy authority's text.
         let typed = FavoritesLookupState(lookupRow: { _ in throw DictionaryError.databaseClosed })
         typed.toggle(word)
-        #expect(await pollUntil(timeout: 5) { typed.phase(for: word) != .loading })
+        #expect(await pollUntil(timeout: resultTimeout) { typed.phase(for: word) != .loading })
         #expect(typed.phase(for: word) == .failed("JMDict database has been closed."))
         #expect(typed.discardedLandings == 0)
     }
@@ -176,7 +176,7 @@ struct FavoritesLookupStateTests {
 
         sut.toggle(word)
 
-        #expect(await pollUntil(timeout: 5) { sut.phase(for: word) != .loading }, "the fixture hit lands")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.phase(for: word) != .loading }, "the fixture hit lands")
         if case .resolved = sut.phase(for: word) {} else {
             Issue.record("a fixture hit did not resolve: \(sut.phase(for: word))")
         }
@@ -194,7 +194,7 @@ struct FavoritesLookupStateTests {
 
         sut.toggle(word)
 
-        #expect(await pollUntil(timeout: 5) { sut.phase(for: word) != .loading }, "the miss lands")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.phase(for: word) != .loading }, "the miss lands")
         #expect(sut.phase(for: word) == .notFound)
     }
 
@@ -209,10 +209,10 @@ struct FavoritesLookupStateTests {
     private func releaseAndAwaitDiscard(
         _ release: DispatchSemaphore, gate: Gate, sut: FavoritesLookupState
     ) async {
-        #expect(await pollUntil(timeout: 5) { gate.hasEntered }, "the gated query starts")
+        #expect(await pollUntil(timeout: resultTimeout) { gate.hasEntered }, "the gated query starts")
         release.signal()
-        #expect(await pollUntil(timeout: 5) { gate.hasLeft }, "the gated query leaves")
-        #expect(await pollUntil(timeout: 5) { sut.discardedLandings == 1 }, "the stale landing counts as discarded")
+        #expect(await pollUntil(timeout: resultTimeout) { gate.hasLeft }, "the gated query leaves")
+        #expect(await pollUntil(timeout: resultTimeout) { sut.discardedLandings == 1 }, "the stale landing counts as discarded")
     }
 
     @Test("a lookup that lands after its row collapsed is discarded")
@@ -250,7 +250,7 @@ struct FavoritesLookupStateTests {
         #expect(sut.isExpanded(word))
 
         #expect(
-            await pollUntil(timeout: 5) { !sut.isExpanded(word) },
+            await pollUntil(timeout: resultTimeout) { !sut.isExpanded(word) },
             "the cancelled landing collapses the row"
         )
         #expect(sut.phase(for: word) == .idle)

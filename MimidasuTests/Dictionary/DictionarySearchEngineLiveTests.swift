@@ -144,16 +144,12 @@ struct DictionarySearchEngineLiveTests {
             // runs on this thread while the task is parked here, so the search
             // begins in a task that is already cancelled under either ordering —
             // the cancel landing before the task starts, or during the sleep —
-            // without betting on the scheduler the way `Task.yield()` does. The
-            // one case it does not cover is this thread being descheduled for
-            // longer than the 50 ms park: the sleep would expire uncancelled,
-            // and if the whole search then beat `task.cancel()` there would be
-            // no throw at all for the assertion below to read. The engine's own
-            // cancellation checks during the scan are what normally still
-            // throws, so the mechanism is the budget, not the certainty. The
-            // sleep's own cancellation is swallowed on purpose; any throw the
-            // test reads has to be the engine's.
-            try? await Task.sleep(for: .milliseconds(50))
+            // without betting on the scheduler the way `Task.yield()` does.
+            // The park runs until cancelled (the sleep's own cancellation is
+            // swallowed on purpose — any throw the test reads has to be the
+            // engine's), so descheduling this thread cannot let the sleep
+            // expire uncancelled and a fast search beat `task.cancel()`.
+            try? await Task.sleep(for: .seconds(60))
             _ = try engine.search("し", filters: DictionarySearchFilters())
         }
         task.cancel()

@@ -24,7 +24,7 @@ private struct LookupNeverResolved: Error {}
 private func waitOrCancel(
     _ expected: Int, in resolver: GatedTapLookupResolver
 ) async throws {
-    let parked = await pollCore(timeout: 2) { await resolver.pendingCount >= expected }
+    let parked = await pollCore(timeout: resultTimeout) { await resolver.pendingCount >= expected }
     guard parked else {
         await resolver.cancelAll()
         throw LookupNeverResolved()
@@ -128,7 +128,7 @@ private func present(
 }
 
 @MainActor
-@Suite("TapLookupSession", Tier2Trait())
+@Suite("TapLookupSession", Tier2Trait(), .timeLimit(.minutes(2)))
 struct TapLookupSessionTests {
 
     // MARK: - Answer routing

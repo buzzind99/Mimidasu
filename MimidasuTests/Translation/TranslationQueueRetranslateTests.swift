@@ -205,7 +205,7 @@ struct TranslationQueueRetranslateTests {
             // so the negative has to be polled for a window rather than
             // asserted at an instant.
             #expect(
-                await pollUntil(timeout: settleTimeout) { engine.recordedBatches.count > 1 } == false,
+                await pollUntil(timeout: 2) { engine.recordedBatches.count > 1 } == false,
                 "the retry must not start a second flight"
             )
         }
@@ -253,7 +253,7 @@ struct TranslationQueueRetranslateTests {
             // Same reason as the mid-flight test: a duplicate copy would only
             // be pumped after the confirmation closes, so wait it out first.
             #expect(
-                await pollUntil(timeout: settleTimeout) {
+                await pollUntil(timeout: 2) {
                     engine.recordedBatches.flatMap { batch in batch }.count > 2
                 } == false,
                 "the queued sentence must not fly a second time"
@@ -364,7 +364,7 @@ struct TranslationQueueRetranslateTests {
         // the bad outcome here, and `== false` asserts the whole window passed
         // without it.
         #expect(
-            await pollUntil(timeout: settleTimeout) { !drops.sink.results.isEmpty } == false,
+            await pollUntil(timeout: 2) { !drops.sink.results.isEmpty } == false,
             "a session boundary drops the backlog instead of replaying it"
         )
         // The failing run pumped one batch; the post-reset run must pump none.

@@ -145,7 +145,7 @@ struct TranslationQueueStaleRunTests {
 
         engine.openGate()
         #expect(
-            await pollUntil(timeout: settleTimeout) { !sink.results.isEmpty } == false,
+            await pollUntil(timeout: 2) { !sink.results.isEmpty } == false,
             "the old session's results have no destination — they must be dropped"
         )
         #expect(
@@ -191,7 +191,7 @@ struct TranslationQueueStaleRunTests {
 
         engine.openGate()
         #expect(
-            await pollUntil(timeout: settleTimeout) {
+            await pollUntil(timeout: 2) {
                 !sink.results.isEmpty || !echo.recordedBatches.isEmpty
             } == false,
             "the failed batch must not re-enter the new session's pending: results=\(sink.results) batches=\(echo.recordedBatches)"

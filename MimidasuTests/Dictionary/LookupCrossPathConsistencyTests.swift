@@ -58,7 +58,7 @@ struct LookupCrossPathConsistencyTests {
         // Row path: the throwing seam lands the phase on the authority's text.
         let row = FavoritesLookupState(lookupRow: { _ in throw underlying })
         row.toggle(word)
-        #expect(await pollUntil(timeout: 5) { row.phase(for: word) != .loading })
+        #expect(await pollUntil(timeout: resultTimeout) { row.phase(for: word) != .loading })
         let rowText = try #require(failedText(row.phase(for: word)))
         #expect(rowText == authority)
 
@@ -83,7 +83,7 @@ struct LookupCrossPathConsistencyTests {
         // Row path: a nil landing is a miss, not a failure.
         let row = FavoritesLookupState(lookupRow: { _ in nil })
         row.toggle(word)
-        #expect(await pollUntil(timeout: 5) { row.phase(for: word) != .loading })
+        #expect(await pollUntil(timeout: resultTimeout) { row.phase(for: word) != .loading })
         #expect(row.phase(for: word) == .notFound)
         #expect(failedText(row.phase(for: word)) == nil, "a miss never fails the row")
 

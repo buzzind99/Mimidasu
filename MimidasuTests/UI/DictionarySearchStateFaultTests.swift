@@ -138,13 +138,16 @@ struct DictionarySearchStateFaultTests {
 
         state.query = "あめ"
         #expect(await pollUntil { state.outcome.hits.count == 4 })
-        state.apply(.setScope(.names))
-        #expect(await pollUntil { state.outcome.hits.map(\.entSeq) == [15_668_307] })
 
         // Both halves of the hazard at once: a wiped query and a filter reset
-        // in the same close. If the filters were restored before the query,
+        // in the same close, with the Names re-search genuinely in flight.
+        // The press and the close land in one main-actor turn — no await
+        // between them — so the Names landing cannot interleave: it is
+        // attempted only after the close, and the generation guard must
+        // count-and-drop it. If the filters were restored before the query,
         // their didSet would re-run the search the close just wiped and a
         // reopened window would find rows nobody asked for.
+        state.apply(.setScope(.names))
         state.resetForClose()
 
         #expect(state.query.isEmpty)
@@ -153,9 +156,15 @@ struct DictionarySearchStateFaultTests {
         #expect(state.outcome.isEmpty)
         #expect(state.isSearching == false)
 
-        // Past the debounce and any scan the Names press left in flight:
-        // nothing repopulates the screen the user just closed.
-        try await Task.sleep(for: DictionarySearchState.searchDebounce * 4)
+        // The in-flight Names landing is attempted after the close and counts
+        // as discarded: with the generation guard gone nothing counts, so
+        // this poll times out instead of the emptiness asserts below passing
+        // vacuously on a sleep that expired before the rogue landing under
+        // parallel load.
+        #expect(
+            await pollUntil { state.discardedLandings == 1 },
+            "the stale Names landing counts as discarded"
+        )
         #expect(state.debouncedQuery.isEmpty)
         #expect(state.outcome.isEmpty)
         #expect(state.isSearching == false)
