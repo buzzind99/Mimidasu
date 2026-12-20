@@ -140,7 +140,7 @@ public actor FileAudioDecoder {
                 }
                 continue
             }
-            let converted = try pullConvertedSamples()
+            let converted = try await pullConvertedSamples()
             // A zero-length source buffer contributes nothing; the next
             // pull either yields audio or reaches the end, where the
             // sourceEnded branch above flushes and terminates.

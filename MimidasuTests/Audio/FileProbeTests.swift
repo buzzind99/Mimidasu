@@ -146,6 +146,38 @@ struct FileProbeTests {
         }
     }
 
+    @Test("concurrent probes of the same tone file all reach the asset route")
+    func concurrentProbesAllReachAssetRoute() async throws {
+        let directory = try fileImportTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("tone.wav")
+        try writeFileImportWAV(url: url, seconds: 0.5, tone: true)
+
+        let outcomes = await withTaskGroup(of: FileProbeOutcome.self) { group in
+            for _ in 0 ..< 4 {
+                group.addTask {
+                    await FileProbe.probe(url: url, securityScoped: false)
+                }
+            }
+            return await group.reduce(into: [FileProbeOutcome]()) { partial, outcome in
+                partial.append(outcome)
+            }
+        }
+
+        #expect(outcomes.count == 4)
+        for outcome in outcomes {
+            guard case let .ready(result, route) = outcome else {
+                #expect(Bool(false), "expected ready, got \(outcome)")
+                continue
+            }
+            #expect(result.sourceExt == "wav")
+            guard case .asset = route else {
+                #expect(Bool(false), "expected the asset route for WAV, got \(route)")
+                continue
+            }
+        }
+    }
+
     @Test("an empty file is refused as empty")
     func emptyFileIsRefused() async throws {
         let directory = try fileImportTempDirectory()

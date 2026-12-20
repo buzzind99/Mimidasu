@@ -34,7 +34,7 @@ extension FileAudioDecoder {
         let opened = try openReader(asset: asset, track: audioTracks[trackIndex])
         let first: FirstBufferPull
         do {
-            first = try pullFirstBuffer(reader: opened.reader, output: opened.output)
+            first = try await pullFirstBuffer(reader: opened.reader, output: opened.output)
         } catch {
             opened.reader.cancelReading()
             throw error
@@ -88,6 +88,15 @@ extension FileAudioDecoder {
     private static func pullFirstBuffer(
         reader: AVAssetReader,
         output: AVAssetReaderTrackOutput
+    ) async throws -> FirstBufferPull {
+        try await FileProbe.withSamplePullPermit {
+            try pullFirstBufferBlocking(reader: reader, output: output)
+        }
+    }
+
+    private static func pullFirstBufferBlocking(
+        reader: AVAssetReader,
+        output: AVAssetReaderTrackOutput
     ) throws -> FirstBufferPull {
         if let first = output.copyNextSampleBuffer() {
             return FirstBufferPull(
@@ -127,10 +136,10 @@ extension FileAudioDecoder {
 
     // MARK: - Source pulls
 
-    func pullConvertedSamples() throws -> [Float] {
+    func pullConvertedSamples() async throws -> [Float] {
         switch route {
         case .asset:
-            guard let buffer = try nextReaderBuffer() else { return [] }
+            guard let buffer = try await nextReaderBuffer() else { return [] }
             do {
                 let extracted = try Self.monoSamples(from: buffer)
                 return try resampledMono(extracted.samples, sourceRate: extracted.sourceRate)
@@ -150,7 +159,7 @@ extension FileAudioDecoder {
         }
     }
 
-    private func nextReaderBuffer() throws -> CMSampleBuffer? {
+    private func nextReaderBuffer() async throws -> CMSampleBuffer? {
         if let pending = pendingSampleBuffer {
             pendingSampleBuffer = nil
             return pending
@@ -158,8 +167,23 @@ extension FileAudioDecoder {
         guard let reader, let output = readerOutput else {
             throw FileDecodeError.readerSetupFailed("reader is not configured")
         }
-        if let buffer = output.copyNextSampleBuffer() {
-            return buffer
+        await FileProbe.samplePullGate.acquire()
+        // The gate wait suspends this actor, so `cancel()` may have run
+        // meanwhile: it nils the properties and ends the stream. Re-check
+        // the captured reader is still the configured one before pulling,
+        // and again after the release wait so a cancelled pull cannot
+        // repopulate the pending samples `cancel()` just cleared.
+        guard self.reader === reader, !sourceEnded else {
+            await FileProbe.samplePullGate.release()
+            throw CancellationError()
+        }
+        let pulled = output.copyNextSampleBuffer()
+        await FileProbe.samplePullGate.release()
+        guard self.reader === reader, !sourceEnded else {
+            throw CancellationError()
+        }
+        if let pulled {
+            return pulled
         }
         let status = reader.status
         if status == .failed || status == .cancelled {

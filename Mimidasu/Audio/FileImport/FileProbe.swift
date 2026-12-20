@@ -109,6 +109,19 @@ public enum FileProbe {
         ]
     }
 
+    /// Process-wide single-flight gate for sample pulls; see
+    /// `SamplePullGate`.
+    static let samplePullGate = SamplePullGate()
+
+    /// Runs one synchronous pull body under the single-flight gate, so
+    /// no two threads ever wait in `copyNextSampleBuffer()` at once.
+    static func withSamplePullPermit<T>(_ body: () throws -> T) async throws -> T {
+        await samplePullGate.acquire()
+        let result = Result { try body() }
+        await samplePullGate.release()
+        return try result.get()
+    }
+
     /// Containers the platform audio stack cannot demux at all, named so
     /// the refusal can say so instead of blaming the codec.
     static let knownUnsupportedExtensions: Set<String> = [
@@ -345,7 +358,7 @@ public enum FileProbe {
 
         switch await chooseAudioTrack(asset: asset, audioTracks: audioTracks) {
         case let .candidates(candidates):
-            guard let audioIndex = legibleTrackIndex(
+            guard let audioIndex = await legibleTrackIndex(
                 asset: asset, audioTracks: audioTracks, candidateIndices: candidates
             ) else {
                 return .decided(.failed(.corruptAfterHeader))
@@ -372,11 +385,12 @@ public enum FileProbe {
     /// First candidate whose legibility pull returns samples, in order.
     private static func legibleTrackIndex(
         asset: AVURLAsset, audioTracks: [AVAssetTrack], candidateIndices: [Int]
-    ) -> Int? {
-        for index in candidateIndices
-            where legibilityPull(asset: asset, track: audioTracks[index])
-        {
-            return index
+    ) async -> Int? {
+        for index in candidateIndices {
+            let isLegible = await legibilityPull(asset: asset, track: audioTracks[index])
+            if isLegible {
+                return index
+            }
         }
         return nil
     }

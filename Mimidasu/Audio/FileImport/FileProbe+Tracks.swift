@@ -2,6 +2,37 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
+/// Single-flight gate for synchronous sample pulls. Concurrent
+/// `copyNextSampleBuffer()` calls can deadlock inside MediaToolbox:
+/// every waiting consumer parks on a semaphore while each reader's
+/// offline mixer parks waiting for demand that never arrives, because
+/// the consumers who would signal it are the ones parked. Running one
+/// pull at a time process-wide removes the overlap; waiters suspend
+/// here instead of blocking a thread.
+actor SamplePullGate {
+
+    private var held = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !held {
+            held = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        guard !waiters.isEmpty else {
+            held = false
+            return
+        }
+        waiters.removeFirst().resume()
+    }
+}
+
 extension FileProbe {
 
     enum TrackChoice {
@@ -69,7 +100,13 @@ extension FileProbe {
     /// copies a single sample buffer, and cancels. A file whose header
     /// parses but whose samples never arrive is corrupt-after-header;
     /// a healthy file proves itself with that first buffer.
-    static func legibilityPull(asset: AVAsset, track: AVAssetTrack) -> Bool {
+    static func legibilityPull(asset: AVAsset, track: AVAssetTrack) async -> Bool {
+        await (try? withSamplePullPermit {
+            legibilityPullBlocking(asset: asset, track: track)
+        }) ?? false
+    }
+
+    private static func legibilityPullBlocking(asset: AVAsset, track: AVAssetTrack) -> Bool {
         let reader: AVAssetReader
         do {
             reader = try AVAssetReader(asset: asset)
