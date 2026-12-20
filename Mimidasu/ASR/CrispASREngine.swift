@@ -152,11 +152,13 @@ final class CrispASREngine: ASREngine, @unchecked Sendable {
     }
 
     /// Whether a session for this model must disable FunASR's encoder graph
-    /// cache. CrispASR 0.8.32 and later cache the encoder graph by exact
-    /// `T_lfr`; replaying an equal-length buffer returns a corrupted decode
-    /// (the second one is garbage). The app's partial window is capped at
-    /// 10 s, so once the cap is reached every partial has the same length —
-    /// this would break Full about 11 s into continuous speech.
+    /// cache. On the runtime this was observed against, replaying an
+    /// equal-length buffer returned a corrupted decode (the second one
+    /// was garbage); the pinned runtime re-allocates the cached graph on
+    /// every call, so re-validate before dropping the opt-out. The app's
+    /// partial window is capped at 10 s, so once the cap is reached every
+    /// partial has the same length — this would break Full about 11 s
+    /// into continuous speech.
     ///
     /// A FunASR backend or a FunASR-named file disables it; the file-name
     /// check also catches a runtime that mislabels the model.

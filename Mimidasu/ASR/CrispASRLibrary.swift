@@ -119,7 +119,8 @@ final class CrispASRLibrary {
     /// signature.
     private typealias FnShutdown = @convention(c) () -> Void
     /// `crispasr_detect_backend_from_gguf`: >0 with the backend name written
-    /// into `out_name`, negative on bad args / unparsable GGUF / missing key.
+    /// into `out_name`; 0 = unknown architecture; negative on bad args /
+    /// unreadable GGUF / missing or non-string key / undersized buffer.
     private typealias FnDetectBackend = @convention(c) (
         UnsafePointer<CChar>?, UnsafeMutablePointer<CChar>?, Int32
     ) -> Int32
@@ -324,7 +325,8 @@ final class CrispASRLibrary {
     }
 
     /// Runs `crispasr_vad_slices` over `pcm`; returns the slice count and the
-    /// malloc'd span pairs (free with `vadFree`), or nil on C failure.
+    /// malloc'd span pairs (free with `vadFree`), or nil when the VAD
+    /// symbols are unbound; a C failure returns a negative count.
     func vadSlices(
         modelPath: String,
         pcm: borrowing Span<Float>,
