@@ -59,8 +59,9 @@ extension ReadingAnnotator {
         // readings belong to 月 and 時 alone (`monthReadings`, `hourReadings`)
         // because every other counter wants the cardinal. Widening the rule
         // would break 四分=よんぷん, 七人=ななにん. 六社 is here rather than in
-        // `rokuException` because 六者 geminates on the same しゃ reading — see
-        // that function's doc.
+        // `rokuException` because 六者 geminates on the same しゃ reading
+        // while 六社 does not — the distinction is lexical, not phonological,
+        // so no kana-level rule separates them.
         "七輪": "しちりん", "六社": "ろくしゃ",
         // The N00 irregularity (さんびゃく/ろっぴゃく/はっぴゃく) is lexical,
         // not phonological — 四百 and 一百 read よんひゃく/いちひゃく though

@@ -21,8 +21,10 @@ import Foundation
 struct TransientRetryLadder: Sendable {
     let retries: Int
     let backoffs: [Duration]
-    /// Treat `.badResponse` as transient. Off for fixed-contract APIs,
-    /// on for nondeterministic LLM output (see the doc comment above).
+    /// Treat `.badResponse` as transient: off for fixed-contract APIs
+    /// (a malformed envelope is deterministic there, so retrying is
+    /// pointless), on for nondeterministic LLM output (a rambling or
+    /// empty reply usually fixes itself on re-ask).
     let retriesBadResponse: Bool
     let sleep: @Sendable (Duration) async throws -> Void
     /// Injectable random source in `0 ..< 1` for jitter (tests pin it);

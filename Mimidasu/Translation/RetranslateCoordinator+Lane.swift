@@ -196,7 +196,7 @@ extension RetranslateCoordinator {
                 retireLaneMarker(sentence.index, epoch: epoch)
                 return
             }
-            // Probe deferral — Apple-kind lanes only (external lanes pass straight through; see doc above).
+            // Probe deferral — Apple-kind lanes only (external lanes pass straight through).
             let laneKind: TranslationEngineKind
             switch await probeGate(for: kind, epoch: epoch, sentence: sentence, plan: plan) {
             case .done:

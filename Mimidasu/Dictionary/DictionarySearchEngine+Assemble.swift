@@ -476,9 +476,9 @@ extension DictionarySearchEngine {
     /// The gloss stage: the trigram index joined back to `senses` for the matched
     /// text, scoped by `rowid`.
     ///
-    /// `MATCH`, not `LIKE`. SQLite's FTS5 documentation is explicit that its
-    /// index cannot optimize a `LIKE` carrying an `ESCAPE` clause, and the old
-    /// query had one — which is why the stage was a 656,706-row full scan.
+    /// `MATCH`, not `LIKE`. The FTS5 index cannot optimize a `LIKE` carrying
+    /// an `ESCAPE` clause, and the old query had one — which is why the stage
+    /// was a 656,706-row full scan.
     ///
     /// The join is not decoration: `content=''` means the index stores no gloss
     /// text, so the matched column has to come from `senses`, and `rowid` decodes
@@ -519,8 +519,8 @@ extension DictionarySearchEngine {
     /// and kana writings are spelled alike stores that text twice, once per
     /// kind, and `COALESCE` matches both. Left alone, the join fans out and the
     /// caller's `out[entSeq] = …` keeps whichever row steps last — the `reb`
-    /// row, contradicting both this doc and `JMDictLookup`, which resolve a
-    /// coincident spelling keb-first. The predicate pins the kind to the same
+    /// row, contradicting the keb-first resolution of a coincident spelling
+    /// here and in `JMDictLookup`. The predicate pins the kind to the same
     /// writing `COALESCE` chose, so the join stays entry-scoped and the whole
     /// primary key is matched rather than a prefix of it.
     static func entriesSQL(count: Int) -> String {

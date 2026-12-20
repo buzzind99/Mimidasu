@@ -4,9 +4,9 @@ import Foundation
 /// and never shipped in the bundle.
 ///
 /// The gloss stage used to answer Latin queries with
-/// `WHERE gloss LIKE '%q%' ESCAPE '\'`, which no index can serve: SQLite's own
-/// documentation states the FTS index is unusable for a `LIKE` carrying an
-/// `ESCAPE` clause, and short of that the predicate is a full walk of all
+/// `WHERE gloss LIKE '%q%' ESCAPE '\'`, which no index can serve: the FTS
+/// index is unusable for a `LIKE` carrying an `ESCAPE` clause, and short of
+/// that the predicate is a full walk of all
 /// 656,706 `senses` rows on every keystroke — measured at 25–69 ms per query,
 /// including ~34 ms for a Names-scope search that returns nothing.
 ///

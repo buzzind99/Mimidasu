@@ -326,7 +326,7 @@ final class DictionarySearchState {
             isSearching = false
             unavailable = false
             fault = nil
-            // The class doc promises the close wipes the filters — a reopened
+            // The class contract promises the close wipes the filters — a reopened
             // window searching Names-only with COMMON greyed is a silent
             // scope the chrome never explains. Set after `debouncedQuery = ""`
             // so the `filters.didSet` re-run takes the empty-query early exit

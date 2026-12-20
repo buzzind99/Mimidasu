@@ -5,7 +5,7 @@ import Foundation
 /// constant defaults while none is bound), one opacity conversion, and
 /// one fallback frame, so the real panels, the dummies, and the settings
 /// card cannot drift on those basics. Screen policy stays per-case and
-/// is documented on each resolver below: the real panels resolve fresh
+/// is stated on each resolver below: the real panels resolve fresh
 /// at show time, while the editor captures its screen at show and
 /// preserves the panel's resting screen mid-edit — the policies are
 /// deliberately not harmonized.

@@ -24,8 +24,8 @@ struct EmptyPaneStagingGate: Equatable {
 ///
 /// Scroll behavior is a thin manual pin. The `ScrollView`-only role-scoped
 /// default anchors (`.initialOffset`, `.sizeChanges`) do not apply to `List`
-/// — `defaultScrollAnchor` is documented as associating the anchor to a
-/// `ScrollView` — so `List` relies entirely on the pin:
+/// — `defaultScrollAnchor` associates its anchor only with a `ScrollView`,
+/// so `List` relies entirely on the pin:
 ///
 /// - Starting at the newest sentence is covered by `reAnchor` on appear and
 ///   on every entries change.
