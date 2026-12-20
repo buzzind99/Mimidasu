@@ -243,7 +243,7 @@ final class TranslationQueue {
             } else {
                 setStatus(
                     .unavailable(
-                        TranslationFailureCopy.describe(error),
+                        TranslationFailureCopy.describe(error, targetLangCode: targetLangCode),
                         TranslationFailureCopy.severity(of: error, engine: engine)
                     )
                 )
@@ -446,8 +446,8 @@ final class TranslationQueue {
         TranslationFailureCopy.describe(error)
     }
 
-    static func describe(_ error: Error) -> String {
-        TranslationFailureCopy.describe(error)
+    static func describe(_ error: Error, targetLangCode: String) -> String {
+        TranslationFailureCopy.describe(error, targetLangCode: targetLangCode)
     }
 }
 

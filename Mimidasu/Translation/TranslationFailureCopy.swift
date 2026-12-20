@@ -31,7 +31,7 @@ enum TranslationFailureCopy {
         }
     }
 
-    static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error, targetLangCode: String) -> String {
         switch error {
         case let engineError as TranslationEngineError:
             return describe(engineError)
@@ -39,7 +39,7 @@ enum TranslationFailureCopy {
             if #available(macOS 26.0, *) {
                 switch translationError {
                 case TranslationError.notInstalled:
-                    return "The ja→en translation pack is not installed. Allow the download "
+                    return "The ja→\(targetLangCode) translation pack is not installed. Allow the download "
                         + "prompt (or install it in System Settings), then reconnect."
                 default:
                     break

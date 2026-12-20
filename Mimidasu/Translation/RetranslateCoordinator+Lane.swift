@@ -168,8 +168,8 @@ extension RetranslateCoordinator {
     /// high-fidelity stamp over the framework's silent fast fallback. The
     /// landing re-plans from the click-time surface, target, and selection;
     /// a same-engine retry is handed to the queue path there. External
-    /// lanes skip the wait — the live session can never be (or turn into) a
-    /// paid provider.
+    /// lanes skip the wait — the probe gates only Apple-session identity,
+    /// which an external lane never duplicates.
     ///
     /// The plan rides the task so every later read — storage, arming,
     /// stamping, seeding — uses the click-time target even if the archive's
@@ -440,7 +440,7 @@ extension RetranslateCoordinator {
             guard !(error is CancellationError) else { return }
             // Stop already cleared all toasts; don't repost after it.
             guard retranslateLaneCanDeliver(epoch: epoch) else { return }
-            postRetranslateFailedToast(error)
+            postRetranslateFailedToast(error, targetLangCode: plan.context.target.code)
         }
     }
 
@@ -456,10 +456,11 @@ extension RetranslateCoordinator {
     }
 
     /// Shares the queue's failure copy so the two surfaces never drift.
-    private func postRetranslateFailedToast(_ error: Error) {
+    private func postRetranslateFailedToast(_ error: Error, targetLangCode: String) {
         toasts?.post(
             key: ToastKey.retranslate, style: .yellowAuto,
-            title: "Re-translate failed", body: TranslationQueue.describe(error)
+            title: "Re-translate failed",
+            body: TranslationQueue.describe(error, targetLangCode: targetLangCode)
         )
     }
 }

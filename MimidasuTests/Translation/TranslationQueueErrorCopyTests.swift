@@ -35,9 +35,10 @@ struct TranslationQueueErrorCopyTests {
     /// Runs the queue against a throwing engine and returns the rendered
     /// `.unavailable` message + severity.
     private func unavailableOutcome(
-        engine: TranslationEngine
+        engine: TranslationEngine, targetLangCode: String = "en"
     ) async -> (message: String, severity: TranslationFailureSeverity)? {
         let queue = TranslationQueue()
+        queue.targetLangCode = targetLangCode
         queue.setHandlers(result: { _, _ in }, status: { _ in })
         queue.enqueue(Sentence(index: 0, startS: 0, endS: 1, lang: "ja", text: "テスト"))
         let worker = Task { await queue.run(with: engine) }
@@ -165,6 +166,22 @@ struct TranslationQueueErrorCopyTests {
 
         #expect(
             outcome?.message == "The ja→en translation pack is not installed. Allow the download "
+                + "prompt (or install it in System Settings), then reconnect."
+        )
+    }
+
+    /// The install guidance names the configured target pair, not a fixed
+    /// ja→en: a session targeting French must not be told to install the
+    /// English pack.
+    @Test("a missing translation pack names the configured target")
+    func notInstalledRendersInstallCopyForConfiguredTarget() async throws {
+        guard #available(macOS 26.0, *) else { try Test.cancel("TranslationError.notInstalled requires macOS 26") }
+        let engine = ThrowingEngine(handler: { throw TranslationError.notInstalled })
+
+        let outcome = await unavailableOutcome(engine: engine, targetLangCode: "fr")
+
+        #expect(
+            outcome?.message == "The ja→fr translation pack is not installed. Allow the download "
                 + "prompt (or install it in System Settings), then reconnect."
         )
     }
