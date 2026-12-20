@@ -4,7 +4,7 @@
 macOS (Apple Silicon, 15.5+). Captures system audio via a Core Audio process
 tap, streams it through a selectable ASR GGUF — **Lite** (SenseVoice-Small),
 **Balanced** (Haas-ja-v1.0, default) or **Full** (FunASR-Nano) — via the
-CrispASR 0.8.51 runtime with FireRedVAD endpointing, and translates
+CrispASR 0.8.61 runtime with FireRedVAD endpointing, and translates
 finalized sentences to a selectable target language (English by default)
 with Apple's on-device Translation framework — or Apple Intelligence where
 installed — or an optional cloud provider (Google Translate, DeepL, or a
@@ -1303,7 +1303,7 @@ built it.
 
 | Component | License | Notes |
 |---|---|---|
-| CrispASR runtime (+ ggml) | MIT | Embedded dylib set (0.8.51); dlopen'd, Metal backend |
+| CrispASR runtime (+ ggml) | MIT | Embedded dylib set (0.8.61); dlopen'd, Metal backend |
 | FireRedVAD (GGUF) | Apache-2.0 | Bundled beside the dylibs, endpointing |
 | SenseVoice-Small GGUF (Q8_0) — Lite | Apache-2.0 | First-launch download, SHA-256 pinned, lightweight choice |
 | Haas-ja-v1.0 GGUF (Q8_0) — Balanced | Apache-2.0 | First-launch download, SHA-256 pinned, default choice |

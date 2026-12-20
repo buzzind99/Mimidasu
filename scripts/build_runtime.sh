@@ -25,7 +25,7 @@ VENDOR_DIR="${REPO_ROOT}/vendor/CrispASR"
 SDK_DIR="${REPO_ROOT}/local/install/crispasr"
 FRAMEWORKS_DIR="${REPO_ROOT}/local/frameworks/crispasr"
 UPSTREAM="https://github.com/CrispStrobe/CrispASR.git"
-CRISPASR_REF="${CRISPASR_REF:-008a771c57fe285e86727c80e155d5376a9ee44b}"
+CRISPASR_REF="${CRISPASR_REF:-1c8cfaab997d4bec962faa0079798219f3af62b8}"
 BUILD_DIR="build"
 
 # The shipped dylibs must load on the app's deployment target; the floor lives
@@ -65,6 +65,19 @@ git submodule update --init --recursive
 # let that backend fall back to its built-in tokenizer.
 perl -0pi -e 's/find_library\(SENTENCEPIECE_LIB sentencepiece\)\nif\(SENTENCEPIECE_LIB\)\n.*?\nendif\(\)\n//s' \
   src/CMakeLists.txt
+# The strip above is a silent no-op if upstream reformats that block; fail
+# loudly here instead of linking Homebrew sentencepiece/abseil into the
+# runtime (no downstream gate inspects load commands for either).
+if grep -q "find_library(SENTENCEPIECE_LIB" src/CMakeLists.txt; then
+  echo "ERROR: sentencepiece strip did not apply to src/CMakeLists.txt" >&2
+  echo "       Upstream may have reformatted the block; update the perl" >&2
+  echo "       pattern in build_runtime.sh before rebuilding." >&2
+  exit 1
+fi
+if grep -q "irodori-tts PUBLIC \${SENTENCEPIECE_LIB}" src/CMakeLists.txt; then
+  echo "ERROR: sentencepiece link survived the strip in src/CMakeLists.txt" >&2
+  exit 1
+fi
 
 # 2. Configure + build
 echo "==> Configuring"
@@ -141,7 +154,7 @@ strip_rpaths() {
 mkdir -p "${FRAMEWORKS_DIR}"
 # Drop the previous build's staged copies first: a --cpu rebuild must not
 # leave a Metal dylib behind for staging to ship. The build tree's own alias
-# copies are re-copied below; staging ships only the named `.0`/unversioned
+# copies are re-copied below; staging ships only the named `.1`/unversioned
 # files. The VAD model is data and stays.
 rm -f "${FRAMEWORKS_DIR}"/*.dylib "${FRAMEWORKS_DIR}/crispasr"
 # The CPU-baseline marker describes the runtime in this directory; drop the

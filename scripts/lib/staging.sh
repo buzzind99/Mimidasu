@@ -40,11 +40,11 @@ jmdict_artifact_tag() {
 staged_crispasr_files() {
   printf '%s\n' \
     libcrispasr.dylib \
-    libggml.0.dylib \
-    libggml-base.0.dylib \
-    libggml-cpu.0.dylib \
-    libggml-metal.0.dylib \
-    libggml-blas.0.dylib \
+    libggml.1.dylib \
+    libggml-base.1.dylib \
+    libggml-cpu.1.dylib \
+    libggml-metal.1.dylib \
+    libggml-blas.1.dylib \
     firered-vad.gguf
 }
 
@@ -644,7 +644,7 @@ require_runtime_artifacts() {
       fi
       if [[ ! -f "${source}" ]]; then
         echo "ERROR: ${shipped} missing from ${crispasr_dir}. Run scripts/build_runtime.sh first." >&2
-        if [[ "${shipped}" == libggml-metal.0.dylib ]]; then
+        if [[ "${shipped}" == libggml-metal.1.dylib ]]; then
           echo "       (--cpu runtime builds don't produce it — package with the default Metal build)" >&2
         fi
         ok=0
@@ -928,7 +928,7 @@ stage_runtime() {
   # subdirectory of Contents/Frameworks — found at release time via the app's
   # `@executable_path/../Frameworks/crispasr` rpath (project.yml). Ship only
   # what the load commands name: the app dlopens `libcrispasr.dylib` and the
-  # set loads the `.0` ggml names — the dev prefix additionally carries
+  # set loads the `.1` ggml names — the dev prefix additionally carries
   # versioned alias copies and an unused `libwhisper.dylib`/CLI that would
   # double the bundle for no benefit.
   local crispasr_dir="${fwdir}/crispasr"
@@ -944,7 +944,7 @@ stage_runtime() {
     fi
     if [[ ! -f "${source}" ]]; then
       echo "ERROR: ${shipped} missing from local/frameworks/crispasr. Run scripts/build_runtime.sh first." >&2
-      if [[ "${shipped}" == libggml-metal.0.dylib ]]; then
+      if [[ "${shipped}" == libggml-metal.1.dylib ]]; then
         echo "       (--cpu runtime builds don't produce it — package with the default Metal build)" >&2
       fi
       exit 1

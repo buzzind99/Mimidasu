@@ -36,6 +36,7 @@ typedef struct whisper_full_params whisper_full_params;
 
 struct crispasr_align_result;
 typedef struct crispasr_align_result crispasr_align_result;
+typedef struct crispasr_ultra_align_result crispasr_ultra_align_result;
 struct crispasr_diarize_opts_abi;
 typedef struct crispasr_diarize_opts_abi crispasr_diarize_opts_abi;
 struct crispasr_diarize_seg_abi;
@@ -213,6 +214,9 @@ CRISPASR_SESSION_API int crispasr_stream_feed(crispasr_stream* s, const float* p
 CRISPASR_SESSION_API int crispasr_stream_get_text(crispasr_stream* s, char* out_text, int out_cap, double* out_t0_s,
                                                   double* out_t1_s, int64_t* out_counter);
 CRISPASR_SESSION_API int crispasr_stream_flush(crispasr_stream* s);
+// Utterance streams (kind 4): bytes at the start of the get_text output that are committed and will
+// not change; the rest is the current partial. -1 when the stream does not track it.
+CRISPASR_SESSION_API int64_t crispasr_stream_get_committed_bytes(crispasr_stream* s);
 CRISPASR_SESSION_API void crispasr_stream_set_live_decode(crispasr_stream* s, int enabled);
 CRISPASR_SESSION_API parakeet_context* crispasr_parakeet_init(const char* model_path, int n_threads, int use_flash);
 CRISPASR_SESSION_API void crispasr_parakeet_free(parakeet_context* ctx);
@@ -233,13 +237,20 @@ CRISPASR_SESSION_API void crispasr_parakeet_result_free(parakeet_result* r);
 // "metal"). Call before any crispasr_session_open*. NULL or "" = auto.
 CRISPASR_SESSION_API void crispasr_set_gpu_backend(const char* name);
 
+// Returns the backend-name byte count (0 for an unknown architecture), or
+// -1 for invalid arguments, -2 for an unreadable GGUF, -3 for a missing
+// general.architecture key, -4 for a non-string architecture value, or -5
+// if out_cap cannot hold the complete backend name plus its terminating NUL.
+// A short buffer never returns a truncated name.
+// After argument validation, failures leave the output string empty.
 CRISPASR_SESSION_API int crispasr_detect_backend_from_gguf(const char* path, char* out_name, int out_cap);
 // #433: EVERY backend that can open this file, newline-separated, primary
 // first. detect_backend() above is 1:1, which is not always the whole truth —
 // a voxcpm2 GGUF opens both as `voxcpm2-tts` and as `voxcpm2-vae` (the same
 // loader with vae_only=true; there is no separate VAE model). Returns bytes
-// written, or -5 if `out_cap` is too small — never a truncated list, because a
-// silently cut list would name fewer backends than exist.
+// written, the same errors as detect_backend(), or -5 if `out_cap` is too
+// small — never a truncated list, because a silently cut list would name fewer
+// backends than exist.
 CRISPASR_SESSION_API int crispasr_detect_backends_from_gguf(const char* path, char* out, int out_cap);
 CRISPASR_SESSION_API crispasr_session* crispasr_session_open_explicit(const char* model_path, const char* backend_name,
                                                                       int n_threads);
@@ -255,8 +266,8 @@ CRISPASR_SESSION_API int crispasr_session_available_backends(char* out_csv, int 
 // returns the code length in bytes, or -1 on bad args. Distinct from the
 // text-LID pass crispasr_text_detect_language.
 CRISPASR_SESSION_API int crispasr_session_detected_language(crispasr_session* s, char* out_buf, int out_cap);
-// CTC vocabulary access (Omni CTC backend). crispasr_session_n_vocab returns
-// the number of SentencePiece pieces in the loaded model (0 for backends that
+// CTC vocabulary access. crispasr_session_n_vocab returns
+// the number of CTC vocabulary pieces in the loaded model (0 for backends that
 // don't expose a CTC vocab); crispasr_session_token_text maps a token id in
 // [0, n_vocab) to its raw piece (U+2581 word-boundary marker intact), or ""
 // when out of range or unsupported. Pairs with crispasr_session_result_logits
@@ -331,6 +342,8 @@ CRISPASR_SESSION_API int crispasr_detect_language_pcm(const float* samples, int3
                                                       const char* model_path, int32_t n_threads, int32_t use_gpu,
                                                       int32_t gpu_device, int32_t flash_attn, char* out_lang_buf,
                                                       int32_t out_lang_cap, float* out_confidence);
+// Denoise 16 kHz mono float PCM into caller-owned 16 kHz output of the same length.
+// Resampling to RNNoise's internal 48 kHz rate and back is handled internally.
 CRISPASR_SESSION_API int crispasr_enhance_audio_rnnoise(const float* in_pcm, int32_t n_samples, float* out_pcm,
                                                         int32_t out_cap);
 CRISPASR_SESSION_API int crispasr_text_detect_language(const char* text, const char* model_path, int32_t n_threads,
@@ -351,6 +364,19 @@ CRISPASR_SESSION_API const char* crispasr_align_result_character_text(crispasr_a
 CRISPASR_SESSION_API int64_t crispasr_align_result_character_t0(crispasr_align_result* r, int word, int i);
 CRISPASR_SESSION_API int64_t crispasr_align_result_character_t1(crispasr_align_result* r, int word, int i);
 CRISPASR_SESSION_API void crispasr_align_result_free(crispasr_align_result* r);
+// Experimental Ultra alignment with a separately converted local-head GGUF.
+// Audio is mono 16 kHz, limited to 120 seconds; times are milliseconds.
+// A null result means invalid input, load failure or alignment failure.
+CRISPASR_SESSION_API crispasr_ultra_align_result* crispasr_align_words_ultra_abi(const char* aligner_model,
+                                                                                 const char* head_model,
+                                                                                 const char* transcript,
+                                                                                 const float* samples,
+                                                                                 int32_t n_samples, int32_t n_threads);
+CRISPASR_SESSION_API int crispasr_ultra_align_result_n_words(const crispasr_ultra_align_result* r);
+CRISPASR_SESSION_API const char* crispasr_ultra_align_result_word_text(const crispasr_ultra_align_result* r, int i);
+CRISPASR_SESSION_API double crispasr_ultra_align_result_word_start_ms(const crispasr_ultra_align_result* r, int i);
+CRISPASR_SESSION_API double crispasr_ultra_align_result_word_end_ms(const crispasr_ultra_align_result* r, int i);
+CRISPASR_SESSION_API void crispasr_ultra_align_result_free(crispasr_ultra_align_result* r);
 CRISPASR_SESSION_API int crispasr_cache_ensure_file_abi(const char* filename, const char* url, int32_t quiet,
                                                         const char* cache_dir_override, char* out_buf, int32_t out_cap);
 CRISPASR_SESSION_API int crispasr_cache_dir_abi(const char* cache_dir_override, char* out_buf, int32_t out_cap);
@@ -431,9 +457,10 @@ CRISPASR_SESSION_API void crispasr_free_aligner_cache(void);
 CRISPASR_SESSION_API float crispasr_session_result_segment_no_speech_prob(crispasr_session_result* r, int i_seg);
 // Per-frame CTC logits (opted in via crispasr_session_set_return_logits) for
 // backends that produce a dense CTC grid (Omni CTC, wav2vec2/hubert/data2vec,
-// canary-ctc). Frame-major: logits[t * n_logit_vocab + v]. Raw pre-softmax for
-// Omni & wav2vec2; log-probabilities for canary-ctc. _logits returns NULL when
-// none captured.
+// canary-ctc, FireRed-ASR). Frame-major: logits[t * n_logit_vocab + v]. Raw
+// pre-softmax for Omni, wav2vec2 and FireRed-ASR; log-probabilities for
+// canary-ctc. FireRed-ASR scores come from its auxiliary encoder head.
+// _logits returns NULL when no grid was captured.
 CRISPASR_SESSION_API int crispasr_session_result_n_logit_frames(crispasr_session_result* r);
 CRISPASR_SESSION_API int crispasr_session_result_n_logit_vocab(crispasr_session_result* r);
 CRISPASR_SESSION_API const float* crispasr_session_result_logits(crispasr_session_result* r);
@@ -739,8 +766,13 @@ CRISPASR_SESSION_API char* crispasr_session_translate_text(crispasr_session* s, 
                                                            const char* tgt_lang, int max_tokens);
 CRISPASR_SESSION_API void crispasr_session_translate_text_free(char* text);
 // Streaming implementation: 0 unavailable, 1 rolling windows, 2 persistent
-// model caches, 3 text-prefix streaming. Model session must outlive its stream;
-// only one active stream/inference call per model session is supported.
+// model caches, 3 text-prefix streaming, 4 utterance stream (any other ASR
+// backend: an energy VAD splits the audio into utterances, the open one is
+// re-transcribed every step_ms as a partial and committed on a pause; utterances
+// over max(length_ms, 20 s) are committed at a word boundary 2 s before their
+// end; get_text returns the committed transcript plus the current partial, whose
+// last words may still change). Model session must outlive its stream; only one
+// active stream/inference call per model session is supported.
 CRISPASR_SESSION_API int crispasr_session_stream_kind(crispasr_session* s);
 CRISPASR_SESSION_API crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int n_threads, int step_ms,
                                                                    int length_ms, int keep_ms, const char* language,
@@ -797,6 +829,12 @@ CRISPASR_SESSION_API int crispasr_kokoro_resolve_fallback_voice_abi(const char*,
 CRISPASR_SESSION_API int crispasr_session_kokoro_clear_phoneme_cache(crispasr_session*);
 CRISPASR_SESSION_API int crispasr_session_set_source_language(crispasr_session* s, const char* lang);
 CRISPASR_SESSION_API int crispasr_session_set_target_language(crispasr_session* s, const char* lang);
+// Sticky transcript mode. Cohere Transcribe 2: "verbatim" (default) or "clean" (drops fillers and
+// repetitions). "" or NULL restores the default; -2 = unknown mode; other backends ignore it.
+CRISPASR_SESSION_API int crispasr_session_set_transcript_mode(crispasr_session* s, const char* mode);
+// Word timestamps on (default) or off. Cohere Transcribe 2 skips its timestamp heads and alignment when
+// off (segments then have no words); other backends ignore it.
+CRISPASR_SESSION_API int crispasr_session_set_word_timestamps(crispasr_session* s, int enabled);
 // #329 — the language a voice-cloning REFERENCE clip is spoken in (ISO-ish;
 // "" or NULL clears). Cross-lingual TTS backends (cosyvoice3) compare it to the
 // requested output language and, when they differ, drop the reference
@@ -840,7 +878,7 @@ CRISPASR_SESSION_API int crispasr_session_set_best_of(crispasr_session* s, int n
 CRISPASR_SESSION_API int crispasr_session_set_max_new_tokens(crispasr_session* s, int n);
 // Auto-chunking controls for long audio (issue #574).
 // enabled: 1 = enable, 0 = disable, < 0 = reset to default / env var.
-// chunk_seconds: > 0 sets chunk window in seconds; <= 0 resets to default (30 s).
+// chunk_seconds: > 0 sets chunk window in seconds; <= 0 resets to default (30 s; voxtral 120 s).
 CRISPASR_SESSION_API int crispasr_session_set_autochunk(crispasr_session* s, int enabled, int chunk_seconds);
 // Piece-proportional token budget for chunked audio (issue #574).
 // rate > 0: each piece gets max(minimum, round(rate * piece_duration_seconds)).
