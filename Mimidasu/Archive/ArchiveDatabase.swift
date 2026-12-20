@@ -360,9 +360,10 @@ final class ArchiveDatabase: Sendable {
     FROM sessions s
     """
 
-    /// Drains a summary cursor. `ended_at`-derived duration: a finalized row
-    /// carries `duration_ms` (pause-excluded); a swept one may instead carry
-    /// only the last sentence's end.
+    /// Drains a summary cursor. Duration comes from `duration_ms` alone:
+    /// a finalized row carries the pause-excluded value; a swept row
+    /// carries the last sentence's end stored there by the sweep, or NULL
+    /// when it has no sentences.
     private static func summaries(
         _ statement: SQLiteDatabase.Statement
     ) throws -> [ArchivedSessionSummary] {
@@ -500,12 +501,6 @@ extension ArchiveDatabase {
     }
 
     /// Two batched passes (membership rows, per-language translation counts)
-    /// composed in Swift. The list path reads both tables once for the whole
-    /// request; a single-session read (`sessionID` non-nil) filters each
-    /// query by id, so a summary refresh — which runs once per landed
-    /// translation — stays proportional to the one session it reports. A
-    /// per-id variant for lists would instead grow the prepared-statement
-    /// cache with every distinct id set.
     /// Drains an `(id, lang)` cursor — the two batched language passes'
     /// shared loop: rows with a missing id or an empty lang are skipped.
     /// The statement stays positioned on the current row inside `onRow`, so
@@ -521,6 +516,13 @@ extension ArchiveDatabase {
         }
     }
 
+    /// Two batched passes (membership rows, per-language translation counts)
+    /// composed in Swift. The list path reads both tables once for the whole
+    /// request; a single-session read (`sessionID` non-nil) filters each
+    /// query by id, so a summary refresh — which runs once per landed
+    /// translation — stays proportional to the one session it reports. A
+    /// per-id variant for lists would instead grow the prepared-statement
+    /// cache with every distinct id set.
     private static func languageCounts(
         db: SQLiteDatabase, targets: [Int64: String?], sessionID: Int64?
     ) throws -> [Int64: [ArchiveLanguageCount]] {

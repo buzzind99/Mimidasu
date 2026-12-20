@@ -209,8 +209,8 @@ final class ArchiveTranslationJob {
     @ObservationIgnored private var episodeID = 0
     @ObservationIgnored private var probeStamps: [Int: Int] = [:]
 
-    /// Set when a quota outcome or a failed probe stops refills for the
-    /// rest of the run; airborne work still drains and lands.
+    /// Set when a quota outcome lands or a probe ends terminally
+    /// rate-limited; airborne work still drains and lands.
     @ObservationIgnored private var quotaStopped = false
     /// Mirrors the open-episode pause into published progress.
     @ObservationIgnored private var pausedForRateLimit = false
