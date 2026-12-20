@@ -13,7 +13,8 @@ import Foundation
 /// This is a **derived** artifact, not a new input. The bundled `.zst` is
 /// unchanged; the index is built into the decompressed copy
 /// (`DictionaryStore.prepareArtifact`) and lives only in Application Support, so
-/// the bundle costs nothing. Nothing here runs on a database the app did not
+/// the bundle costs nothing (in release; debug checkouts prepare under
+/// `build/prepared/dictionaries` instead). Nothing here runs on a database the app did not
 /// just prepare.
 enum JMDictFTSIndex {
     /// The virtual table's name. `sqlite_master` is probed for it both to build
@@ -158,7 +159,7 @@ enum JMDictFTSIndex {
     ///
     /// Called inside `DictionaryStore.prepareArtifact`'s staging window, on the
     /// temporary copy, before the smoke check and before the promote into
-    /// Application Support. A failure here throws, the `defer` discards the
+    /// the prepared destination. A failure here throws, the `defer` discards the
     /// staging directory, and the next launch retries from scratch — so a
     /// half-built index is never promotable.
     ///
@@ -384,8 +385,9 @@ enum JMDictFTSIndex {
     /// Inside a double-quoted phrase every metacharacter is already literal —
     /// `%`, `_`, `*`, `?`, `(`, `)`, `:` and the keyword words (`NEAR`, `AND`,
     /// `OR`, `NOT`) carry no meaning — so the only character needing care is
-    /// the quote itself, which FTS5 escapes by doubling. That is what replaces
-    /// `likeEscaped`, and it is verified rather than assumed: a query of `100%`
+    /// the quote itself, which FTS5 escapes by doubling. That is what the
+    /// old LIKE escaping did by hand, and it is verified rather than
+    /// assumed: a query of `100%`
     /// or `a_b` matches literally, and neither opens a pattern.
     ///
     /// Anything shorter than three characters produces a phrase the trigram

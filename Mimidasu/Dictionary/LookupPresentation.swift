@@ -26,8 +26,8 @@ struct LookupPresentation: Equatable, Sendable, Identifiable {
     /// The paged entry index into the display result's entries.
     var entryIndex: Int
 
-    /// Presentation identity: content-derived — entry paging does not change
-    /// it, a new content does.
+    /// Presentation identity: derived from the matched surface — entry
+    /// paging does not change it.
     var id: String {
         switch content {
         case let .found(result, _, _): result.matched

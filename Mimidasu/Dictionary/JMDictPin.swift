@@ -68,7 +68,9 @@ enum JMDictPin {
     /// (~18 KB compressed) it costs the shipped bundle nothing. The gloss
     /// FTS index is the opposite: tens of megabytes for what it indexes, so
     /// it stays out of the artifact and is derived at first launch into
-    /// Application Support. A debug checkout that resolved a database with
+    /// the prepared destination (Application Support in release,
+    /// `build/prepared/dictionaries` in debug). A debug checkout that
+    /// resolved a database with
     /// neither would run every Latin gloss search against no index and no
     /// `LIKE` fallback, and fail silently. `scripts/build_dictionary.sh`
     /// emits this file — the ingestion output plus the same DDL

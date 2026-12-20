@@ -142,8 +142,9 @@ final class DictionaryStore: Sendable {
     }
 
     /// The prepared dictionary, or nil when it still needs preparing.
-    /// Resolution order: `MIMIDASU_DICT` env override (debug), the Application
-    /// Support location, the dev-checkout `models/ipadic.dic` (debug —
+    /// Resolution order: `MIMIDASU_DICT` env override (debug), the prepared
+    /// destination (`build/prepared/dictionaries` in debug, Application
+    /// Support in release), the dev-checkout `models/ipadic.dic` (debug —
     /// `models/` is gitignored). An existing dictionary always wins so
     /// prepare() never re-prepares.
     static func resolve() -> URL? {
