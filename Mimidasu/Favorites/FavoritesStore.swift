@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+import OSLog
+
+private let favoritesLog = Logger(subsystem: "mimidasu.app", category: "favorites")
 
 /// The user's starred words, and the render-path answer to "is this segment a
 /// favorite?".
@@ -66,7 +69,7 @@ final class FavoritesStore {
         do {
             try database.deleteEmptyHeadwords()
         } catch {
-            print("favorites: ghost-row sweep skipped: \(error)")
+            favoritesLog.error("favorites: ghost-row sweep skipped: \(error, privacy: .public)")
         }
         do {
             let loaded = try database.all().filter { word in !word.headword.isEmpty }
@@ -76,7 +79,7 @@ final class FavoritesStore {
                 availability: .available
             )
         } catch {
-            print("favorites: load failed, degrading: \(error)")
+            favoritesLog.error("favorites: load failed, degrading: \(error, privacy: .public)")
             database.degrade()
             snapshot = .unavailable
         }

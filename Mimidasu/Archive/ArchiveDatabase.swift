@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let archiveLog = Logger(subsystem: "mimidasu.app", category: "archive")
 
 /// One SQLite file holding the session archive: one row per session, its
 /// finalized sentences, and its translations.
@@ -103,7 +106,9 @@ final class ArchiveDatabase: Sendable {
             try Self.addMissingProvenanceColumns(db)
             state = Mutex(.open(db))
         } catch {
-            print("archive: database unavailable at \(location.path): \(error)")
+            archiveLog.error(
+                "archive: database unavailable at \(location.path, privacy: .public): \(error, privacy: .public)"
+            )
             state = Mutex(.degraded)
         }
     }
@@ -449,7 +454,7 @@ final class ArchiveDatabase: Sendable {
             do {
                 return try .success(body(db))
             } catch {
-                print("archive: database error: \(error)")
+                archiveLog.error("archive: database error: \(error, privacy: .public)")
                 return .failure(.degraded)
             }
         }

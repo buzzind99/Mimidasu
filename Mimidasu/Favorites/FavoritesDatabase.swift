@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let favoritesLog = Logger(subsystem: "mimidasu.app", category: "favorites")
 
 /// One SQLite file holding the user's starred words.
 ///
@@ -62,7 +65,9 @@ final class FavoritesDatabase: Sendable {
             do {
                 try Self.healRomaji(db)
             } catch {
-                print("favorites: romaji heal failed, search may use stale spellings: \(error)")
+                favoritesLog.error(
+                    "favorites: romaji heal failed, search may use stale spellings: \(error, privacy: .public)"
+                )
                 // A failed COMMIT (or heal body) whose rollback also failed
                 // can leave the handle inside the heal transaction; attempt a
                 // cleanup ROLLBACK so the opened handle starts clean if that
@@ -72,7 +77,9 @@ final class FavoritesDatabase: Sendable {
             }
             state = Mutex(.open(db))
         } catch {
-            print("favorites: database unavailable at \(location.path): \(error)")
+            favoritesLog.error(
+                "favorites: database unavailable at \(location.path, privacy: .public): \(error, privacy: .public)"
+            )
             state = Mutex(.degraded)
         }
     }
@@ -178,7 +185,7 @@ final class FavoritesDatabase: Sendable {
             do {
                 return try .success(body(db))
             } catch {
-                print("favorites: database error: \(error)")
+                favoritesLog.error("favorites: database error: \(error, privacy: .public)")
                 return .failure(.degraded)
             }
         }

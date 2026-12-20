@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let dictionaryLog = Logger(subsystem: "mimidasu.app", category: "dictionary")
 
 /// Full-dictionary search over the prepared JMDict SQLite database — the
 /// ladder that answers one typed query, whatever script it arrived in.
@@ -241,7 +244,9 @@ extension DictionarySearchEngine {
         #if DEBUG
             let started = ContinuousClock.now
             let value = try body()
-            print("[dictionary-search] \(label): \(ContinuousClock.now - started)")
+            dictionaryLog.debug(
+                "[dictionary-search] \(label, privacy: .public): \(ContinuousClock.now - started, privacy: .public)"
+            )
             return value
         #else
             return try body()

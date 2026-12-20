@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import Synchronization
+
+private let dictionaryLog = Logger(subsystem: "mimidasu.app", category: "dictionary")
 
 /// Manages the local dictionary files the annotation and lookup layers read.
 /// Both artifacts ship compressed in the app bundle and are decompressed once
@@ -433,7 +436,7 @@ final class DictionaryStore: Sendable {
             return nil
         }
         guard !hostCanBuildIndex else {
-            print(
+            dictionaryLog.warning(
                 "[dictionary-store] gloss index re-probe failed after a verified prepare; not recording host degradation"
             )
             return nil
@@ -539,7 +542,9 @@ final class DictionaryStore: Sendable {
         guard glossIndexAvailable else {
             // The derived index is not part of the install: the database still
             // answers lookups and furigana, and only the gloss stage is gone.
-            print("[dictionary-store] gloss index unavailable: \(Self.indexUnavailableReason)")
+            dictionaryLog.error(
+                "[dictionary-store] gloss index unavailable: \(Self.indexUnavailableReason, privacy: .public)"
+            )
             return false
         }
         do {

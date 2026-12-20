@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 // The dictionary surface of `AppModel`: the tap-lookup façade over
 // `TapLookupSession`, the artifact preparation that gates a session start, and
@@ -12,6 +13,8 @@ import Foundation
 // **Seam rule:** a feature file that outgrows 600 **code** lines splits at the
 // next feature boundary — never mid-feature, never because it grew more
 // documentation.
+
+private let dictionaryLog = Logger(subsystem: "mimidasu.app", category: "dictionary")
 
 extension AppModel {
 
@@ -168,7 +171,9 @@ extension AppModel {
                         self?.publishDictionarySearchAdvisory(reason: reason)
                     }
                 } catch {
-                    print("\(artifact.log): \(error.localizedDescription)")
+                    dictionaryLog.error(
+                        "\(artifact.log, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
                 }
             }
         }
