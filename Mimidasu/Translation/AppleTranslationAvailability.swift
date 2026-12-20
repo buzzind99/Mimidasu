@@ -5,8 +5,9 @@ import Translation
 /// Translation framework for every language this OS supports, drops the
 /// fixed `ja` source, normalizes regional variants, keeps only entries with
 /// metadata, and orders the picker alphabetically by localized display name.
-/// The OS-dependent set is the app's only source of truth — no
-/// static language list ships in the picker.
+/// The picker is the intersection of the OS-supported set and the static
+/// metadata table (`TargetLanguage.known`): OS codes with no metadata
+/// entry are dropped, so no OS-only language list reaches the picker.
 @MainActor
 @Observable
 final class AppleTranslationAvailability {

@@ -277,7 +277,8 @@ final class TranslationSettings {
         hasKey(for: provider) && testResult(for: provider) == .success
     }
 
-    /// Last-4 hint shown after saving ("•••• ab12"). Nil when unconfigured.
+    /// Last-4 hint shown after saving ("•••• ab12"). Nil until a key is
+    /// saved; nil again on removal.
     func keyHint(for provider: TranslationProvider) -> String? {
         keyHints[provider]
     }
