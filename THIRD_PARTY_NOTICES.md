@@ -38,6 +38,12 @@
 - Source: https://crates.io/crates/ruzstd
 - License: MIT
 
+## Rust crates in the tokenizer dylib (csv-core / serde / serde_json)
+- Source: https://crates.io/crates/csv-core
+- Source: https://crates.io/crates/serde
+- Source: https://crates.io/crates/serde_json
+- License: MIT OR Apache-2.0 (dual-licensed; terms usable at our option)
+
 ## IPADIC (Japanese dictionary data, compiled model)
 - Source: mecab-ipadic 2.7.0-20070801 (© NAIST), compiled by LegalOn
   Technologies into the `ipadic-mecab-2_7_0` model (connection ids
