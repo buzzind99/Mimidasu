@@ -81,22 +81,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// on panels that outlive the main window, so the wiring cannot live
     /// in a scene's SwiftUI content.
     func observeOverlayVisibility() {
-        hudVisibilityTask = Task { [hud] in
+        // Only this delegate's own model may drive the panels onto the
+        // screen. Test instances post the same notifications; their
+        // visibility toggles must stay observable state, not real windows.
+        let ownModel = model
+        hudVisibilityTask = Task { [hud, ownModel] in
             for await notification in NotificationCenter.default.notifications(
                 named: .mimidasuHUDVisibilityDidChange
             ) {
-                guard let model = notification.object as? AppModel else { continue }
+                guard let model = notification.object as? AppModel, model === ownModel
+                else { continue }
                 if model.hudVisible {
                     hud.bind(model: model, live: model.live)
                 }
                 hud.setVisible(model.hudVisible)
             }
         }
-        overlayVisibilityTask = Task { [translationOverlay] in
+        overlayVisibilityTask = Task { [translationOverlay, ownModel] in
             for await notification in NotificationCenter.default.notifications(
                 named: .mimidasuTranslationOverlayVisibilityDidChange
             ) {
-                guard let model = notification.object as? AppModel else { continue }
+                guard let model = notification.object as? AppModel, model === ownModel
+                else { continue }
                 if model.translationOverlayVisible {
                     translationOverlay.bind(model: model)
                 }
