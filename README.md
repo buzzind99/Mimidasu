@@ -39,7 +39,7 @@ a verb, because every definition popup is a little *mimidasu*.
   one of three on-device speech models (Lite, Balanced or Full), with the
   translation right under the Japanese
 - **Pick your translation language** — English by default, with more
-  targets available in Settings — the on-device list is whatever your
+  targets available in Settings — the on-device list is drawn from whatever your
   macOS offers (Chinese, Korean, Spanish, French, …) — on-device via
   Apple's Translation framework, with Apple Intelligence high fidelity
   where available, or through an optional cloud provider (Google, DeepL,
@@ -56,6 +56,8 @@ a verb, because every definition popup is a little *mimidasu*.
   highlights 見た and 見ます), keep an eye out for your favorite words while listening!
 - **Pause and resume** — suspend a live session without ending it, then pick
   up where you left off
+- **Transcribe a file instead** — drop in an audio or video file and it
+  becomes an archived, translated session, just like a live capture
 - **Keep and revisit** — a stopped session with transcribed sentences stays
   in an on-device archive (the newest 10 in Recent, plus a Saved tier);
   reopen, rename, export, or re-translate a whole session into another
