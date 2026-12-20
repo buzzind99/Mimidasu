@@ -28,7 +28,7 @@ struct RetranslateHarness {
     ) async -> Task<Void, Never> {
         let worker = Task { await model.translationQueue.run(with: engine) }
         #expect(
-            await pollUntil(timeout: 5) { model.translationQueue.hasWorker },
+            await pollUntil(timeout: resultTimeout) { model.translationQueue.hasWorker },
             "the queue worker must be attached"
         )
         return worker

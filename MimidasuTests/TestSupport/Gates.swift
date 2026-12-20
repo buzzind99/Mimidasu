@@ -88,6 +88,19 @@ final class CountingGate: @unchecked Sendable {
         waiter?.resume()
     }
 
+    /// Permits released but not yet consumed. Staging observable: zero
+    /// means the next flight will park until the test releases it.
+    var bankedPermits: Int {
+        state.withLock { current in current.permits }
+    }
+
+    /// Staging seam: forget banked permits so the next flights park on
+    /// the gate until the test releases them, instead of completing at
+    /// once on a permit an earlier phase's releases banked.
+    func discardBankedPermits() {
+        state.withLock { current in current.permits = 0 }
+    }
+
     func acquire() async {
         await withCheckedContinuation { continuation in
             let immediate = state.withLock { current -> CheckedContinuation<Void, Never>? in

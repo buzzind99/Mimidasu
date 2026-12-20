@@ -8,8 +8,8 @@ enum TimerPump {
     /// Pumps for `seconds` total. For absence-of-activity assertions, which
     /// have no observable success state.
     static func pumpTimers(seconds: TimeInterval) async {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
+        let deadline = ContinuousClock.now + Duration.seconds(seconds)
+        while ContinuousClock.now < deadline {
             pumpRunLoop(seconds: 0.05)
             try? await Task.sleep(for: .milliseconds(5))
         }
@@ -19,7 +19,7 @@ enum TimerPump {
     /// expires, so an assertion never hinges on a fixed delay outrunning
     /// timer-fire scheduling under load. Returns false on timeout.
     static func pumpTimers(
-        timeout: TimeInterval = 2,
+        timeout: TimeInterval = 5,
         until condition: @autoclosure @MainActor () -> Bool
     ) async -> Bool {
         await pollCore(

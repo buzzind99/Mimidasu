@@ -51,17 +51,48 @@ enum InstalledJMDict {
         guard FileManager.default.fileExists(atPath: dev.path)
             || FileManager.default.fileExists(atPath: raw.path)
         else { return nil }
+        // Stage beside the destination under a per-process name, then
+        // replace atomically: parallel test clones installing at the
+        // same moment must never observe a half-copied or missing file
+        // at the shared destination.
+        let staging = destination
+            .deletingLastPathComponent()
+            .appendingPathComponent(
+                "\(destination.lastPathComponent).install-\(ProcessInfo.processInfo.processIdentifier)"
+            )
         do {
-            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: staging)
             try FileManager.default.copyItem(
                 at: FileManager.default.fileExists(atPath: dev.path) ? dev : raw,
-                to: destination
+                to: staging
             )
-            if !PreparedJMDict.isAdoptable(at: destination) {
-                try JMDictFTSIndex.build(at: destination)
+            if !PreparedJMDict.isAdoptable(at: staging) {
+                try JMDictFTSIndex.build(at: staging)
+            }
+            guard PreparedJMDict.isAdoptable(at: staging) else {
+                try? FileManager.default.removeItem(at: staging)
+                return nil
+            }
+            if FileManager.default.fileExists(atPath: destination.path) {
+                _ = try FileManager.default.replaceItemAt(
+                    destination, withItemAt: staging, backupItemName: nil, options: []
+                )
+            } else {
+                do {
+                    try FileManager.default.moveItem(at: staging, to: destination)
+                } catch {
+                    // A racing clone installed between the existence check
+                    // and the move; fall back to the atomic replace so this
+                    // clone adopts the shared destination instead of
+                    // disabling its live suites.
+                    _ = try FileManager.default.replaceItemAt(
+                        destination, withItemAt: staging, backupItemName: nil, options: []
+                    )
+                }
             }
             guard PreparedJMDict.isAdoptable(at: destination) else { return nil }
         } catch {
+            try? FileManager.default.removeItem(at: staging)
             return nil
         }
         return destination

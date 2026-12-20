@@ -33,6 +33,34 @@ final class ObservedValuesRecorder<Value: Equatable> {
         values.append(read())
         arm()
     }
+
+    /// Quiescence drain for absence assertions: waits until the recorded
+    /// count is stable across two consecutive slices (no new emission
+    /// landed), so a spurious emission delayed by load is caught instead
+    /// of slipping past a fixed window. Two slices keep the minimum dwell
+    /// at the 100ms + 20 yields the fixed flush this replaces guaranteed,
+    /// while streaming emissions keep resetting the count. Bounded: after
+    /// the cap the absence assertion proceeds and reports whatever was
+    /// recorded.
+    func settle(bound: Duration = .seconds(2)) async {
+        let deadline = ContinuousClock.now + bound
+        var stableSlices = 0
+        while ContinuousClock.now < deadline {
+            let seen = values.count
+            try? await Task.sleep(for: .milliseconds(50))
+            for _ in 0 ..< 10 {
+                await Task.yield()
+            }
+            if values.count == seen {
+                stableSlices += 1
+                if stableSlices >= 2 {
+                    return
+                }
+            } else {
+                stableSlices = 0
+            }
+        }
+    }
 }
 
 /// Bounded main-actor drain for absence assertions: gives the recorder's

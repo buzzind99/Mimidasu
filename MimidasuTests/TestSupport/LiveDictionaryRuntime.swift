@@ -30,8 +30,13 @@ enum LiveDictionaryRuntime {
         )
         guard FileManager.default.fileExists(atPath: model.path) else { return nil }
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mimidasu-dictengine-live.ipadic.dic")
-        guard ffi.prepare(model.path, destination.path) == 0 else { return nil }
+            .appendingPathComponent("mimidasu-dictengine-live-\(UUID().uuidString).ipadic.dic")
+        guard ffi.prepare(model.path, destination.path) == 0 else {
+            // The per-process temp is not adopted; don't leave the partial
+            // decompress behind for every failed process to accumulate.
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
         return DictionaryEngine(ffi: ffi, resolveDictionary: { destination })
     }()
 
