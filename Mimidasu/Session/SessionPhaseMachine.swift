@@ -1,7 +1,8 @@
 /// The owner of the app-level session phase.
 ///
 /// A pure value type: no actor, no host, no I/O. The whole machine is one
-/// `reduce` function over one state field, so the transition table is
+/// `reduce` over the phase and its two latches (`isResuming`,
+/// `isTerminating`), so the transition table is
 /// testable on its own — no `AppModel`, no `SessionController`, no script.
 ///
 /// Three transition categories, and the difference between them matters:
@@ -99,7 +100,7 @@ struct SessionPhaseMachine: Sendable {
 
     // MARK: - Transition
 
-    /// The whole machine: one pure function over one state field.
+    /// The whole machine: one pure function over the phase and its latches.
     ///
     /// The dispatch runs through the action's family, so each family's
     /// reducer stays small enough to read at a glance — the machine's

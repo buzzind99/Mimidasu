@@ -38,7 +38,8 @@ typealias MeterHandoff = MutexSlot<Float>
 /// `AudioLevels.silenceFloorRMS` and only `clear()` resets it. The no-audio
 /// watchdog reads it to tell a denied/muted capture (silent or no chunks)
 /// from a live one. `consumeFirstAudible()` is the one-shot counterpart the
-/// poll tick uses to surface `onAudioDetected` exactly once per capture.
+/// poll tick uses to surface `onAudioDetected` exactly once per staging
+/// clear (capture start, resume, surface reset).
 final class AudioPresenceHandoff: Sendable {
     private struct State {
         var heardAudio = false

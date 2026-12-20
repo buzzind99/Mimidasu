@@ -106,8 +106,9 @@ struct SessionTransition: Sendable, Equatable {
     }
 
     /// A compensating transition: the action was illegal, but the session
-    /// still owes a teardown. The phase landed on `phase` — it may have
-    /// moved, exactly the way production moves it.
+    /// still owes a teardown. The phase landed on `phase` — a compensating
+    /// transition never moves it; the host tears down and the phase winds
+    /// back afterwards (`teardownCompleted`).
     static func compensating(phase: SessionPhase) -> SessionTransition {
         SessionTransition(phase: phase, category: .compensating, deferredCaptureError: nil)
     }

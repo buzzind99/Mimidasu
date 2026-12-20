@@ -107,8 +107,9 @@ final class SessionController {
     /// path so the warm-up re-arms when the user switches models: the new
     /// GGUF gets prepared in the background instead of loading synchronously
     /// inside the first `begin` after the switch. Set only after a
-    /// successful prepare (warm-up or checkout) and cleared unconditionally
-    /// on any failure, whichever path was recorded — a failed swap closes
+    /// successful prepare (warm-up, checkout, or a native `begin`) and
+    /// cleared unconditionally on any failure, whichever path was
+    /// recorded — a failed swap closes
     /// the previously warmed engine, so its path must not be trusted
     /// afterwards either. A `begin` that falls back to the mock for a
     /// requested model also forgets it: the native attempt evicted the
@@ -379,8 +380,10 @@ final class SessionController {
 
     /// Starts the one-shot silence watchdog: after the grace window it fires
     /// `onNoAudioDetected` unless a chunk above the silence floor has already
-    /// been staged. The owner calls this when the phase flips to `.running`,
-    /// not at capture start — a first-launch TCC prompt keeps the session in
+    /// been staged. The owner arms it at `.running` on begin/restart;
+    /// `performResume` arms it as the IOProc restarts, just before the host
+    /// flips the phase. It is not armed at capture start — a first-launch
+    /// TCC prompt keeps the session in
     /// `.starting`, and counting that wait as silence would warn before the
     /// user can even grant access. TCC blocks the aggregate's first IO
     /// (`AudioDeviceStart`) while the prompt is up (verified on device), so
