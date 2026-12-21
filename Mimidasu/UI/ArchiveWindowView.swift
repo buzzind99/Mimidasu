@@ -224,10 +224,7 @@ struct ArchiveWindowView: View {
                                 .padding(.horizontal, 20)
                         }
                     } header: {
-                        sectionHeader(
-                            "AUDIO", count: audioSessions.count,
-                            subtitle: "Kept until you delete them"
-                        )
+                        sectionHeader("AUDIO", count: audioSessions.count)
                     }
                 }
             }
