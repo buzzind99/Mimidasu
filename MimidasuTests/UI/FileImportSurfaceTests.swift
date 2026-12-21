@@ -108,6 +108,15 @@ struct FileImportSurfaceTests {
         ) == "—")
     }
 
+    @Test("the facts builder labels duration format size and track with fallbacks")
+    func factsBuilder() {
+        let facts = FileImportUICopy.facts(durationMS: 1_720_000, format: "M4A", fileSizeBytes: 41_300_000, track: "Japanese · AAC")
+        #expect(facts.map(\.label) == ["Duration", "Format", "Size", "Audio track"])
+        #expect(facts.map(\.value) == ["28:40", "M4A", "41.3 MB", "Japanese · AAC"])
+        let missing = FileImportUICopy.facts(durationMS: nil, format: nil, fileSizeBytes: nil, track: nil)
+        #expect(missing.map(\.value) == ["—", "—", "—", "—"])
+    }
+
     @Test("the archive source text uppercases the extension and sizes it")
     func sourceTextFormatting() {
         #expect(FileImportUICopy.sourceText(ext: "m4a", fileSizeBytes: 41_300_000)
@@ -146,19 +155,19 @@ struct FileImportSurfaceTests {
     func toggleHelperCopy() {
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: true, provider: .appleFast, targetName: "English"
-        ) == "Add an English translation once the transcript is saved.")
+        ) == "Add English translation once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: true, provider: .deepl, targetName: "English"
-        ) == "Add an English translation with DeepL once the transcript is saved.")
+        ) == "Add English translation with DeepL once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: true, provider: .appleFast, targetName: "German"
-        ) == "Add a German translation once the transcript is saved.")
+        ) == "Add German translation once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: true, provider: .appleFast, targetName: "Ukrainian"
-        ) == "Add a Ukrainian translation once the transcript is saved.")
+        ) == "Add Ukrainian translation once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: true, provider: .deepl, targetName: "Ukrainian"
-        ) == "Add a Ukrainian translation with DeepL once the transcript is saved.")
+        ) == "Add Ukrainian translation with DeepL once the transcript is saved.")
         #expect(FileImportUICopy.toggleHelper(
             translateAfter: false, provider: .deepl, targetName: "English"
         ) == "This transcript will be saved in Japanese only. "
@@ -437,19 +446,6 @@ extension FileImportSurfaceTests {
         #expect(FileImportUICopy.providerOptionReasonSuffix(configured) == "")
         #expect(FileImportUICopy.providerOptionReasonSuffix(unconfigured) == " — Not configured")
         #expect(FileImportUICopy.providerOptionReasonSuffix(onDevice) == "")
-    }
-
-    @Test("the indefinite article follows the sound of the target name")
-    func articleSelection() {
-        #expect(FileImportUICopy.article(for: "English") == "an")
-        #expect(FileImportUICopy.article(for: "Arabic") == "an")
-        #expect(FileImportUICopy.article(for: "Italian") == "an")
-        #expect(FileImportUICopy.article(for: "German") == "a")
-        #expect(FileImportUICopy.article(for: "French") == "a")
-        #expect(FileImportUICopy.article(for: "Spanish") == "a")
-        #expect(FileImportUICopy.article(for: "Ukrainian") == "a")
-        #expect(FileImportUICopy.article(for: "ukrainian") == "a")
-        #expect(FileImportUICopy.article(for: "") == "a")
     }
 
     @Test("the HUD summary carries tag, clamped percent, and saved count")

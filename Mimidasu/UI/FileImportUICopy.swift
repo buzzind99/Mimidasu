@@ -190,6 +190,39 @@ enum FileImportUICopy {
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
+    /// One labeled staging fact in the brief header's facts grid.
+    struct FileFact: Equatable, Sendable, Identifiable {
+        let label: String
+        let value: String
+
+        var id: String {
+            label
+        }
+    }
+
+    /// The staging facts grid: duration, format, size, and chosen track
+    /// as label/value pairs, with the em dash for any part the probe
+    /// has not produced.
+    static func facts(
+        durationMS: Int?, format: String?, fileSizeBytes: Int64?, track: String?
+    ) -> [FileFact] {
+        let duration = durationMS.map { milliseconds in durationText(milliseconds: milliseconds) }
+        let size = fileSizeBytes.map { bytes in byteCount(bytes) }
+        return [
+            FileFact(label: "Duration", value: duration ?? "—"),
+            FileFact(label: "Format", value: nonEmpty(format)),
+            FileFact(label: "Size", value: size ?? "—"),
+            FileFact(label: "Audio track", value: nonEmpty(track))
+        ]
+    }
+
+    /// The fact value for an optional readout: the readout itself when
+    /// present and non-empty, else the em dash.
+    private static func nonEmpty(_ readout: String?) -> String {
+        guard let readout, !readout.isEmpty else { return "—" }
+        return readout
+    }
+
     /// The archive provenance spelling for one imported file.
     static func sourceText(ext: String?, fileSizeBytes: Int64?) -> String? {
         guard let ext, !ext.isEmpty else { return nil }
@@ -255,6 +288,24 @@ enum FileImportUICopy {
     /// external row that is not configured says so in the row itself, not
     /// only in its tooltip. Selectable rows and on-device rows (always
     /// selectable) carry no suffix.
+    /// Whether the picked provider blocks the Transcribe press:
+    /// translation is on and the pick names an external engine the
+    /// archive plan does not offer as selectable, so the run would
+    /// only refuse at the phase-2 kick after transcribing.
+    static func providerPickBlocksTranscribe(
+        translateAfter: Bool, provider: RetranslateEngine, options: [RetranslateOption]
+    ) -> Bool {
+        guard translateAfter, provider.provider != nil else { return false }
+        return options.first { option in option.engine == provider }?.isSelectable != true
+    }
+
+    /// The staging footer's note while the picked provider blocks the
+    /// press: names the provider and the way out.
+    static func providerUnavailableNote(provider: RetranslateEngine) -> String {
+        "Translation with \(providerName(provider)) is unavailable — choose "
+            + "another provider or turn translation off."
+    }
+
     static func providerOptionReasonSuffix(_ option: RetranslateOption) -> String {
         guard !option.isSelectable, option.engine.provider != nil else { return "" }
         return " — Not configured"
@@ -263,17 +314,6 @@ enum FileImportUICopy {
     /// The target language's display name for a persisted code.
     static func targetName(code: String) -> String {
         TargetLanguage(code: code).displayName
-    }
-
-    /// "English" takes "an" and consonant-initial names take "a";
-    /// "Ukrainian" and its localized "-ukrain-" spellings take "a"
-    /// because the initial "u" sounds like "you".
-    static func article(for name: String) -> String {
-        guard let first = name.first else { return "a" }
-        if name.lowercased().hasPrefix("ukrain") {
-            return "a"
-        }
-        return "aeiouAEIOU".contains(first) ? "an" : "a"
     }
 
     // MARK: - Staging copy
@@ -286,12 +326,11 @@ enum FileImportUICopy {
             return "This transcript will be saved in Japanese only. "
                 + "You can add a translation later from the archive."
         }
-        let article = article(for: targetName)
         if isExternal(provider) {
-            return "Add \(article) \(targetName) translation with \(providerName(provider)) "
+            return "Add \(targetName) translation with \(providerName(provider)) "
                 + "once the transcript is saved."
         }
-        return "Add \(article) \(targetName) translation once the transcript is saved."
+        return "Add \(targetName) translation once the transcript is saved."
     }
 
     /// The running-translation notice shown while another transcript's
