@@ -14,42 +14,74 @@ enum FileImportTypes {
     }()
 }
 
-/// The ink-jet glyph tile marking an audio file: a rounded accent square
-/// carrying the waveform.
+/// The import surfaces' soft tints: pale fills, their hairline borders,
+/// and the ink that sits on them, for the glyph tile, the selected
+/// model's Default tag, the notices, and the consent block.
+enum FileImportPalette {
+    static let coralInk = Color(light: 0xB83A30, dark: 0xFFB5AE)
+    static let coralSoft = Color(light: 0xFFF0ED, dark: 0x361F24)
+    static let coralLine = Color(light: 0xF6D0CA, dark: 0x5B2D2E)
+    static let tealSoft = Color(light: 0xEAF6F3, dark: 0x18272C)
+    static let tealLine = Color(light: 0xC5E6E0, dark: 0x1B4142)
+    static let amberInk = Color(light: 0x7E4E08, dark: 0xF6CE92)
+    static let ink3 = Color(light: 0x998E82, dark: 0x737176)
+    /// The run strip's progress track: a step darker than the strip
+    /// ground in both modes (the shared tile fill matches the strip
+    /// ground on light, which made the empty track invisible).
+    static let stripTrack = Color(light: 0xEDE6DC, dark: 0x2E2735)
+}
+
+/// The glyph tile marking an audio file: a soft coral rounded square
+/// carrying the waveform in coral ink.
 struct FileImportGlyphTile: View {
     var size: CGFloat = 42
+    var systemImage: String = "waveform"
 
     var body: some View {
-        Image(systemName: "waveform")
+        Image(systemName: systemImage)
             .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(FileImportPalette.coralInk)
             .frame(width: size, height: size)
             .background(
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                    .fill(Theme.accentPink)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(FileImportPalette.coralSoft)
             )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(FileImportPalette.coralLine, lineWidth: 1)
+            }
+    }
+
+    /// The tile corner: 12pt at the 42pt header size, 11pt at the
+    /// 38pt drop-tile size.
+    private var cornerRadius: CGFloat {
+        (size * 0.286).rounded()
     }
 }
 
 /// The brief header shared by the staging panel, the probe-error variant,
 /// and the run shell: the glyph tile, the eyebrow caption, the file name,
-/// and the facts line when the probe produced one.
+/// and the facts line when the probe produced one. The staging panel
+/// renders the facts grid below the header instead, so it passes no
+/// facts line.
 struct FileImportBriefHeader: View {
     let eyebrow: String
     let fileName: String
     var factsLine: String?
+    var systemImage: String = "waveform"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
-                FileImportGlyphTile()
-                VStack(alignment: .leading, spacing: 3) {
-                    KickerLabel(eyebrow)
-                    Text(fileName)
-                        .font(.system(size: 22, weight: .bold))
+                FileImportGlyphTile(systemImage: systemImage)
+                VStack(alignment: .leading, spacing: 4) {
+                    KickerLabel(eyebrow, size: 8.7)
+                    Text(breakableFileName)
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.8)
                         .foregroundStyle(Theme.primaryText)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
                         .help(fileName)
                 }
                 Spacer(minLength: 0)
@@ -60,6 +92,23 @@ struct FileImportBriefHeader: View {
                     .foregroundStyle(Theme.secondaryText)
             }
         }
+    }
+
+    /// The file name with zero-width break hints after separators:
+    /// a long downloaded name is one segment between hyphens wider
+    /// than a narrow pane, and the text layout will not break at
+    /// underscores or dots on its own — it overflows instead. The
+    /// hints are invisible and only shorten the unbreakable run.
+    private var breakableFileName: String {
+        var result = ""
+        result.reserveCapacity(fileName.count + 4)
+        for character in fileName {
+            result.append(character)
+            if character == "_" || character == "." {
+                result.append("\u{200B}")
+            }
+        }
+        return result
     }
 }
 
@@ -78,14 +127,14 @@ struct FileImportDropTile: View {
         Button {
             isImporterPresented = true
         } label: {
-            HStack(spacing: 12) {
-                FileImportGlyphTile(size: 36)
+            HStack(spacing: 11) {
+                FileImportGlyphTile(size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.2, weight: .semibold))
                         .foregroundStyle(Theme.primaryText)
                     Text(detail)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 10.6))
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -94,18 +143,19 @@ struct FileImportDropTile: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .pointerStyle(.link)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Theme.cardFill)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
                     Theme.dividerStrong,
-                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                    style: StrokeStyle(lineWidth: 1, dash: [6, 4])
                 )
         }
         .fileImporter(

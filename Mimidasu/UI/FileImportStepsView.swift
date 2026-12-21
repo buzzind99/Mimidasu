@@ -9,15 +9,18 @@ enum FileImportStepState: Equatable {
     case dimmed
 }
 
-/// The three-step timeline on the darker right rail: Transcribe, Archive,
-/// Translate, on a vertical connector that greens below each finished
-/// step. The running step's circle pulses unless reduced motion is on.
+/// The three-step timeline: Transcribe, Archive, Translate, on a vertical
+/// connector that greens below each finished step. The running step's
+/// circle pulses unless reduced motion is on.
 struct FileImportStepsView: View {
     let states: [FileImportStepState]
     let subtitles: [String]
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPulsed = false
+    /// Measured text-block heights per step, so each connector spans
+    /// exactly its row instead of stretching to the proposed height.
+    @State private var textHeights: [CGFloat] = []
 
     static let titles = ["Transcribe", "Archive", "Translate"]
 
@@ -71,52 +74,80 @@ struct FileImportStepsView: View {
     }
 
     private func step(_ state: FileImportStepState, index: Int, isLast: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 11) {
             VStack(spacing: 0) {
                 circle(state, number: index + 1)
+                    .padding(.top, 11)
                 if !isLast {
                     Rectangle()
                         .fill(state == .done ? Theme.dotGreen : Theme.dividerStrong)
-                        .frame(width: 2)
-                        .frame(maxHeight: .infinity)
-                        .padding(.vertical, 3)
+                        .frame(width: 2, height: connectorHeight(index: index))
                 }
             }
-            .frame(width: 24)
+            .frame(width: 23)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.titles[index])
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
                 Text(subtitles[index])
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.4))
                     .foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.bottom, isLast ? 0 : 18)
+            .padding(.vertical, 10)
+            .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
+                setTextHeight(height, index: index)
+            }
             Spacer(minLength: 0)
         }
-        .opacity(state == .dimmed ? 0.45 : 1)
+        .opacity(state == .dimmed ? 0.52 : 1)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The connector below one step's circle: from the circle's bottom
+    /// (top padding 11 + 23pt circle) through its row to just above the
+    /// next circle, tracking the measured text block.
+    private func connectorHeight(index: Int) -> CGFloat {
+        let textHeight = index < textHeights.count ? textHeights[index] : 68
+        return max(0, textHeight - 24)
+    }
+
+    private func setTextHeight(_ height: CGFloat, index: Int) {
+        if textHeights.count <= index {
+            textHeights.append(contentsOf: Array(
+                repeating: 0, count: index - textHeights.count + 1
+            ))
+        }
+        if textHeights[index] != height {
+            textHeights[index] = height
+        }
     }
 
     private func circle(_ state: FileImportStepState, number: Int) -> some View {
         let fill: Color = switch state {
-        case .active: Theme.accentPink
-        case .done: Theme.dotGreen
+        case .active: FileImportPalette.coralSoft
+        case .done: Theme.dotGreen.opacity(0.12)
         case .pending, .dimmed: Theme.tileFill
         }
-        let labelColor: Color = (state == .active || state == .done)
-            ? Color.white : Theme.secondaryText
+        let border: Color = switch state {
+        case .active: FileImportPalette.coralLine
+        case .done: Theme.dotGreen
+        case .pending, .dimmed: .clear
+        }
+        let labelColor: Color = switch state {
+        case .active: FileImportPalette.coralInk
+        case .done: Theme.dotGreen
+        case .pending, .dimmed: Theme.secondaryText
+        }
         return ZStack {
             Circle()
                 .fill(fill)
-                .overlay(Circle().stroke(state == .pending || state == .dimmed
-                        ? Theme.dividerStrong : fill, lineWidth: 1))
+                .overlay(Circle().stroke(border, lineWidth: 1))
             Text("\(number)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
                 .foregroundStyle(labelColor)
         }
-        .frame(width: 24, height: 24)
+        .frame(width: 23, height: 23)
         .opacity(state == .active && !reduceMotion ? (isPulsed ? 1 : 0.55) : 1)
         .animation(
             state == .active && !reduceMotion
