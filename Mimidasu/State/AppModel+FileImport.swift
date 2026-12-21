@@ -167,7 +167,9 @@ extension AppModel {
 
     /// The staging seed picks: the Settings model when it is on disk,
     /// else the preference order Balanced, Lite, Full; the persisted
-    /// session engine maps to the explicit Apple fast row.
+    /// session engine resolves to the live session provider (Apple fast
+    /// when that provider is Apple), and an explicit persisted engine
+    /// seeds itself.
     func seededImportPicks() -> FileImportPicks {
         let selected = asrModelSettings.selected
         let preference: [ASRModelChoice] = [.haas, .lite, .full]
@@ -179,7 +181,9 @@ extension AppModel {
             modelChoice: modelChoice,
             translateAfter: true,
             targetLang: translationSettings.targetLanguage.code,
-            provider: persisted == .session ? .appleFast : persisted
+            provider: persisted == .session
+                ? (RetranslateEngine(provider: translationSettings.selectedProvider) ?? .appleFast)
+                : persisted
         )
     }
 

@@ -73,6 +73,41 @@ struct AppModelFileImportCoverageTests {
         #expect(model.seededImportPicks().modelChoice == .lite, "nothing on disk keeps the selection")
     }
 
+    /// An idle model on isolated settings with the given persisted
+    /// re-translate engine and selected live provider.
+    private func seededPicksModel(
+        suite: String, engine: RetranslateEngine, provider: TranslationProvider
+    ) -> AppModel {
+        let settings = isolatedTranslationSettings(suite: suite)
+        settings.selectRetranslate(engine)
+        settings.select(provider)
+        return makeIdleModel(suite: suite, translationSettings: settings, archive: isolatedArchive())
+    }
+
+    @Test("seeded picks resolve a session engine to the selected DeepL provider")
+    func seededPicksSessionResolvesDeepl() {
+        let model = seededPicksModel(
+            suite: "test.AppModelFileImportCoverage.seededDeepl", engine: .session, provider: .deepl
+        )
+        #expect(model.seededImportPicks().provider == .deepl)
+    }
+
+    @Test("seeded picks resolve a session engine to Apple fast under the Apple provider")
+    func seededPicksSessionResolvesAppleFast() {
+        let model = seededPicksModel(
+            suite: "test.AppModelFileImportCoverage.seededApple", engine: .session, provider: .apple
+        )
+        #expect(model.seededImportPicks().provider == .appleFast)
+    }
+
+    @Test("seeded picks preserve an explicit persisted engine over the selected provider")
+    func seededPicksPreserveExplicitEngine() {
+        let model = seededPicksModel(
+            suite: "test.AppModelFileImportCoverage.seededExplicit", engine: .google, provider: .deepl
+        )
+        #expect(model.seededImportPicks().provider == .google)
+    }
+
     @Test("staging refuses a second file and refuses while live")
     func stageGuards() async throws {
         let directory = try TemporaryDirectory()
