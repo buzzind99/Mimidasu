@@ -127,18 +127,7 @@ struct SidebarView: View {
     /// The capsule plus its round companions: the pause/resume toggle while a
     /// session is live, the close (x) while an archived session is open.
     private var sessionRow: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            capsuleRow
-            if model.importLockActive, !status.isLiveSession {
-                HStack(spacing: 4) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 8))
-                    Text(FileImportUICopy.importLockReason)
-                        .font(.system(size: 10))
-                }
-                .foregroundStyle(Theme.secondaryText)
-            }
-        }
+        capsuleRow
     }
 
     private var capsuleRow: some View {

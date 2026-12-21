@@ -87,14 +87,20 @@ private struct ReferenceOpenerButton: View {
 private struct TranscriptOverlayColumn: View {
     let toasts: ToastCenter
     let hover: ReferenceButtonHover
+    /// Whether the reference openers stand: they belong to the
+    /// transcript surfaces, so the import surface (which replaces the
+    /// transcript outright) does not carry them.
+    let showsOpeners: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 12) {
             if !toasts.toasts.isEmpty {
                 ToastStackView(center: toasts)
             }
-            ReferenceOpenerButton(mode: .dictionary, hover: hover)
-            ReferenceOpenerButton(mode: .favorites, hover: hover)
+            if showsOpeners {
+                ReferenceOpenerButton(mode: .dictionary, hover: hover)
+                ReferenceOpenerButton(mode: .favorites, hover: hover)
+            }
         }
         .padding(.trailing, 20)
         .padding(.top, 16)
@@ -307,7 +313,8 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {
             TranscriptOverlayColumn(
                 toasts: model.toasts,
-                hover: referenceButtonHover
+                hover: referenceButtonHover,
+                showsOpeners: model.importStaging == nil
             )
         }
         .overlay(alignment: .top) {
