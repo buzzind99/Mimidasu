@@ -4,7 +4,7 @@ import Testing
 
 /// Tests the file-import UI's pure copy and state mappings: the probe
 /// failure table, the duration/size/count spellings, the step timeline,
-/// the run rail's tags and readouts, and the two prompts' wording.
+/// the run shell's tags and strip readouts, and the two prompts' wording.
 @Suite("File import surface copy and mapping", Tier2Trait())
 struct FileImportSurfaceTests {
 
@@ -246,7 +246,7 @@ struct FileImportSurfaceTests {
             == [.done, .pending, .pending])
     }
 
-    // MARK: - Run rail
+    // MARK: - Run shell
 
     @Test("each run state wears its tag")
     func runTags() {
@@ -317,68 +317,22 @@ struct FileImportSurfaceTests {
         #expect(prompting.body == "Choose what to do with the sentences already saved.")
     }
 
-    private func progress(
-        processedMS: Int, totalMS: Int, saved: Int?, eta: Int?, elapsed: Int
-    ) -> FileImportProgress {
+    private func progress(processedMS: Int, totalMS: Int, saved: Int?, eta: Int?, elapsed: Int) -> FileImportProgress {
         FileImportProgress(
             jobState: .transcribing, processedMS: processedMS, totalMS: totalMS,
-            sentencesSaved: saved, etaSeconds: eta,
-            isIndeterminate: false, elapsedSeconds: elapsed
+            sentencesSaved: saved, etaSeconds: eta, isIndeterminate: false, elapsedSeconds: elapsed
         )
     }
 
-    @Test("transcribing readouts clamp the processed pair and add the estimate")
-    func transcribingReadouts() {
-        let snapshot = progress(processedMS: 728_000, totalMS: 1_720_000, saved: 128, eta: 180, elapsed: 168)
-        let readouts = FileImportUICopy.runReadouts(
-            jobState: .transcribing, progress: snapshot, modelName: "Haas-ja-v1.0"
-        )
-        #expect(readouts.left == "12:08 / 28:40 · 42%")
-        #expect(readouts.right == "128 sentences saved · About 3 min left")
-
-        let unharvested = progress(processedMS: 728_000, totalMS: 1_720_000, saved: nil, eta: nil, elapsed: 168)
-        let batchReadouts = FileImportUICopy.runReadouts(
-            jobState: .transcribing, progress: unharvested, modelName: "Haas-ja-v1.0"
-        )
-        #expect(batchReadouts.right == "Sentences saved —")
-    }
-
-    @Test("preparing and cancelling readouts follow the harvest")
-    func preparingAndCancellingReadouts() {
-        let preparing = FileImportUICopy.runReadouts(
-            jobState: .preparing,
-            progress: progress(processedMS: 0, totalMS: 0, saved: nil, eta: nil, elapsed: 4),
-            modelName: "Haas-ja-v1.0"
-        )
-        #expect(preparing.left == "Elapsed 0:04")
-        #expect(preparing.right == "Sentences saved —")
-
-        let harvest = FileImportUICopy.runReadouts(
-            jobState: .cancelling,
-            progress: progress(processedMS: 0, totalMS: 0, saved: 312, eta: nil, elapsed: 171),
-            modelName: "Haas-ja-v1.0"
-        )
-        #expect(harvest.left == "312 sentences saved")
-        #expect(harvest.right == "Quitting now keeps these sentences.")
-
-        let zero = progress(processedMS: 0, totalMS: 0, saved: 0, eta: nil, elapsed: 12)
-        let cancellingZero = FileImportUICopy.runReadouts(
-            jobState: .cancelling, progress: zero, modelName: "Haas-ja-v1.0"
-        )
-        #expect(cancellingZero.left == "Elapsed 0:12")
-        #expect(cancellingZero.right == "Sentences saved —")
-
-        let finalizingZero = FileImportUICopy.runReadouts(
-            jobState: .finalizing, progress: zero, modelName: "Haas-ja-v1.0"
-        )
-        #expect(finalizingZero.left == "Elapsed 0:12")
-        #expect(finalizingZero.right == "Sentences saved —")
-
-        let loading = FileImportUICopy.runReadouts(
-            jobState: .checkingOut, progress: nil, modelName: "Haas-ja-v1.0"
-        )
-        #expect(loading.left == "Loading Haas-ja-v1.0")
-        #expect(loading.right == "No progress yet")
+    @Test("the strip readouts follow each run scene")
+    func stripReadouts() {
+        for stripCase in stripCases {
+            let readouts = FileImportUICopy.runStripReadouts(
+                jobState: stripCase.jobState, progress: stripCase.progress,
+                modelName: "Haas-ja-v1.0"
+            )
+            #expect(readouts == stripCase.expected)
+        }
     }
 
     @Test("the bar is indeterminate only while preparing the run")
@@ -409,6 +363,74 @@ struct FileImportSurfaceTests {
 /// option reasons, the HUD summary, and the second-import confirmation.
 /// An extension of the surface suite so the type body stays in budget.
 extension FileImportSurfaceTests {
+
+    /// One expected strip readout: the job state and snapshot under
+    /// test, plus the exact strip readouts.
+    private struct StripCase {
+        let jobState: FileImportJobState
+        let progress: FileImportProgress?
+        let expected: FileImportUICopy.StripReadouts
+    }
+
+    /// Every strip scene row: the preparing and transcribing rows plus
+    /// the terminal rows, split so each builder stays in budget.
+    private var stripCases: [StripCase] {
+        stripCasesPreparing() + stripCasesTerminal()
+    }
+
+    /// One expected strip readout, emphasized leading by default.
+    private func expected(
+        _ time: String?, _ leading: String, _ trailing: String?, emphasized: Bool = true
+    ) -> FileImportUICopy.StripReadouts {
+        FileImportUICopy.StripReadouts(
+            time: time, leading: leading, leadingEmphasized: emphasized, trailing: trailing
+        )
+    }
+
+    private func stripCasesPreparing() -> [StripCase] {
+        let preparing = progress(processedMS: 0, totalMS: 0, saved: nil, eta: nil, elapsed: 4)
+        let halfway = progress(processedMS: 728_000, totalMS: 1_720_000, saved: nil, eta: nil, elapsed: 168)
+        let savedHalfway = progress(processedMS: 728_000, totalMS: 1_720_000, saved: 128, eta: 180, elapsed: 168)
+        let noTotal = progress(processedMS: 0, totalMS: 0, saved: nil, eta: nil, elapsed: 168)
+        return [
+            StripCase(jobState: .checkingOut, progress: nil,
+                      expected: expected(nil, "Loading Haas-ja-v1.0", "No progress yet", emphasized: false)),
+            StripCase(jobState: .preparing, progress: preparing,
+                      expected: expected("Elapsed 0:04", "Sentences saved —", nil, emphasized: false)),
+            StripCase(jobState: .transcribing, progress: savedHalfway,
+                      expected: expected("12:08 / 28:40", "42%", "128 sentences saved · About 3 min left")),
+            StripCase(jobState: .transcribing, progress: halfway,
+                      expected: expected("12:08 / 28:40", "42%", "Sentences saved —")),
+            StripCase(jobState: .transcribing, progress: noTotal,
+                      expected: expected("Elapsed 2:48", "0%", "Sentences saved —"))
+        ]
+    }
+
+    private func stripCasesTerminal() -> [StripCase] {
+        let savedNoTotal = progress(processedMS: 0, totalMS: 0, saved: 312, eta: nil, elapsed: 171)
+        let drained = progress(processedMS: 1_720_000, totalMS: 1_720_000, saved: 312, eta: nil, elapsed: 171)
+        let zeroNoTotal = progress(processedMS: 0, totalMS: 0, saved: 0, eta: nil, elapsed: 12)
+        let zeroHalfway = progress(processedMS: 728_000, totalMS: 1_720_000, saved: 0, eta: nil, elapsed: 168)
+        let quitting = "Quitting now keeps these sentences."
+        return [
+            StripCase(jobState: .cancelling, progress: savedNoTotal,
+                      expected: expected("Elapsed 2:51", "312 sentences saved", quitting)),
+            StripCase(jobState: .cancelling, progress: drained,
+                      expected: expected("28:40 / 28:40", "312 sentences saved", quitting)),
+            StripCase(jobState: .cancelling, progress: zeroNoTotal,
+                      expected: expected("Elapsed 0:12", "Sentences saved —", nil, emphasized: false)),
+            StripCase(jobState: .cancelling, progress: zeroHalfway,
+                      expected: expected("Elapsed 2:48", "42%", "Sentences saved —")),
+            StripCase(jobState: .finalizing, progress: drained,
+                      expected: expected("28:40 / 28:40", "312 sentences saved", quitting)),
+            StripCase(jobState: .finalizing, progress: zeroNoTotal,
+                      expected: expected("Elapsed 0:12", "Sentences saved —", nil, emphasized: false)),
+            StripCase(jobState: .prompting, progress: drained,
+                      expected: expected("28:40 / 28:40", "312 sentences saved", "Keep or Discard")),
+            StripCase(jobState: .prompting, progress: savedNoTotal,
+                      expected: expected(nil, "312 sentences saved", "Keep or Discard"))
+        ]
+    }
 
     @Test("the archive refusal hint names the import while locked")
     func openRefusalHintCopy() {
@@ -626,5 +648,25 @@ extension FileImportSurfaceTests {
 
         let none = staging(failureReason: nil, probeFailure: nil, swapRejection: nil)
         #expect(FileImportProbeErrorView.failure(for: none) == nil)
+    }
+
+    @Test("the strip tone and glyph follow the run state and saved count")
+    func runToneAndGlyph() {
+        #expect(FileImportUICopy.runStripTone(jobState: .checkingOut) == .calm)
+        #expect(FileImportUICopy.runStripTone(jobState: .preparing) == .calm)
+        #expect(FileImportUICopy.runStripTone(jobState: .transcribing) == .coral)
+        #expect(FileImportUICopy.runStripTone(jobState: .cancelling) == .amber)
+        #expect(FileImportUICopy.runStripTone(jobState: .finalizing) == .green)
+        #expect(FileImportUICopy.runStripTone(jobState: .prompting) == .amber)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .checkingOut, sentencesSaved: nil) == .calm)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .preparing, sentencesSaved: nil) == .calm)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .transcribing, sentencesSaved: nil) == .coral)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .cancelling, sentencesSaved: nil) == .amber)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .cancelling, sentencesSaved: 0) == .amber)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .cancelling, sentencesSaved: 312) == .green)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .finalizing, sentencesSaved: nil) == .green)
+        #expect(FileImportUICopy.runGlyphKind(jobState: .prompting, sentencesSaved: 312) == .amber)
+        #expect(FileImportUICopy.runGlyphIcon(jobState: .prompting) == "info.circle")
+        #expect(FileImportUICopy.runGlyphIcon(jobState: .transcribing) == "waveform")
     }
 }

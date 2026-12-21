@@ -6,7 +6,80 @@ extension FileImportUICopy {
 
     // MARK: - Run shell copy
 
-    /// The progress rail's status tag for one run state.
+    /// The progression strip's readouts for one run snapshot: the clock
+    /// at the strip's right end, the leading readout (emphasized when it
+    /// carries the run's headline number), and the trailing readout.
+    struct StripReadouts: Equatable {
+        let time: String?
+        let leading: String
+        let leadingEmphasized: Bool
+        let trailing: String?
+    }
+
+    /// The strip tone for one run state: the waveform icon's tint.
+    enum RunTone: Equatable {
+        case calm
+        case coral
+        case amber
+        case green
+    }
+
+    /// The scene glyph tile's variant for one run state.
+    enum RunGlyph: Equatable {
+        case calm
+        case coral
+        case amber
+        case green
+    }
+
+    /// The strip tone for one run state. Cancelling stays amber in both
+    /// saved variants: the strip still warns while quitting, even though
+    /// the scene glyph turns green once sentences are saved.
+    static func runStripTone(jobState: FileImportJobState) -> RunTone {
+        switch jobState {
+        case .checkingOut, .preparing:
+            .calm
+        case .transcribing, .staged, .preflight:
+            .coral
+        case .cancelling, .prompting:
+            .amber
+        case .finalizing:
+            .green
+        }
+    }
+
+    /// The scene glyph tile's variant for one run state. Only the
+    /// cancelling variant reads the saved count: a known count means the
+    /// run is draining saved sentences, while a zero or unknown count
+    /// stays on the amber stop, mirroring the brief's saved split.
+    static func runGlyphKind(
+        jobState: FileImportJobState, sentencesSaved: Int?
+    ) -> RunGlyph {
+        switch jobState {
+        case .checkingOut, .preparing:
+            .calm
+        case .transcribing, .staged, .preflight:
+            .coral
+        case .cancelling:
+            if let sentencesSaved, sentencesSaved > 0 {
+                .green
+            } else {
+                .amber
+            }
+        case .finalizing:
+            .green
+        case .prompting:
+            .amber
+        }
+    }
+
+    /// The scene glyph's symbol: the waveform, except the cancel prompt
+    /// state, which carries the information mark.
+    static func runGlyphIcon(jobState: FileImportJobState) -> String {
+        jobState == .prompting ? "info.circle" : "waveform"
+    }
+
+    /// The progression strip's status tag for one run state.
     static func runTag(for jobState: FileImportJobState) -> String {
         switch jobState {
         case .checkingOut: "PREPARING MODEL"
@@ -85,57 +158,130 @@ extension FileImportUICopy {
         }
     }
 
-    /// The progress rail's left and right readouts for one run snapshot.
-    static func runReadouts(
+    /// The progression strip's readouts for one run snapshot. The clock
+    /// carries the processed pair in the transcribing and draining
+    /// scenes; the leading readout carries the percent while
+    /// transcribing and the saved headline once sentences exist.
+    static func runStripReadouts(
         jobState: FileImportJobState,
         progress: FileImportProgress?,
         modelName: String
-    ) -> (left: String, right: String) {
+    ) -> StripReadouts {
         switch jobState {
         case .checkingOut:
-            return ("Loading \(modelName)", "No progress yet")
-        case .prompting:
-            let count = progress?.sentencesSaved ?? 0
-            return (sentencesSavedText(count: count), "Keep or Discard")
-        case .cancelling, .finalizing:
-            if let saved = progress?.sentencesSaved, saved > 0 {
-                return (
-                    sentencesSavedText(count: saved),
-                    "Quitting now keeps these sentences."
-                )
-            }
-            return (elapsedReadout(progress: progress), sentencesSavedText(count: nil))
-        case .preparing:
-            return (elapsedReadout(progress: progress), sentencesSavedText(count: nil))
+            StripReadouts(
+                time: nil, leading: "Loading \(modelName)",
+                leadingEmphasized: false, trailing: "No progress yet"
+            )
+        case .preparing, .staged, .preflight:
+            StripReadouts(
+                time: elapsedText(progress: progress),
+                leading: sentencesSavedText(count: nil),
+                leadingEmphasized: false, trailing: nil
+            )
         case .transcribing:
-            return (processedReadout(progress: progress), savedAndEtaText(progress: progress))
-        case .staged, .preflight:
-            return (elapsedReadout(progress: progress), sentencesSavedText(count: nil))
+            StripReadouts(
+                time: processedTimeText(progress: progress),
+                leading: percentText(progress: progress),
+                leadingEmphasized: true,
+                trailing: savedAndEtaText(progress: progress)
+            )
+        case .cancelling:
+            cancellingStripReadouts(progress: progress)
+        case .finalizing:
+            finalizingStripReadouts(progress: progress)
+        case .prompting:
+            StripReadouts(
+                time: promptingTimeText(progress: progress),
+                leading: sentencesSavedText(count: progress?.sentencesSaved),
+                leadingEmphasized: true, trailing: "Keep or Discard"
+            )
         }
     }
 
-    /// The transcribing left readout: clamped processed/total with its
-    /// percent, or the elapsed form until a total exists.
-    static func processedReadout(progress: FileImportProgress?) -> String {
+    /// The cancelling strip readouts: the saved headline while sentences
+    /// remain to keep; otherwise the percent while a total exists, and
+    /// the elapsed form until one does.
+    private static func cancellingStripReadouts(
+        progress: FileImportProgress?
+    ) -> StripReadouts {
+        if let saved = progress?.sentencesSaved, saved > 0 {
+            return savedStripReadouts(progress: progress, saved: saved)
+        }
+        guard let progress, progress.totalMS > 0 else {
+            return StripReadouts(
+                time: elapsedText(progress: progress),
+                leading: sentencesSavedText(count: nil),
+                leadingEmphasized: false, trailing: nil
+            )
+        }
+        return StripReadouts(
+            time: elapsedText(progress: progress),
+            leading: percentText(progress: progress),
+            leadingEmphasized: true,
+            trailing: sentencesSavedText(count: nil)
+        )
+    }
+
+    /// The finalizing strip readouts: the saved headline once sentences
+    /// exist, otherwise the plain saved placeholder.
+    private static func finalizingStripReadouts(
+        progress: FileImportProgress?
+    ) -> StripReadouts {
+        if let saved = progress?.sentencesSaved, saved > 0 {
+            return savedStripReadouts(progress: progress, saved: saved)
+        }
+        return StripReadouts(
+            time: elapsedText(progress: progress),
+            leading: sentencesSavedText(count: nil),
+            leadingEmphasized: false, trailing: nil
+        )
+    }
+
+    /// The saved-headline readouts shared by the draining cancel and the
+    /// finishing drain.
+    private static func savedStripReadouts(
+        progress: FileImportProgress?, saved: Int
+    ) -> StripReadouts {
+        StripReadouts(
+            time: processedTimeText(progress: progress),
+            leading: sentencesSavedText(count: saved),
+            leadingEmphasized: true,
+            trailing: "Quitting now keeps these sentences."
+        )
+    }
+
+    /// The prompting clock: the processed pair once a total exists.
+    private static func promptingTimeText(progress: FileImportProgress?) -> String? {
+        guard let progress, progress.totalMS > 0 else { return nil }
+        return processedTimeText(progress: progress)
+    }
+
+    /// The elapsed clock text, with the zero form before any progress.
+    static func elapsedText(progress: FileImportProgress?) -> String {
         guard let progress else { return "Elapsed 0:00" }
-        guard progress.totalMS > 0 else {
-            return "Elapsed \(durationText(seconds: progress.elapsedSeconds))"
+        return "Elapsed \(durationText(seconds: progress.elapsedSeconds))"
+    }
+
+    /// The strip clock while transcribing or draining: the clamped
+    /// processed pair once a total exists, the elapsed form until then.
+    static func processedTimeText(progress: FileImportProgress?) -> String {
+        guard let progress, progress.totalMS > 0 else {
+            return elapsedText(progress: progress)
         }
         let processed = min(max(0, progress.processedMS), progress.totalMS)
-        let percent = Int(progressFraction(processedMS: processed, totalMS: progress.totalMS) * 100)
         return "\(durationText(milliseconds: processed)) / "
-            + "\(durationText(milliseconds: progress.totalMS)) · \(percent)%"
+            + "\(durationText(milliseconds: progress.totalMS))"
     }
 
-    /// The elapsed readout, with the percent appended once a total exists.
-    static func elapsedReadout(progress: FileImportProgress?) -> String {
-        guard let progress else { return "Elapsed 0:00" }
-        let base = "Elapsed \(durationText(seconds: progress.elapsedSeconds))"
-        guard progress.totalMS > 0 else { return base }
+    /// The clamped percent text for the strip's leading readout. A
+    /// missing total reads zero percent, matching the fraction clamp.
+    static func percentText(progress: FileImportProgress?) -> String {
+        guard let progress else { return "0%" }
         let percent = Int(progressFraction(
             processedMS: progress.processedMS, totalMS: progress.totalMS
         ) * 100)
-        return "\(base) · \(percent)%"
+        return "\(percent)%"
     }
 
     /// The transcribing right readout: the saved count once harvesting
