@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// The run shell inside the import surface: the file brief and the state
-/// line in the light left column, the steps timeline and the progress
-/// rail in the darker right column. No sentence rows appear here; the
-/// transcript opens only at a terminal outcome.
+/// The run shell inside the import surface: the centered state scene —
+/// glyph, title, supporting line, and the steps timeline — in the pane,
+/// with the progression strip pinned at the foot. No sentence rows appear
+/// here; the transcript opens only at a terminal outcome.
 struct FileImportRunView: View {
     var model: AppModel
     let staging: FileImportStaging
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isBarSliding = false
 
     private var progress: FileImportProgress? {
         staging.progress
@@ -23,62 +24,53 @@ struct FileImportRunView: View {
         )
     }
 
+    private var readouts: FileImportUICopy.StripReadouts {
+        FileImportUICopy.runStripReadouts(
+            jobState: staging.jobState,
+            progress: progress,
+            modelName: staging.picks.modelChoice.modelName
+        )
+    }
+
+    private var tone: FileImportUICopy.RunTone {
+        FileImportUICopy.runStripTone(jobState: staging.jobState)
+    }
+
+    private var glyphKind: FileImportUICopy.RunGlyph {
+        FileImportUICopy.runGlyphKind(
+            jobState: staging.jobState,
+            sentencesSaved: progress?.sentencesSaved
+        )
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            leftColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            rightRail
-                .frame(width: 300)
-                .background(Theme.liveStrip)
+        VStack(spacing: 0) {
+            scene
+            strip
         }
         .background(Theme.window)
     }
 
-    // MARK: - Left column
+    // MARK: - Centered scene
 
-    private var leftColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FileImportBriefHeader(
-                eyebrow: FileImportUICopy.stagingEyebrow,
-                fileName: staging.fileName,
-                factsLine: FileImportUICopy.factsLine(
-                    durationMS: staging.durationMS,
-                    format: staging.formatReadout,
-                    fileSizeBytes: staging.fileSizeBytes,
-                    track: staging.trackReadout
-                )
-            )
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            Spacer(minLength: 16)
-            stateBlock
-                .frame(maxWidth: .infinity)
-            Spacer(minLength: 16)
-        }
-    }
-
-    private var stateBlock: some View {
-        VStack(spacing: 12) {
-            FileImportGlyphTile(size: 56)
-                .opacity(reduceMotion || staging.jobState == .prompting ? 1 : 0.85)
-            Text(brief.title)
-                .font(.system(size: 20, weight: .bold))
+    private var scene: some View {
+        let currentBrief = brief
+        return VStack(spacing: 0) {
+            glyphTile
+            Text(currentBrief.title)
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
                 .multilineTextAlignment(.center)
-            Text(brief.body)
-                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 560)
+                .padding(.top, 16)
+            Text(currentBrief.body)
+                .font(.system(size: 12))
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 360)
-        }
-        .padding(.horizontal, 28)
-    }
-
-    // MARK: - Right rail
-
-    private var rightRail: some View {
-        VStack(alignment: .leading, spacing: 0) {
+                .frame(maxWidth: 440)
+                .padding(.top, 6)
             FileImportStepsView(
                 states: FileImportStepsView.states(
                     jobState: staging.jobState,
@@ -86,14 +78,46 @@ struct FileImportRunView: View {
                 ),
                 subtitles: stepSubtitles
             )
-            .padding(.top, 28)
-            progressBlock
-                .padding(.top, 28)
-            Spacer(minLength: 16)
-            railFoot
+            .frame(maxWidth: 440, alignment: .leading)
+            .padding(.top, 24)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 20)
+        .padding(.horizontal, 42)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var glyphTile: some View {
+        let kind = glyphKind
+        let fill: Color = switch kind {
+        case .calm: Theme.tileFill
+        case .coral: FileImportPalette.coralSoft
+        case .amber: FileImportPalette.amberInk.opacity(0.12)
+        case .green: Theme.dotGreen.opacity(0.12)
+        }
+        let border: Color = switch kind {
+        case .calm: Theme.divider
+        case .coral: FileImportPalette.coralLine
+        case .amber: FileImportPalette.amberInk.opacity(0.3)
+        case .green: Theme.dotGreen.opacity(0.12)
+        }
+        let iconColor: Color = switch kind {
+        case .calm: Theme.secondaryText
+        case .coral: FileImportPalette.coralInk
+        case .amber: FileImportPalette.amberInk
+        case .green: Theme.dotGreen
+        }
+        return Image(systemName: FileImportUICopy.runGlyphIcon(jobState: staging.jobState))
+            .font(.system(size: 21, weight: .semibold))
+            .foregroundStyle(iconColor)
+            .frame(width: 46, height: 46)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(fill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(border, lineWidth: 1)
+            )
+            .accessibilityHidden(true)
     }
 
     private var stepSubtitles: [String] {
@@ -115,53 +139,205 @@ struct FileImportRunView: View {
         staging.displayedProvider(model: model)
     }
 
-    private var readouts: (left: String, right: String) {
-        FileImportUICopy.runReadouts(
-            jobState: staging.jobState,
-            progress: progress,
-            modelName: staging.picks.modelChoice.modelName
-        )
+    // MARK: - Progression strip
+
+    /// The strip's width reserved for its right-end control, which the
+    /// top row leaves clear so the clock never runs under it.
+    private var controlWidth: CGFloat {
+        switch staging.jobState {
+        case .checkingOut, .preparing, .transcribing:
+            26
+        case .cancelling, .finalizing:
+            18
+        case .prompting, .staged, .preflight:
+            0
+        }
     }
 
-    private var progressBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(staging.jobState == .finalizing ? Theme.dotGreen : Theme.accentPink)
-                    .frame(width: 7, height: 7)
-                Text(FileImportUICopy.runTag(for: staging.jobState))
-                    .font(.system(size: 11, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(Theme.primaryText)
-                Text("· \(staging.fileName)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+    private var strip: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                stripTopRow
+                progressBar
+                    .padding(.top, 12)
+                stripMeta
+                    .padding(.top, 10)
             }
-            progressBar
-            HStack(alignment: .top, spacing: 8) {
-                Text(readouts.left)
-                Spacer(minLength: 8)
-                Text(readouts.right)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(stripAccessibilityLabel)
+            stripControl
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .background(Theme.liveStrip)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+        }
+    }
+
+    private var stripTopRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(toneColor)
+                Text(FileImportUICopy.runTag(for: staging.jobState))
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.3)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Text(staging.fileName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+            Spacer(minLength: 10)
+            if let time = readouts.time {
+                Text(time)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .padding(.trailing, controlWidth > 0 ? controlWidth + 10 : 0)
+        .frame(height: controlWidth > 0 ? controlWidth : nil)
+    }
+
+    private var toneColor: Color {
+        switch tone {
+        case .calm: Theme.secondaryText
+        case .coral: Theme.accentPink
+        case .amber: FileImportPalette.amberInk
+        case .green: Theme.dotGreen
+        }
+    }
+
+    /// The strip's right-end control: the circular cancel button while
+    /// the run can still be cancelled, the spinner while it drains, and
+    /// nothing once the prompt takes over.
+    @ViewBuilder
+    private var stripControl: some View {
+        switch staging.jobState {
+        case .checkingOut, .preparing, .transcribing:
+            Button {
+                model.cancelImportRun()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Theme.cardFill))
+                    .overlay(Circle().stroke(Theme.dividerStrong))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .accessibilityLabel("Cancel transcription")
+            .help("Cancel transcription")
+        case .cancelling, .finalizing:
+            ProgressView()
+                .controlSize(.small)
+                .tint(toneColor)
+                .frame(width: 18, height: 18)
+                .accessibilityLabel(spinnerLabel)
+        case .prompting, .staged, .preflight:
+            EmptyView()
+        }
+    }
+
+    private var spinnerLabel: String {
+        staging.jobState == .finalizing ? "Finishing up" : "Cancelling transcription"
+    }
+
+    /// The custom progress bar: the determinate gradient fill, or the
+    /// sliding marker while the run has no total to measure against.
+    private var progressBar: some View {
+        let indeterminate = FileImportUICopy.showsIndeterminate(
+            jobState: staging.jobState, progress: progress
+        )
+        return GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(FileImportPalette.stripTrack)
+                if indeterminate {
+                    Capsule()
+                        .fill(Theme.translationTeal)
+                        .frame(width: width * 0.34)
+                        .offset(x: indeterminateOffset(width: width))
+                        .animation(
+                            reduceMotion
+                                ? nil
+                                : .easeInOut(duration: 1.9).repeatForever(autoreverses: false),
+                            value: isBarSliding
+                        )
+                } else {
+                    Capsule()
+                        .fill(Theme.Gradients.translationBar)
+                        .frame(width: width * fraction)
+                }
+            }
+            .frame(height: 5)
+            .clipShape(Capsule())
+        }
+        .frame(height: 5)
+        .onAppear {
+            isBarSliding = !reduceMotion
+        }
+        .onChange(of: reduceMotion) { _, reduce in
+            isBarSliding = !reduce
+        }
+    }
+
+    /// The indeterminate marker's offset: sweeping across the bar, or
+    /// parked mid-bar when reduced motion holds the run to a static bar.
+    private func indeterminateOffset(width: CGFloat) -> CGFloat {
+        if reduceMotion {
+            return width * 0.33
+        }
+        return isBarSliding ? width * 1.02 : -width * 0.374
+    }
+
+    private var stripMeta: some View {
+        let current = readouts
+        return HStack(alignment: .top, spacing: 8) {
+            Text(current.leading)
+                .font(.system(
+                    size: 10,
+                    weight: current.leadingEmphasized ? .bold : .regular,
+                    design: .monospaced
+                ))
+                .foregroundStyle(
+                    current.leadingEmphasized ? Theme.primaryText : Theme.secondaryText
+                )
+            Spacer(minLength: 8)
+            if let trailing = current.trailing {
+                Text(trailing)
                     .multilineTextAlignment(.trailing)
             }
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(Theme.secondaryText)
         }
+        .font(.system(size: 10, design: .monospaced))
+        .monospacedDigit()
+        .foregroundStyle(Theme.secondaryText)
     }
 
-    @ViewBuilder
-    private var progressBar: some View {
-        if FileImportUICopy.showsIndeterminate(jobState: staging.jobState, progress: progress) {
-            ProgressView()
-                .progressViewStyle(.linear)
-                .tint(Theme.translationTeal)
-        } else {
-            ProgressView(value: fraction, total: 1)
-                .progressViewStyle(.linear)
-                .tint(Theme.translationTeal)
+    /// The strip's combined spoken label: tag, file, clock, and both
+    /// readouts. The right-end control stays separately actionable.
+    private var stripAccessibilityLabel: String {
+        let current = readouts
+        var parts = [
+            FileImportUICopy.runTag(for: staging.jobState),
+            staging.fileName
+        ]
+        if let time = current.time {
+            parts.append(time)
         }
+        parts.append(current.leading)
+        if let trailing = current.trailing {
+            parts.append(trailing)
+        }
+        return parts.joined(separator: ", ")
     }
 
     private var fraction: Double {
@@ -173,50 +349,5 @@ struct FileImportRunView: View {
             processedMS: progress.processedMS,
             totalMS: progress.totalMS
         )
-    }
-
-    // MARK: - Rail foot
-
-    @ViewBuilder
-    private var railFoot: some View {
-        switch staging.jobState {
-        case .checkingOut, .preparing, .transcribing:
-            Button("Cancel transcription") {
-                model.cancelImportRun()
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.primaryText)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Theme.cardFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Theme.cardStroke)
-                    )
-            )
-            .buttonStyle(.plain)
-            .accessibilityLabel("Cancel transcription")
-        case .cancelling:
-            spinner(label: "Cancelling transcription")
-        case .finalizing:
-            spinner(label: "Finishing up")
-        case .prompting, .staged, .preflight:
-            EmptyView()
-        }
-    }
-
-    private func spinner(label: String) -> some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.secondaryText)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
     }
 }
