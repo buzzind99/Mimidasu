@@ -33,6 +33,7 @@ struct SettingsKeyCard: View {
             }
             if provider.isLLM {
                 modelField
+                maxConnectionsField
             }
         }
         .padding(16)
@@ -162,6 +163,31 @@ struct SettingsKeyCard: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(Palette.mutedText)
             }
+        }
+    }
+
+    /// The bound only governs LLM-kind archive runs, so it lives with the
+    /// provider's other LLM-only control rather than in a shared card.
+    private var maxConnectionsField: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            settingsDivider()
+            KickerLabel("ARCHIVE BULK TRANSLATION", color: Palette.label, size: 9.5)
+            Picker(
+                "Archive bulk translation",
+                selection: $settings.archiveConcurrencyLevel
+            ) {
+                ForEach(ArchiveConcurrencyLevel.allCases, id: \.self) { level in
+                    Text("\(level.rawValue)")
+                        .tag(level)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .tint(Palette.accent)
+            .accessibilityLabel("Archive bulk translation")
+            Text("Max simultaneous requests.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.mutedText)
         }
     }
 
