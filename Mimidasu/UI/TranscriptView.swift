@@ -121,131 +121,136 @@ struct TranscriptView: View {
             surface: retranslateSurface,
             target: retranslateTarget
         )
-        return ScrollViewReader { proxy in
-            List {
-                PinnedListAnchorRow(id: Self.topAnchorID, topPadding: 16)
-                if entries.isEmpty {
-                    emptyState(canStage: canStage)
-                        .pinnedListRow(
-                            insets: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
-                        )
-                }
-                ForEach(entries) { entry in
-                    TranscriptRow(
-                        entry: entry,
-                        gutterTemplate: gutterTemplate,
-                        translationCell: pane.translationCell(for: entry.sentence.index),
-                        displayLanguage: displayLanguage,
-                        annotation: readingAnnotation,
-                        scale: uiScale,
-                        cursorMode: cursorMode,
-                        onCopy: { text in model.copySnippet(text) },
-                        onLookup: { request in
-                            model.handleLookupTap(
-                                request,
-                                anchor: .transcript(
-                                    sentenceIndex: entry.sentence.index,
-                                    tokenIndex: request.tappedAt
+        return Group {
+            if entries.isEmpty {
+                emptyState(canStage: canStage)
+                    .background(
+                        isEmptyDropTargeted && canStage
+                            ? Theme.accentPink.opacity(0.06)
+                            : Color.clear
+                    )
+                    .dropDestination(for: URL.self) { urls, _ in
+                        let currentPane = model.pane
+                        guard currentPane.entries.isEmpty, currentPane.openArchive == nil,
+                              model.importStaging == nil, let first = urls.first
+                        else { return false }
+                        return model.stageImportedFile(url: first, securityScoped: true)
+                    } isTargeted: { targeted in
+                        isEmptyDropTargeted = targeted && canStage
+                    }
+            } else {
+                ScrollViewReader { proxy in
+                    List {
+                        PinnedListAnchorRow(id: Self.topAnchorID, topPadding: 16)
+                        ForEach(entries) { entry in
+                            TranscriptRow(
+                                entry: entry,
+                                gutterTemplate: gutterTemplate,
+                                translationCell: pane.translationCell(for: entry.sentence.index),
+                                displayLanguage: displayLanguage,
+                                annotation: readingAnnotation,
+                                scale: uiScale,
+                                cursorMode: cursorMode,
+                                onCopy: { text in model.copySnippet(text) },
+                                onLookup: { request in
+                                    model.handleLookupTap(
+                                        request,
+                                        anchor: .transcript(
+                                            sentenceIndex: entry.sentence.index,
+                                            tokenIndex: request.tappedAt
+                                        )
+                                    )
+                                },
+                                lookupPopover: { tokenIndex in
+                                    lookupPopover(entry.sentence.index, tokenIndex)
+                                },
+                                lookupAnchorToken: {
+                                    guard case let .transcript(sentenceIndex, tokenIndex) = model.tapLookup.anchor,
+                                          sentenceIndex == entry.sentence.index
+                                    else { return nil }
+                                    return tokenIndex
+                                },
+                                annotationEpoch: annotationEpoch,
+                                isFavorite: favorites,
+                                onRetry: { sentence in model.retranslate.retranslateSentence(sentence) },
+                                plan: plan,
+                                fadesIn: TranscriptScrollPin.rowFadesIn(
+                                    in: mode, isNewest: entry.id == newestID
                                 )
                             )
-                        },
-                        lookupPopover: { tokenIndex in
-                            lookupPopover(entry.sentence.index, tokenIndex)
-                        },
-                        lookupAnchorToken: {
-                            guard case let .transcript(sentenceIndex, tokenIndex) = model.tapLookup.anchor,
-                                  sentenceIndex == entry.sentence.index
-                            else { return nil }
-                            return tokenIndex
-                        },
-                        annotationEpoch: annotationEpoch,
-                        isFavorite: favorites,
-                        onRetry: { sentence in model.retranslate.retranslateSentence(sentence) },
-                        plan: plan,
-                        fadesIn: TranscriptScrollPin.rowFadesIn(
-                            in: mode, isNewest: entry.id == newestID
+                            .id(entry.id)
+                            .pinnedListRow(
+                                insets: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+                            )
+                        }
+                        PinnedListAnchorRow(id: Self.bottomAnchorID, bottomPadding: 12)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(
+                        isEmptyDropTargeted && canStage
+                            ? Theme.accentPink.opacity(0.06)
+                            : Color.clear
+                    )
+                    // Circular jump buttons, stacked bottom-trailing (clears the
+                    // toast zone at the top-trailing corner where the toast stack
+                    // mounts).
+                    .overlay(alignment: .bottomTrailing) {
+                        ScrollJumpButtons(scroll: scroll, proxy: proxy)
+                            .padding(.trailing, 24)
+                            .padding(.bottom, 20)
+                    }
+                    // The bottom marker row is 1pt tall; without this List enforces
+                    // a minimum row height that would keep it from sitting flush.
+                    .environment(\.defaultMinListRowHeight, 1)
+                    .onScrollGeometryChange(for: TranscriptScrollPin.Snapshot.self) { geometry in
+                        TranscriptScrollPin.Snapshot(
+                            offsetY: geometry.contentOffset.y,
+                            contentHeight: geometry.contentSize.height,
+                            containerHeight: geometry.containerSize.height,
+                            insetTop: geometry.contentInsets.top,
+                            insetBottom: geometry.contentInsets.bottom
                         )
-                    )
-                    .id(entry.id)
-                    .pinnedListRow(
-                        insets: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
-                    )
+                    } action: { old, new in
+                        scroll.handle(old: old, new: new, proxy: proxy)
+                    }
+                    .onChange(of: model.pane.entriesRevision) { _, _ in
+                        // Structural changes only — a new entry, a record swap, a
+                        // clear. A landed translation grows its row instead, and the
+                        // geometry tick re-anchors for that while pinned; it must not
+                        // re-diff the list for every landing.
+                        guard TranscriptScrollPin.followsTail(in: mode) else { return }
+                        scroll.reAnchor(proxy)
+                    }
+                    .onChange(of: model.pane.openSessionID) { _, newID in
+                        // A record opens at its oldest sentence; the live feed
+                        // resumes following its tail. A second record is a change
+                        // too: the mode does not move, the content does.
+                        scroll.applyRecord(newID, proxy: proxy)
+                    }
+                    .onAppear {
+                        // List has no `.initialOffset` anchor (ScrollView-only);
+                        // start pinned at the newest sentence — unless a record is
+                        // already open, which starts at its oldest.
+                        scroll.applyRecord(model.pane.openSessionID, proxy: proxy)
+                        guard TranscriptScrollPin.followsTail(in: scrollMode) else { return }
+                        scroll.reAnchor(proxy)
+                    }
+                    .onChange(of: readingAnnotation) { _, _ in
+                        // Mode toggles resize every row; re-anchor if pinned.
+                        scroll.reAnchor(proxy)
+                    }
+                    .onChange(of: uiScale) { _, _ in
+                        // Scaling resizes every row; re-anchor if pinned.
+                        scroll.reAnchor(proxy)
+                    }
+                    .onChange(of: cursorMode) { _, _ in
+                        // Dictionary mode restructures every row's flow children
+                        // (per-token units, no plain-run folding), changing row
+                        // heights; re-anchor if pinned.
+                        scroll.reAnchor(proxy)
+                    }
                 }
-                PinnedListAnchorRow(id: Self.bottomAnchorID, bottomPadding: 12)
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(
-                isEmptyDropTargeted && canStage
-                    ? Theme.accentPink.opacity(0.06)
-                    : Color.clear
-            )
-            // Circular jump buttons, stacked bottom-trailing (clears the
-            // toast zone at the top-trailing corner where the toast stack
-            // mounts).
-            .overlay(alignment: .bottomTrailing) {
-                ScrollJumpButtons(scroll: scroll, proxy: proxy)
-                    .padding(.trailing, 24)
-                    .padding(.bottom, 20)
-            }
-            // The bottom marker row is 1pt tall; without this List enforces
-            // a minimum row height that would keep it from sitting flush.
-            .environment(\.defaultMinListRowHeight, 1)
-            .onScrollGeometryChange(for: TranscriptScrollPin.Snapshot.self) { geometry in
-                TranscriptScrollPin.Snapshot(
-                    offsetY: geometry.contentOffset.y,
-                    contentHeight: geometry.contentSize.height,
-                    containerHeight: geometry.containerSize.height,
-                    insetTop: geometry.contentInsets.top,
-                    insetBottom: geometry.contentInsets.bottom
-                )
-            } action: { old, new in
-                scroll.handle(old: old, new: new, proxy: proxy)
-            }
-            .onChange(of: model.pane.entriesRevision) { _, _ in
-                // Structural changes only — a new entry, a record swap, a
-                // clear. A landed translation grows its row instead, and the
-                // geometry tick re-anchors for that while pinned; it must not
-                // re-diff the list for every landing.
-                guard TranscriptScrollPin.followsTail(in: mode) else { return }
-                scroll.reAnchor(proxy)
-            }
-            .onChange(of: model.pane.openSessionID) { _, newID in
-                // A record opens at its oldest sentence; the live feed
-                // resumes following its tail. A second record is a change
-                // too: the mode does not move, the content does.
-                scroll.applyRecord(newID, proxy: proxy)
-            }
-            .onAppear {
-                // List has no `.initialOffset` anchor (ScrollView-only);
-                // start pinned at the newest sentence — unless a record is
-                // already open, which starts at its oldest.
-                scroll.applyRecord(model.pane.openSessionID, proxy: proxy)
-                guard TranscriptScrollPin.followsTail(in: scrollMode) else { return }
-                scroll.reAnchor(proxy)
-            }
-            .onChange(of: readingAnnotation) { _, _ in
-                // Mode toggles resize every row; re-anchor if pinned.
-                scroll.reAnchor(proxy)
-            }
-            .onChange(of: uiScale) { _, _ in
-                // Scaling resizes every row; re-anchor if pinned.
-                scroll.reAnchor(proxy)
-            }
-            .onChange(of: cursorMode) { _, _ in
-                // Dictionary mode restructures every row's flow children
-                // (per-token units, no plain-run folding), changing row
-                // heights; re-anchor if pinned.
-                scroll.reAnchor(proxy)
-            }
-            .dropDestination(for: URL.self) { urls, _ in
-                let currentPane = model.pane
-                guard currentPane.entries.isEmpty, currentPane.openArchive == nil,
-                      model.importStaging == nil, let first = urls.first
-                else { return false }
-                return model.stageImportedFile(url: first, securityScoped: true)
-            } isTargeted: { targeted in
-                isEmptyDropTargeted = targeted && canStage
             }
         }
     }
@@ -306,8 +311,10 @@ struct TranscriptView: View {
     /// The empty pane: the live-session invitation, then the one import
     /// entry — a divider and the drop tile while staging can engage. The
     /// tile exists only here while the pane is empty and no import is
-    /// under way; the List-root drop target covers the whole pane under
-    /// the same gate. The first dropped file stages.
+    /// under way; the pane-wide drop target covers the whole pane under
+    /// the same gate. The first dropped file stages. The block fills the
+    /// pane's height so its contents center as one unit, tile included
+    /// or not.
     private func emptyState(canStage: Bool) -> some View {
         VStack(spacing: 8) {
             Text("No transcript yet")
@@ -338,9 +345,8 @@ struct TranscriptView: View {
                 .padding(.top, 4)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 16)
-        .padding(.top, 80)
         .padding(.bottom, 24)
     }
 }
