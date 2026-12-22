@@ -30,7 +30,7 @@ final class TranscriptTranslationCell {
 /// that composes the pane. The archive projection keeps the one stored copy
 /// of the open summary; `openArchive` joins that copy with these rows.
 ///
-/// Two signals, because the two kinds of change cost differently:
+/// Three signals, because the kinds of change cost differently:
 ///
 /// - `entriesRevision` is structural: a row was appended, or the pane's whole
 ///   contents were replaced (session begin, record open, clear). Reading
@@ -39,6 +39,10 @@ final class TranscriptTranslationCell {
 ///   `entries` does *not* observe it; a row observes its own
 ///   `TranscriptTranslationCell` instead, and the few surfaces whose output
 ///   depends on landed text read `entriesIncludingLandings`.
+/// - `liveFeedRevision` is a replacement event: a fresh live session started.
+///   Only `beginLiveSession()` bumps it, because a new live transcript leaves
+///   `openSessionID` nil just as the old one did; a scroll owner needs the
+///   event to tell a fresh live feed from more rows of the same feed.
 @Observable
 @MainActor
 final class TranscriptPane {
@@ -60,6 +64,11 @@ final class TranscriptPane {
     /// O(1) landing signal: an in-place translation swap bumps it and leaves
     /// `entriesRevision` alone.
     private(set) var landingRevision = 0
+
+    /// O(1) replacement signal: bumped once per fresh live transcript and by
+    /// no other operation. Appends, landings, record opens and closes stay on
+    /// the same feed and never touch it.
+    private(set) var liveFeedRevision = 0
 
     /// Σ sentence text lengths (translations excluded), maintained
     /// incrementally instead of re-summing the transcript per render.
@@ -127,6 +136,7 @@ final class TranscriptPane {
         viewingLanguage = nil
         replaceRows(with: [])
         characterCount = 0
+        liveFeedRevision &+= 1
     }
 
     /// Appends one finalized sentence to the live feed.

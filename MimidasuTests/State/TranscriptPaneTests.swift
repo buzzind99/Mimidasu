@@ -432,4 +432,65 @@ extension TranscriptPaneTests {
 
         #expect(fixture.pane.landingRevision == landing, "an identical redelivery writes no signal")
     }
+
+    // MARK: - Live replacement signal
+
+    @Test("beginLiveSession is the only operation that bumps the live replacement signal")
+    func beginLiveSessionIsTheOnlyLiveReplacementBump() throws {
+        let fixture = makeArchiveFixture()
+        let id = try #require(fixture.id)
+        let pane = fixture.pane
+        #expect(pane.liveFeedRevision == 0)
+
+        pane.append(testSentence(0, text: "おはよう", span: 1))
+        #expect(pane.land(SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0))
+        #expect(pane.liveFeedRevision == 0, "an append and a landing are not replacements")
+
+        #expect(pane.openSession(id: id))
+        pane.selectViewingLanguage("fr")
+        #expect(
+            pane.liveFeedRevision == 0,
+            "opening a record and switching its language are not replacements"
+        )
+
+        pane.closeSession()
+        #expect(pane.liveFeedRevision == 0, "closing a record is not a replacement")
+        #expect(!pane.openSession(id: id + 999))
+        #expect(pane.liveFeedRevision == 0, "a refused open changes nothing")
+
+        pane.beginLiveSession()
+        #expect(pane.liveFeedRevision == 1, "a fresh live session bumps the signal exactly once")
+
+        pane.append(testSentence(0, text: "こんにちは", span: 1))
+        #expect(pane.liveFeedRevision == 1, "rows of the new session leave the signal alone")
+
+        pane.beginLiveSession()
+        #expect(pane.liveFeedRevision == 2, "every fresh live session is a replacement")
+    }
+
+    @Test("only a live replacement wakes a reader of the replacement signal")
+    func onlyLiveReplacementWakesTheReplacementSignalReader() async throws {
+        let fixture = makeArchiveFixture()
+        let id = try #require(fixture.id)
+        let pane = fixture.pane
+        let reader = ObservedValuesRecorder(read: { pane.liveFeedRevision })
+
+        pane.append(testSentence(0, text: "おはよう", span: 1))
+        pane.land(SentenceTranslation(lang: "fr", text: "Bonjour"), index: 0)
+        #expect(pane.openSession(id: id))
+        pane.selectViewingLanguage("fr")
+        pane.closeSession()
+        await flushObservations()
+
+        #expect(reader.values.isEmpty, "row edits, record opens, and clears never bump it")
+
+        pane.beginLiveSession()
+        await flushObservations()
+
+        #expect(reader.values == [1])
+
+        pane.append(testSentence(0, text: "こんにちは", span: 1))
+        await flushObservations()
+        #expect(reader.values == [1], "the following rows belong to the same replacement")
+    }
 }
