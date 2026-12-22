@@ -6,7 +6,7 @@ import SwiftUI
 /// here; the transcript opens only at a terminal outcome.
 struct FileImportRunView: View {
     var model: AppModel
-    let staging: FileImportStaging
+    let staging: StagedImportState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBarSliding = false
@@ -144,12 +144,12 @@ struct FileImportRunView: View {
     /// The strip's width reserved for its right-end control, which the
     /// top row leaves clear so the clock never runs under it.
     private var controlWidth: CGFloat {
-        switch staging.jobState {
+        switch staging.control {
         case .checkingOut, .preparing, .transcribing:
             26
         case .cancelling, .finalizing:
             18
-        case .prompting, .staged, .preflight:
+        case .prompting, .staging, .awaitingConfirmation, .preflight:
             0
         }
     }
@@ -218,7 +218,7 @@ struct FileImportRunView: View {
     /// nothing once the prompt takes over.
     @ViewBuilder
     private var stripControl: some View {
-        switch staging.jobState {
+        switch staging.control {
         case .checkingOut, .preparing, .transcribing:
             Button {
                 model.cancelImportRun()
@@ -241,7 +241,7 @@ struct FileImportRunView: View {
                 .tint(toneColor)
                 .frame(width: 18, height: 18)
                 .accessibilityLabel(spinnerLabel)
-        case .prompting, .staged, .preflight:
+        case .prompting, .staging, .awaitingConfirmation, .preflight:
             EmptyView()
         }
     }
@@ -342,7 +342,7 @@ struct FileImportRunView: View {
 
     private var fraction: Double {
         guard let progress else { return 0 }
-        if staging.jobState == .prompting, progress.totalMS == 0 {
+        if staging.control == .prompting, progress.totalMS == 0 {
             return 1
         }
         return FileImportUICopy.progressFraction(

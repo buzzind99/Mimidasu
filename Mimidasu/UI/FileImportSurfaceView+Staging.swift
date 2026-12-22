@@ -492,7 +492,7 @@ extension FileImportStagingView {
 }
 
 @MainActor
-extension FileImportStaging {
+extension StagedImportState {
     /// The archive plan for the staging picks' target and selected
     /// provider: an explicit selection so the plan resolves the tier the
     /// import actually offers for that pair.

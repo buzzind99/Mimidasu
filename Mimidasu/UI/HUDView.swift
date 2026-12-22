@@ -36,8 +36,8 @@ struct HUDView: View {
                    jobState: staging.jobState,
                    progress: staging.progress,
                    isProbing: staging.isProbing,
-                   probeFailed: stagingProbeFailed(staging),
-                   phase2Pending: model.pendingImportPhase2Confirmation
+                   probeFailed: staging.probeRefused,
+                   phase2Pending: staging.isAwaitingConfirmation
                )
             {
                 Text(summary)
@@ -66,18 +66,6 @@ struct HUDView: View {
         }
         .frame(minWidth: 360, minHeight: 170)
         .overlay(alignment: .topTrailing) { headerButtons }
-    }
-
-    /// Whether the staged import's probe was refused, either by the
-    /// staging probe itself or by a failure the job recorded on staging.
-    private func stagingProbeFailed(_ staging: FileImportStaging) -> Bool {
-        if staging.failureReason != nil {
-            return true
-        }
-        if case .failed = staging.probeOutcome {
-            return true
-        }
-        return false
     }
 
     /// Top-trailing cluster: padlock beside a trailing column of the close

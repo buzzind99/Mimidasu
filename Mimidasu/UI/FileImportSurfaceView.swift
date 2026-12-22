@@ -7,28 +7,21 @@ import SwiftUI
 /// the run during it.
 struct FileImportSurfaceView: View {
     var model: AppModel
-    let staging: FileImportStaging
+    let staging: StagedImportState
 
     @State private var isDropTargeted = false
-
-    /// Whether a drop may swap the staged file: staged, and not inside
-    /// the initial probe (no outcome yet), where a swap would be
-    /// refused silently.
-    private var canSwapStagedFile: Bool {
-        staging.jobState == .staged && (staging.probeOutcome != nil || !staging.isProbing)
-    }
 
     var body: some View {
         content
             .dropDestination(for: URL.self) { urls, _ in
-                guard canSwapStagedFile, let first = urls.first else { return false }
+                guard staging.canSwapFile, let first = urls.first else { return false }
                 model.swapStagedFile(url: first, securityScoped: true)
                 return true
             } isTargeted: { targeted in
                 isDropTargeted = targeted
             }
             .overlay {
-                if isDropTargeted, canSwapStagedFile {
+                if isDropTargeted, staging.canSwapFile {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Theme.accentPink, lineWidth: 2)
                         .padding(10)
@@ -42,22 +35,23 @@ struct FileImportSurfaceView: View {
 
     @ViewBuilder
     private var content: some View {
-        if case .failed = staging.probeOutcome {
+        switch staging.panel {
+        case .probeError:
             FileImportProbeErrorView(model: model, staging: staging)
-        } else if staging.jobState == .staged || staging.jobState == .preflight {
+        case .staging:
             FileImportStagingView(model: model, staging: staging)
-        } else {
+        case .run:
             FileImportRunView(model: model, staging: staging)
         }
     }
 
     private func handleEscape() {
-        switch staging.jobState {
-        case .staged, .preflight:
+        switch staging.escapeAction {
+        case .cancelStaging:
             model.cancelStaging()
-        case .checkingOut, .preparing, .transcribing, .cancelling:
+        case .cancelRun:
             model.cancelImportRun()
-        case .prompting, .finalizing:
+        case .none:
             break
         }
     }
@@ -76,7 +70,7 @@ private enum FileImportAmberTint {
 /// columns, no facts.
 struct FileImportProbeErrorView: View {
     var model: AppModel
-    let staging: FileImportStaging
+    let staging: StagedImportState
 
     var body: some View {
         VStack(spacing: 0) {
@@ -146,20 +140,9 @@ struct FileImportProbeErrorView: View {
         Self.failure(for: staging) != nil
     }
 
-    /// The refusal to show: a swap rejection when the latest swap was
-    /// refused, else the failure the job recorded, else the probe
-    /// outcome's own failure.
-    static func failure(for staging: FileImportStaging) -> FileProbeFailure? {
-        if let failure = staging.swapRejection {
-            return failure
-        }
-        if let failure = staging.failureReason {
-            return failure
-        }
-        if case let .failed(failure) = staging.probeOutcome {
-            return failure
-        }
-        return nil
+    /// The refusal to show, read from the owner's published answer.
+    static func failure(for staging: StagedImportState) -> FileProbeFailure? {
+        staging.probeFailure
     }
 }
 
@@ -407,7 +390,7 @@ struct FileImportWorkspaceFooter: View {
 /// the left, translation on the right.
 struct FileImportStagingView: View {
     var model: AppModel
-    let staging: FileImportStaging
+    let staging: StagedImportState
 
     /// The target and provider pickers' popover presentation, driven
     /// from the columns extension.
@@ -418,14 +401,14 @@ struct FileImportStagingView: View {
         staging.picks
     }
 
-    /// Pick edits freeze while a probe is in flight or the press is in
-    /// preflight: the model drops them, so the controls stand disabled
-    /// rather than looking dead.
+    /// Pick edits are legal only on the owner's settled staged panel; the
+    /// controls stand disabled whenever an edit would be dropped.
     var picksDisabled: Bool {
-        staging.isProbing || staging.jobState != .staged
+        !staging.canEditPicks
     }
 
     var body: some View {
+        let answer = readiness
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -448,10 +431,8 @@ struct FileImportStagingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             FileImportWorkspaceFooter(
-                note: providerPickUnavailable
-                    ? FileImportUICopy.providerUnavailableNote(provider: picks.provider)
-                    : nil,
-                transcribeDisabled: transcribeDisabled,
+                note: answer.providerUnavailableNote,
+                transcribeDisabled: !answer.canPress,
                 onCancel: { model.cancelStaging() },
                 onTranscribe: { Task { await model.pressTranscribe() } }
             )
@@ -472,16 +453,22 @@ struct FileImportStagingView: View {
         .frame(maxWidth: 450, alignment: .leading)
     }
 
+    /// The owner's press-readiness answer for this staged file, with the
+    /// environment facts outside the import folded in by the app model.
+    private var readiness: FileImportTranscribeReadiness {
+        model.importPressReadiness(for: staging)
+    }
+
     /// Whether any notice stands under the header: the running
-    /// translation note, or the warning slot below.
+    /// translation info note, or the warning slot below.
     private var showsNotices: Bool {
-        if staging.phase2Running, model.archiveTranslationRunning {
-            return true
-        }
-        if staging.swapRejection != nil {
-            return true
-        }
-        return staging.noticeTitle != nil && staging.noticeBody != nil
+        showsPhase2RunningNotice || staging.warning != nil
+    }
+
+    private var showsPhase2RunningNotice: Bool {
+        staging.showsPhase2RunningNotice(
+            bulkTranslationRunning: model.archiveTranslationRunning
+        )
     }
 
     /// The notices under the header, in the established precedence:
@@ -489,7 +476,7 @@ struct FileImportStagingView: View {
     /// swap rejection suppresses the recorded notice.
     private var notices: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if staging.phase2Running, model.archiveTranslationRunning {
+            if showsPhase2RunningNotice {
                 FileImportStagingNotice(
                     tone: .info,
                     icon: "globe",
@@ -503,7 +490,8 @@ struct FileImportStagingView: View {
 
     @ViewBuilder
     private var warningNotice: some View {
-        if let rejection = staging.swapRejection {
+        switch staging.warning {
+        case let .swapRejected(rejection):
             let copy = FileImportUICopy.failureCopy(for: rejection)
             FileImportStagingNotice(
                 tone: .warn,
@@ -511,35 +499,15 @@ struct FileImportStagingView: View {
                 title: copy.title,
                 message: copy.body
             )
-        } else if let noticeTitle = staging.noticeTitle, let noticeBody = staging.noticeBody {
+        case let .notice(title, body):
             FileImportStagingNotice(
                 tone: .warn,
                 icon: "info.circle",
-                title: noticeTitle,
-                message: noticeBody
+                title: title,
+                message: body
             )
+        case nil:
+            EmptyView()
         }
-    }
-
-    /// The picked external provider is not offered as selectable (its
-    /// key is gone or its probe cleared), so the press would only
-    /// refuse at the phase-2 kick after a full transcription.
-    private var providerPickUnavailable: Bool {
-        FileImportUICopy.providerPickBlocksTranscribe(
-            translateAfter: picks.translateAfter, provider: picks.provider,
-            options: providerPlan.options
-        )
-    }
-
-    /// Transcribe waits for the probe, the target catalog, an on-disk
-    /// model for the pick, and a selectable picked provider — and the
-    /// press is one-shot once it lands.
-    private var transcribeDisabled: Bool {
-        staging.jobState != .staged
-            || staging.isProbing
-            || staging.probeOutcome == nil
-            || targetCatalogLoading
-            || providerPickUnavailable
-            || model.resolvedModelURL(for: picks.modelChoice) == nil
     }
 }
