@@ -203,8 +203,8 @@ extension CrispASREngine {
 
     /// Releases the C session (and the resident model) permanently. Not part
     /// of normal teardown — sessions stay warm so restarts are instant. Used
-    /// only when the factory discards the engine (e.g. the model file was
-    /// replaced, or the app quit).
+    /// only when the resident engine owner evicts or retires it (e.g. the
+    /// model file was replaced, or the app quit).
     ///
     /// A short bounded drain runs first: an in-flight decode/VAD job may
     /// still be running a C call in the runtime (a decode also holds a
@@ -213,7 +213,7 @@ extension CrispASREngine {
     /// and `true` returned. When a job outlived the grace, the session is
     /// deliberately leaked — never freed under a running C call — and
     /// `false` returned so the caller skips further runtime teardown too
-    /// (the factory latches its poisoned-runtime flag, so the quit-time
+    /// (the resident owner latches its poisoned-runtime flag, so the quit-time
     /// cached-model free is skipped as well; the OS reclaims the leak at
     /// exit). A session-less engine closes vacuously clean — an expired
     /// drain still reports the leak even then, since a job may still be
