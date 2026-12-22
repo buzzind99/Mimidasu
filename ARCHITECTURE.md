@@ -163,23 +163,31 @@ for the CLI and dev builds.
   chunk → `poll` from a 60 ms timer → `finish` (drain + final flush; the
   session **stays warm**). `flushUtterance` is the non-latching pause
   variant: it drains, decodes the open utterance, closes it, and resumes
-  cleanly. `close()` runs only when the factory retires the engine (model
-  swap or quit), never on session stop. Decodes run on a dedicated serial
+  cleanly. `close()` runs only when the resident owner evicts or retires
+  the engine (model swap or quit), never on session stop. Decodes run on a dedicated serial
   queue so `poll` never blocks behind a multi-second decode; session
   teardown is capture stop → channel finish/drain (consuming any airborne
   pause flush — the flush final lands through the normal final path) →
   poll timer → translation drain.
 - `ASREngine` protocol + factory: CrispASR when the runtime and model
-  resolve. The factory returns an `ASREngineBuild` — the engine plus the real
+  resolve. The factory is a pure builder returning an `ASREngineBuild` — the engine plus the real
   `ASREngineError` a stand-in replaces — so a load failure is never silently
   swallowed. A `FallbackPolicy` decides the fallback: DEBUG keeps the labeled
   mock transcriber (finals only, RMS-gated, randomized speech cadence) and
   records why; Release builds refuse it, so `begin` throws the captured
-  `dlerror` before any capture starts. The factory also holds a path-keyed
-  warm-engine cache, a `retired` latch, and a runtime-poison latch for a
-  leaked `close()`; a quit-time shutdown frees the process-cached VAD
-  models the runtime exposes (the FireRedVAD cache stays resident until
-  process exit).
+  `dlerror` before any capture starts. `ResidentASREngine` (one per
+  `SessionController`) owns the path-keyed warm-engine cache, warmed-path
+  readiness, the single warm-up chain, eviction, the `retired` latch, the
+  runtime-poison latch for a leaked `close()`, the begin/checkout claims,
+  and borrower leases: a live-session lease is recorded before the session
+  acquires the engine and lasts through `stop`'s `finish` (or is released
+  on an id-guarded failed acquire), and a file-import lease lasts until
+  terminal/exit settlement (released once before terminal delivery).
+  Eviction is refused while any lease is held, and eviction and quit-time
+  retirement close the engine off the main actor; retirement latches
+  without closing while a lease is active. A quit-time shutdown frees the
+  process-cached VAD models the runtime exposes (the FireRedVAD cache stays
+  resident until process exit).
 
 ### SentenceBuffer (`Session/`)
 - One final = one sentence: each ASR final is emitted immediately as exactly
@@ -867,8 +875,9 @@ for the CLI and dev builds.
   terminate-notification center, the HTTP translation transport, the
   Apple Intelligence probe, the translation/adapter settings, the archive
   store/read model, the Favorites store, and the dictionary engines.
-- `SessionController`: engine creation via `ASREngineFactory` + background
-  warm-up (path-keyed; a model switch re-arms it), capture wiring, the
+- `SessionController`: engine creation through `ResidentASREngine` (which
+  uses the pure `ASREngineFactory` builder) + background warm-up (path-keyed;
+  a model switch re-arms it), capture wiring, the
   sentence buffer, the 60 ms poll timer, ASR event → sentence handling,
   mid-session capture restart (no model reload), and pause/resume.
   `pause()` freezes only capture: the in-flight utterance is flushed
@@ -1032,6 +1041,15 @@ for the CLI and dev builds.
   stamped `source_kind=file` with `source_ext`/`file_size_bytes`. The
   original file is read in place under security-scoped access; only the
   transcript persists.
+- **Staged import:** `StagedImport` is the one owner of the staged session
+  facts, control phase, probe and press generations, pending press
+  confirmation, the observed active run job, and computed press acceptance;
+  `FileImportJob` reports only run-owned progress, prompt, restage, and
+  terminal facts back to it. Views render the owner's published state and
+  capability answers (press readiness also requires no run job still
+  attached during the restage handoff). The job's checked-out engine holds
+  its import lease through the run until terminal/exit settlement and
+  releases it before terminal reporting.
 - **UI:** the drop tile/surface stages a file, shows run progress (an ETA
   once five speech windows are measured), and opens the finished session
   in the archive; an interrupted run keeps its landed sentences.
@@ -1060,6 +1078,12 @@ for the CLI and dev builds.
   provenance suffix all render from one `RetranslateRowPlan`, so a row
   whose route is unavailable shows no button. The list uses a manual
   bottom-pin scroll model so follow-mode survives virtualization.
+  `TranscriptPane` bumps `liveFeedRevision` only in `beginLiveSession()`;
+  `PinnedScrollModel.applyLiveReplacement` consumes that live replacement
+  to re-pin and re-anchor the new feed (abandoning stale archive jumps),
+  and `TranscriptView` reconciles the signal on change and on appearance
+  so a scroll model created mid-session still follows the tail. Archive
+  opens still jump to the oldest sentence and stay unpinned.
 - **State split:** high-frequency partials (`LivePartialState`), the audio
   level ring (`AudioLevelState`), and latency (`LatencyState`) are small
   standalone observables, so partial-rate updates never re-render the
