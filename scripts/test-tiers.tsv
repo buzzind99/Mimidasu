@@ -160,6 +160,7 @@ suite	FileImportJobReviewFixTests	2	State
 suite	FileImportJobRunTests	2	State
 suite	FileImportJobTests	1	State
 suite	FileImportJobWindowCarryTests	2	State
+suite	StagedImportPressTests	2	State
 suite	FileImportMapperTests	2	State
 suite	FileImportSurfaceTests	2	UI
 suite	FileProbeTests	2	Audio
@@ -312,7 +313,7 @@ test	ArchiveTranslationPartialSummaryTests/quotaStoppedSummaryNamesFailedAndUnat
 test	FileImportJobTests/cancelDuringPreparingRestagesWithoutTranscribing	0	State
 test	FileImportJobTests/happyPathCompletes	0	State
 test	FileImportJobTests/noSpeechRestages	0	State
-test	FileImportJobTests/preflightCancelledProbeAborts	0	State
+test	StagedImportPressTests/preflightCancelledProbeAborts	0	State
 test	HTTPTranslationTransportTests/plainHTTPRejected	0	Translation
 test	HostCompatTests/archiveSchemaExecutes	0	Compatibility
 test	HostCompatTests/provenanceMigrationUpgradesOldShape	0	Compatibility

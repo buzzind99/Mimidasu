@@ -350,26 +350,31 @@ struct FileImportJobReviewFixTests {
     @Test("the press stat is captured before the probe and rechecked after checkout")
     func statOrderingAndRecheck() async {
         let order = FileImportObservedLog<[String]>([])
-        let result = FileImportJobFixtures.probeResult()
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            probeFn: { _, _ in
-                order.mutate { current in current.append("probe") }
-                return .ready(result, route: .audioFile)
-            },
-            statFn: { _ in
-                order.mutate { current in current.append("stat") }
-                return FileImportFileStat(sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a")
-            }
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: AppModelFileImportLockFixtures.tempFileURL(),
+            suite: "test.AppModelFileImportReviewFix.statorder"
         )
+        var seams = AppModelFileImportLockFixtures.testSeams(model: model)
+        let result = FileImportJobFixtures.probeResult()
+        seams.probeFn = { _, _ in
+            order.mutate { current in current.append("probe") }
+            return .ready(result, route: .audioFile)
+        }
+        seams.statFn = { _ in
+            order.mutate { current in current.append("stat") }
+            return FileImportFileStat(
+                sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a"
+            )
+        }
+        model.fileImportSeams = seams
 
-        await FileImportJobFixtures.pressAndProceed(harness)
+        await model.pressTranscribe()
 
-        #expect(await pollUntil { !harness.recorder.terminals.isEmpty })
-        #expect(order.value.first == "stat", "the press stat is captured before the probe")
-        #expect(order.value.filter { label in label == "probe" }.count == 1, "the probe runs once, after the press stat")
-        #expect(order.value.last == "stat", "stat again at the post-checkout revalidation")
-        #expect(order.value.count == 3)
+        #expect(await pollUntil(timeout: resultTimeout) { model.importStaging == nil })
+        #expect(
+            order.value == ["stat", "probe", "stat"],
+            "the press stat is captured before the single probe, then rechecked after checkout"
+        )
     }
 
     @Test("a file changed after the press stat restages unavailable with zero decodes")
@@ -382,22 +387,29 @@ struct FileImportJobReviewFixTests {
             state.spans = [(startS: 0, endS: 2)]
             state.decodeResults = [.success([FileImportJobFixtures.jaSegment()])]
         }
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            statFn: { _ in
-                calls.withLock { current in
-                    current += 1
-                    return current == 1 ? first : changed
-                }
-            }
+        let model = AppModelFileImportLockFixtures.stagedModel(
+            url: AppModelFileImportLockFixtures.tempFileURL(),
+            suite: "test.AppModelFileImportReviewFix.statchange"
         )
+        var seams = AppModelFileImportLockFixtures.testSeams(model: model, asrOverride: asr)
+        seams.statFn = { _ in
+            calls.withLock { current in
+                current += 1
+                return current == 1 ? first : changed
+            }
+        }
+        model.fileImportSeams = seams
 
-        await FileImportJobFixtures.pressAndProceed(harness)
+        await model.pressTranscribe()
 
-        #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "File unavailable")
+        #expect(await pollUntil(timeout: resultTimeout) {
+            model.importStaging?.noticeTitle == "File unavailable"
+        })
+        #expect(model.importStaging?.control == .staging)
+        #expect(model.importStaging?.jobState == .staged)
+        #expect(model.fileImportJob == nil)
         #expect(asr.decodeCalls == 0)
-        #expect(harness.projection.summaries.isEmpty)
+        #expect(model.archiveProjection.summaries.isEmpty)
     }
 
     @Test("an answered discard is honored even when quit latched during the prompt")
@@ -513,7 +525,7 @@ struct FileImportJobReviewFixTests {
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
         #expect(asr.vadCalls == 0)
         #expect(asr.decodeCalls == 0)
-        #expect(harness.job.staging.noticeTitle == "No speech detected")
+        #expect(harness.staging?.noticeTitle == "No speech detected")
     }
 
     @Test("the finalizing readout republishes with the drained saved count")
@@ -542,8 +554,8 @@ struct FileImportJobReviewFixTests {
         )
         let fixed = Date(timeIntervalSince1970: 12345)
 
-        let preparation = await harness.job.preparePress(
-            picks: harness.job.staging.picks, settingsTarget: "en", pressedAt: fixed
+        let preparation = await FileImportJobFixtures.preparePress(
+            harness, pressedAt: fixed
         )
 
         guard case let .ready(prepared) = preparation else {

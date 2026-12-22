@@ -37,10 +37,18 @@ extension FileImportSurfaceTests {
 
     private func fabricateStaging(
         picks: FileImportPicks, jobState: FileImportJobState, outcome: FileProbeOutcome?
-    ) -> FileImportStaging {
-        FileImportStaging(
+    ) -> StagedImportState {
+        let control: StagedImportControl = switch jobState {
+        case .staged:
+            .staging
+        case .preflight:
+            .preflight
+        default:
+            StagedImportControl(runState: jobState) ?? .staging
+        }
+        return StagedImportState(
             probeOutcome: outcome, isProbing: outcome == nil, picks: picks,
-            jobState: jobState, progress: nil, noticeTitle: nil, noticeBody: nil,
+            control: control, progress: nil, noticeTitle: nil, noticeBody: nil,
             phase2Running: false, failureReason: nil, fileName: "shinjuku-ep05.m4a",
             trackReadout: "Japanese · AAC", formatReadout: "M4A",
             durationMS: 1_720_000, fileSizeBytes: 41_300_000, swapRejection: nil
@@ -48,7 +56,7 @@ extension FileImportSurfaceTests {
     }
 
     @MainActor
-    private func surfaceModel(staging: FileImportStaging) -> AppModel {
+    private func surfaceModel(staging: StagedImportState) -> AppModel {
         let model = makeIdleModel(suite: "test.FileImportSurfaceRender.\(UUID().uuidString)")
         model.modelAvailability = [
             .haas: URL(fileURLWithPath: "/tmp/haas-ja-v1.0.gguf"),

@@ -63,8 +63,8 @@ struct FileImportJobTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.jobState == .staged)
-        #expect(harness.job.staging.noticeTitle == "No speech detected")
+        #expect(harness.staging?.jobState == .staged)
+        #expect(harness.staging?.noticeTitle == "No speech detected")
         #expect(harness.projection.summaries.isEmpty)
     }
 
@@ -80,7 +80,7 @@ struct FileImportJobTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "No Japanese speech detected")
+        #expect(harness.staging?.noticeTitle == "No Japanese speech detected")
     }
 
     // MARK: - Cancel
@@ -159,60 +159,6 @@ struct FileImportJobTests {
         #expect((etaIndexes.first ?? 0) >= 4)
     }
 
-    // MARK: - Preflight refusals
-
-    @Test("preflight probe failure restages with the probe reason")
-    func preflightProbeFailure() async {
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            probeFn: { _, _ in .failed(.unreadable) }
-        )
-
-        let preparation = await harness.job.preparePress(
-            picks: harness.job.staging.picks, settingsTarget: "en"
-        )
-
-        #expect(preparation == .refused)
-        #expect(harness.job.staging.failureReason == .unreadable)
-        #expect(harness.job.staging.jobState == .staged)
-    }
-
-    @Test("a cancelled preflight probe reads as aborted with no failure published", Tier0Trait())
-    func preflightCancelledProbeAborts() async {
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            probeFn: { _, _ in .failed(.cancelled) }
-        )
-
-        let preparation = await harness.job.preparePress(
-            picks: harness.job.staging.picks, settingsTarget: "en"
-        )
-
-        #expect(preparation == .aborted)
-        #expect(harness.job.staging.jobState == .staged, "an aborted probe restores the staged shell")
-        #expect(harness.job.staging.progress == nil)
-        #expect(harness.job.staging.failureReason == nil, "a cancellation is not a refusal reason")
-        #expect(harness.job.staging.noticeTitle == nil)
-        guard case .ready = harness.job.staging.probeOutcome else {
-            Issue.record("prior ready outcome stands, got \(String(describing: harness.job.staging.probeOutcome))")
-            return
-        }
-    }
-
-    @Test("preflight refuses while the archive store is degraded")
-    func preflightStoreDegraded() async {
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(), storeDegraded: true
-        )
-
-        let preparation = await harness.job.preparePress(
-            picks: harness.job.staging.picks, settingsTarget: "en"
-        )
-
-        #expect(preparation == .refused)
-        #expect(harness.job.staging.noticeTitle == "Archive unavailable")
-    }
-
     // MARK: - Cancel before transcribing
 
     @Test("cancel latched while the decoder opens restages without publishing transcribing", Tier0Trait())
@@ -237,8 +183,8 @@ struct FileImportJobTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.jobState == .staged)
-        #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
+        #expect(harness.staging?.jobState == .staged)
+        #expect(harness.staging?.noticeTitle == "Transcription cancelled")
         let states = harness.recorder.snapshots.map(\.jobState)
         #expect(states.contains(.preparing))
         #expect(!states.contains(.transcribing), "a latched cancel never publishes transcribing")
@@ -257,11 +203,14 @@ struct FileImportJobTests {
     func cancelRaceRestagesCancelled(point: CancelRacePoint) async {
         let slot = FileImportJobSlot()
         let asr = FileImportFakeASR()
-        let checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> any FileImportASR)?
+        let checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine)?
         let makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)?
         switch point {
         case .checkoutReturn:
-            checkoutFn = { _, _ in slot.flags?.latchCancel(); return asr }
+            checkoutFn = { _, _ in
+                slot.flags?.latchCancel()
+                return CheckedOutImportEngine(engine: asr, release: {})
+            }
             makeDecoderFn = nil
         case .decoderFailure:
             checkoutFn = nil
@@ -278,11 +227,11 @@ struct FileImportJobTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
+        #expect(harness.staging?.noticeTitle == "Transcription cancelled")
         #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
         switch point {
         case .decoderFailure:
-            #expect(harness.job.staging.noticeBody?.contains("could not be decoded") == false)
+            #expect(harness.staging?.noticeBody?.contains("could not be decoded") == false)
         case .checkoutReturn:
             #expect(!harness.recorder.snapshots.map(\.jobState).contains(.preparing))
             #expect(asr.decodeCalls == 0)
@@ -412,8 +361,8 @@ struct FileImportJobTests {
         #expect(harness.job.pendingFailureNotice?.title == "Couldn’t save the transcript")
         #expect(harness.job.pendingFailureNotice?.body.contains("after 1 sentence had been saved") == true)
         #expect(harness.job.pendingFailureNotice?.body.contains("nothing was kept") == false)
-        #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
-        #expect(harness.job.staging.noticeBody?.contains("after 1 sentence had been saved") == true)
+        #expect(harness.staging?.noticeTitle == "Couldn’t save the transcript")
+        #expect(harness.staging?.noticeBody?.contains("after 1 sentence had been saved") == true)
 
         harness.job.resolvePrompt(keep: true)
         #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })

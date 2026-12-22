@@ -338,7 +338,7 @@ struct AppModelFileImportCoverageTests {
         }
         seams.checkoutFn = { _, _ in
             checkoutLog.mutate { current in current.append(true) }
-            return asr
+            return CheckedOutImportEngine(engine: asr, release: {})
         }
         model.fileImportSeams = seams
 
@@ -456,7 +456,7 @@ struct AppModelFileImportCheckoutEdgeTests {
             case .importPickUnderLock:
                 model.importStaging?.picks.modelChoice = .lite
             case .beginInProgress:
-                model.sessionController.beginInProgress = true
+                model.sessionController.resident.beginInProgress = true
             }
         }
 
@@ -465,7 +465,7 @@ struct AppModelFileImportCheckoutEdgeTests {
             case .importPickUnderLock:
                 model.importStaging?.picks.modelChoice = .haas
             case .beginInProgress:
-                model.sessionController.beginInProgress = false
+                model.sessionController.resident.beginInProgress = false
             }
         }
     }

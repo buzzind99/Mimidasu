@@ -208,7 +208,7 @@ struct AppModelFileImportLockTests {
         #expect(model.importStaging?.jobState == .staged, "the rail cancel latches nothing on a staged panel")
 
         var running = model.importStaging
-        running?.jobState = .transcribing
+        running?.control = .transcribing
         model.importStaging = running
         model.cancelStaging()
         #expect(model.importStaging?.jobState == .transcribing, "the X cancel never abandons a running import")
@@ -220,7 +220,7 @@ struct AppModelFileImportLockTests {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = AppModelFileImportLockFixtures.stagedModel(url: url)
 
-        model.applyStagingProbeOutcome(
+        model.stagedImport.applyProbeOutcome(
             .failed(.cancelled), url: url, securityScoped: false, isSwap: false
         )
 
@@ -232,7 +232,7 @@ struct AppModelFileImportLockTests {
         }
 
         model.importStaging?.isProbing = true
-        model.applyStagingProbeOutcome(
+        model.stagedImport.applyProbeOutcome(
             .failed(.cancelled), url: url, securityScoped: false, isSwap: true
         )
         #expect(model.importStaging?.swapRejection == nil, "a cancelled swap records no rejection")
@@ -251,7 +251,7 @@ struct AppModelFileImportLockTests {
         probing?.durationMS = nil
         model.importStaging = probing
 
-        model.applyStagingProbeOutcome(
+        model.stagedImport.applyProbeOutcome(
             .failed(.cancelled), url: url, securityScoped: false, isSwap: false
         )
 

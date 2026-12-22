@@ -132,13 +132,15 @@ final class FileImportFakeDecoder: FileImportDecoding, @unchecked Sendable {
     }
 }
 
-/// The job callbacks' landing pad: every published staging snapshot,
-/// terminal outcome, and prompt request, in arrival order.
+/// The job callbacks' landing pad: every state the owner publishes after a
+/// run-owned fact, terminal outcome, and prompt request, in arrival order.
 @MainActor
 final class FileImportRecorder {
-    var snapshots: [FileImportStaging] = []
+    var snapshots: [StagedImportState] = []
     var terminals: [FileImportTerminal] = []
     var prompts: [Int] = []
+    /// Test hook run right after each published state lands.
+    var onSnapshot: ((StagedImportState) -> Void)?
 }
 
 /// Late-bound job reference for fake hooks that must latch the job's
@@ -161,6 +163,12 @@ enum FileImportJobFixtures {
         var slot: FileImportJobSlot
         var store: ArchiveStore
         var projection: ArchiveProjection
+        var owner: StagedImport
+
+        /// The owner's published state for the active run's facts.
+        @MainActor var staging: StagedImportState? {
+            owner.state
+        }
     }
 
     static func probeResult(durationMS: Int = 3000) -> FileProbeResult {
@@ -174,16 +182,16 @@ enum FileImportJobFixtures {
         )
     }
 
-    static func staging(durationMS: Int = 3000) -> FileImportStaging {
+    static func staging(durationMS: Int = 3000) -> StagedImportState {
         let result = probeResult(durationMS: durationMS)
-        return FileImportStaging(
+        return StagedImportState(
             probeOutcome: .ready(result, route: .audioFile),
             isProbing: false,
             picks: FileImportPicks(
                 modelChoice: .haas, translateAfter: false,
                 targetLang: "en", provider: .appleFast
             ),
-            jobState: .staged,
+            control: .staging,
             progress: nil,
             noticeTitle: nil,
             noticeBody: nil,
@@ -214,7 +222,7 @@ enum FileImportJobFixtures {
         appendFn: (@Sendable ([Sentence], Int64?, SessionMetadata) -> Int64?)? = nil,
         finalizeCompleteFn: (@MainActor (Int64, Int) -> Bool)? = nil,
         finalizeInterruptedFn: (@MainActor (Int64) -> Bool)? = nil,
-        checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> any FileImportASR)? = nil,
+        checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine)? = nil,
         makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)? = nil,
         probeFn: (@Sendable (URL, Bool) async -> FileProbeOutcome)? = nil,
         resolveModelFn: (@Sendable (ASRModelChoice) -> URL?)? = nil,
@@ -229,7 +237,9 @@ enum FileImportJobFixtures {
         let seams = FileImportJobSeams(
             probeFn: probeFn ?? { _, _ in .ready(result, route: .audioFile) },
             makeDecoder: makeDecoderFn ?? { _, _, _ in decoder },
-            checkoutFn: checkoutFn ?? { _, _ in asr },
+            checkoutFn: checkoutFn ?? { _, _ in
+                CheckedOutImportEngine(engine: asr, release: {})
+            },
             resolveModel: resolveModelFn ?? { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
             store: store,
             appendFn: appendFn ?? { sentences, sessionID, metadata in
@@ -251,27 +261,75 @@ enum FileImportJobFixtures {
         )
         let recorder = FileImportRecorder()
         let slot = FileImportJobSlot()
+        let owner = StagedImport()
+        owner.install(state: staging(durationMS: durationMS))
         let job = FileImportJob(
-            url: result.url, securityScoped: false,
-            staging: staging(durationMS: durationMS), seams: seams
+            url: result.url, securityScoped: false, seams: seams
         )
-        job.onStagingChange = { snapshot in recorder.snapshots.append(snapshot) }
+        owner.activeJob = job
+        job.onRunReport = { [weak owner, weak job] report in
+            guard let owner, let job else { return }
+            owner.apply(report, from: job)
+            if let state = owner.state {
+                recorder.snapshots.append(state)
+                recorder.onSnapshot?(state)
+            }
+        }
         job.onTerminal = { outcome in recorder.terminals.append(outcome) }
         job.onPromptRequest = { count in recorder.prompts.append(count) }
         slot.job = job
         slot.flags = job.flags
-        return Harness(job: job, recorder: recorder, slot: slot, store: store, projection: projection)
+        return Harness(
+            job: job, recorder: recorder, slot: slot, store: store,
+            projection: projection, owner: owner
+        )
+    }
+
+    /// The prepared press a run job starts from, built from the harness's
+    /// staged facts and the default identity stat the seams expect.
+    @MainActor
+    static func preparedPress(
+        _ harness: Harness, settingsTarget: String = "en",
+        pressedAt: Date = Date()
+    ) -> PreparedPress {
+        let state = harness.owner.state ?? staging()
+        let picks = state.picks
+        let result = probeResult(durationMS: state.durationMS ?? 3000)
+        let stat = FileImportFileStat(
+            sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a"
+        )
+        return PreparedPress(
+            picks: picks,
+            storedTarget: picks.translateAfter ? picks.targetLang : settingsTarget,
+            probe: result,
+            route: .audioFile,
+            modelURL: URL(fileURLWithPath: "/tmp/model.gguf"),
+            stat: stat,
+            pressedAt: pressedAt
+        )
+    }
+
+    /// Claims and runs the owner's press preflight over the harness's seams.
+    @MainActor
+    static func preparePress(
+        _ harness: Harness, pressedAt: Date = Date()
+    ) async -> PressPreparation {
+        // The harness pre-attaches its run job for the report gate; a real
+        // press claims with no active job until the run starts.
+        let held = harness.owner.activeJob
+        harness.owner.activeJob = nil
+        defer { harness.owner.activeJob = held }
+        guard let attempt = harness.owner.claimPress(
+            settingsTarget: "en", archiveDegraded: false
+        ) else { return .aborted }
+        return await harness.owner.preparePress(
+            attempt: attempt, seams: harness.job.seams, pressedAt: pressedAt
+        )
     }
 
     @MainActor
     static func pressAndProceed(_ harness: Harness) async {
-        let picks = harness.job.staging.picks
-        let preparation = await harness.job.preparePress(picks: picks, settingsTarget: "en")
-        guard case let .ready(prepared) = preparation else {
-            Issue.record("preflight unexpectedly refused: \(preparation)")
-            return
-        }
-        harness.job.proceedAfterPreflight(prepared)
+        harness.job.proceedAfterPreflight(preparedPress(harness))
     }
 
     static func storedEntries(_ harness: Harness, id: Int64) -> [SessionEntry] {
@@ -311,19 +369,19 @@ enum AppModelFileImportLockFixtures {
         provider: RetranslateEngine = .appleFast,
         translateAfter: Bool = false,
         target: String = "en"
-    ) -> FileImportStaging {
+    ) -> StagedImportState {
         let result = FileProbeResult(
             url: url, durationMS: 3000, sourceExt: "m4a", fileSizeBytes: 12345,
             trackReadout: "Japanese · AAC", formatReadout: "M4A"
         )
-        return FileImportStaging(
+        return StagedImportState(
             probeOutcome: .ready(result, route: .audioFile),
             isProbing: false,
             picks: FileImportPicks(
                 modelChoice: .haas, translateAfter: translateAfter,
                 targetLang: target, provider: provider
             ),
-            jobState: .staged,
+            control: .staging,
             progress: nil,
             noticeTitle: nil,
             noticeBody: nil,
@@ -417,7 +475,7 @@ enum AppModelFileImportLockFixtures {
         cancelledLog: FileImportObservedLog<[Bool]>?,
         gate: AsyncGate?,
         claimAtCheckout: Bool
-    ) -> @Sendable (URL, @escaping @Sendable () -> Bool) async throws -> any FileImportASR {
+    ) -> @Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine {
         { _, _ in
             if let gate {
                 await gate.wait()
@@ -436,7 +494,7 @@ enum AppModelFileImportLockFixtures {
                     ))
                 }
             }
-            return asr
+            return CheckedOutImportEngine(engine: asr, release: {})
         }
     }
 

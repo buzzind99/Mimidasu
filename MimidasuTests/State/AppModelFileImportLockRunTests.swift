@@ -41,13 +41,11 @@ struct AppModelFileImportRunGateTests {
         #expect(model.pendingImportPhase2Confirmation)
         #expect(model.importStaging?.jobState == .staged, "the shell reads staged during the dwell")
 
-        guard let jobBefore = model.fileImportJob else {
-            Issue.record("the gated press retains its job")
-            return
-        }
+        #expect(model.fileImportJob == nil, "no run job exists during the confirmation dwell")
         let pressBefore = model.pendingImportPress
+        #expect(pressBefore != nil, "the gated press retains its prepared snapshot")
         await model.pressTranscribe()
-        #expect(model.fileImportJob === jobBefore, "a re-press behind the confirmation replaces nothing")
+        #expect(model.fileImportJob == nil, "a re-press behind the confirmation starts no run")
         #expect(model.pendingImportPress == pressBefore, "the retained press snapshot stands")
         #expect(model.pendingImportPhase2Confirmation)
 
@@ -105,17 +103,20 @@ struct AppModelFileImportRunGateTests {
 
         await model.pressTranscribe()
         #expect(model.pendingImportPhase2Confirmation)
-        guard let job = model.fileImportJob else {
-            Issue.record("the gated press retains its job")
-            return
-        }
+        #expect(model.fileImportJob == nil, "no run job exists during the confirmation dwell")
+        let pressed = model.pendingImportPress
+        #expect(pressed != nil)
 
         await model.confirmImportPhase2Cancellation()
+        guard let job = model.fileImportJob else {
+            Issue.record("the confirmed press starts its run job")
+            return
+        }
         #expect(
             model.importStaging?.jobState == .checkingOut,
             "published before the producer resumes"
         )
-        #expect(model.fileImportJob === job)
+        #expect(model.pendingImportPress == nil)
 
         await model.pressTranscribe()
         #expect(model.fileImportJob === job, "a re-press while the producer runs is refused")
@@ -410,14 +411,13 @@ struct AppModelFileImportSeamEdgeTests {
 
         await model.pressTranscribe()
         #expect(model.pendingImportPhase2Confirmation, "the busy bulk job gates the press")
-        guard let job = model.fileImportJob,
+        guard let seams = model.stagedImport.activePressSeams,
               let outcome = model.importStaging?.probeOutcome,
               case let .ready(probe, route) = outcome
         else {
-            Issue.record("the gated press retains its job and probed file")
+            Issue.record("the gated press retains its seams and probed file")
             return
         }
-        let seams = job.seams
         let decoder = try await seams.makeDecoder(probe, route, wav)
         let chunk = try await decoder.nextChunk(maxSamples: 16000)
         #expect(chunk != nil)
@@ -446,7 +446,7 @@ struct AppModelFileImportSeamEdgeTests {
             url: url, suite: "test.AppModelFileImportLock.cancelprogress"
         )
         var running = model.importStaging
-        running?.jobState = .checkingOut
+        running?.control = .checkingOut
         running?.progress = nil
         model.importStaging = running
 

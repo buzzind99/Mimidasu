@@ -43,7 +43,7 @@ struct FileImportJobRunTests {
         #expect(await pollUntil { harness.recorder.prompts == [1] })
         switch answer {
         case .keep:
-            #expect(harness.job.staging.jobState == .prompting)
+            #expect(harness.staging?.jobState == .prompting)
             harness.job.resolvePrompt(keep: true)
             #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
             guard case let .interruptedKeep(sessionID) = harness.recorder.terminals.first else {
@@ -88,8 +88,8 @@ struct FileImportJobRunTests {
             harness.job.pendingFailureNotice?.body.contains("after 1 sentence had been saved") == true
         )
         #expect(harness.job.pendingFailureNotice?.body.contains("before any sentences") == false)
-        #expect(harness.job.staging.noticeTitle == "Transcription failed")
-        #expect(harness.job.staging.noticeBody?.contains("after 1 sentence had been saved") == true)
+        #expect(harness.staging?.noticeTitle == "Transcription failed")
+        #expect(harness.staging?.noticeBody?.contains("after 1 sentence had been saved") == true)
         harness.job.resolvePrompt(keep: true)
         #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals.count == 1 })
         guard case .interruptedKeep = harness.recorder.terminals.first else {
@@ -110,8 +110,8 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Transcription failed")
-        #expect(harness.job.staging.noticeBody?.contains("Try again") == true)
+        #expect(harness.staging?.noticeTitle == "Transcription failed")
+        #expect(harness.staging?.noticeBody?.contains("Try again") == true)
     }
 
     @Test("span decode failure after a landing finalizes interrupted as failedWithLanded")
@@ -154,7 +154,7 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Transcription stopped")
+        #expect(harness.staging?.noticeTitle == "Transcription stopped")
         #expect(asr.decodeCalls == 0)
     }
 
@@ -173,7 +173,7 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
+        #expect(harness.staging?.noticeTitle == "Couldn’t save the transcript")
     }
 
     @Test("decoder initialization failure restages with the decode copy")
@@ -186,7 +186,7 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeBody?.contains("could not be decoded") == true)
+        #expect(harness.staging?.noticeBody?.contains("could not be decoded") == true)
     }
 
     @Test("checkout engine failure restages with the model copy")
@@ -199,7 +199,7 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Couldn’t prepare the model")
+        #expect(harness.staging?.noticeTitle == "Couldn’t prepare the model")
     }
 
     @Test("cancel during checkout restages with the cancelled copy")
@@ -218,7 +218,7 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
+        #expect(harness.staging?.noticeTitle == "Transcription cancelled")
     }
 
     @Test("VAD failure forces whole-window pieces and decodes loud audio")
@@ -379,22 +379,19 @@ struct FileImportJobRunTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-        #expect(harness.job.staging.noticeTitle == "Couldn’t save the transcript")
+        #expect(harness.staging?.noticeTitle == "Couldn’t save the transcript")
         #expect(asr.decodeCalls == 2, "the producer stopped instead of decoding on")
     }
 }
 
-/// Pre-start and pre-decode edges of the import producer: aborts latched
-/// before or during preflight, cancels landing at the post-checkout stat
-/// recheck, the transcribing publish, and the VAD pass. Fixtures live in
+/// Cancel latches landing at the post-checkout stat recheck, the
+/// transcribing publish, and the VAD pass. Fixtures live in
 /// `FileImportJobFixtures`.
 @MainActor
 @Suite("FileImportJob pre-start edges", Tier2Trait())
 struct FileImportJobPreStartEdgeTests {
 
     enum PreStartLatch {
-        case abortBeforePreflight
-        case abortDuringStat
         case cancelAtStatRecheck
         case cancelOnTranscribingPublish
         case cancelDuringVAD
@@ -411,14 +408,12 @@ struct FileImportJobPreStartEdgeTests {
                     state.onVAD = {
                         slot.flags?.latchCancel()
                     }
-                case .abortBeforePreflight, .abortDuringStat:
-                    break
                 }
             }
         }
     }
 
-    /// Reference box for a counter shared with the `@Sendable` probe/stat closures.
+    /// Reference box for a counter shared with the `@Sendable` stat closure.
     final class PreStartCounter: Sendable {
         private let value = Mutex(0)
 
@@ -428,131 +423,76 @@ struct FileImportJobPreStartEdgeTests {
                 return current
             }
         }
-
-        var current: Int {
-            value.withLock { current in current }
-        }
     }
 
     struct PreStartFixture {
         var harness: FileImportJobFixtures.Harness
         var asr: FileImportFakeASR
-        var probeCalls: PreStartCounter
-    }
-
-    private func preStartProbeFn(
-        latch: PreStartLatch, probeCalls: PreStartCounter
-    ) -> (@Sendable (URL, Bool) async -> FileProbeOutcome)? {
-        switch latch {
-        case .abortBeforePreflight, .abortDuringStat:
-            { _, _ in
-                _ = probeCalls.bump()
-                return .ready(FileImportJobFixtures.probeResult(), route: .audioFile)
-            }
-        case .cancelAtStatRecheck, .cancelOnTranscribingPublish, .cancelDuringVAD:
-            nil
-        }
-    }
-
-    private func preStartStatFn(
-        latch: PreStartLatch, slot: FileImportJobSlot, statCalls: PreStartCounter,
-        expected: FileImportFileStat
-    ) -> (@Sendable (URL) -> FileImportFileStat?)? {
-        switch latch {
-        case .abortBeforePreflight, .cancelOnTranscribingPublish, .cancelDuringVAD:
-            nil
-        case .abortDuringStat:
-            { _ in
-                slot.flags?.abortPress()
-                return expected
-            }
-        case .cancelAtStatRecheck:
-            { _ in
-                let call = statCalls.bump()
-                if call == 2 {
-                    slot.flags?.latchCancel()
-                }
-                return expected
-            }
-        }
     }
 
     private func preStartFixture(latch: PreStartLatch) -> PreStartFixture {
         let slot = FileImportJobSlot()
-        let probeCalls = PreStartCounter()
         let statCalls = PreStartCounter()
         let expected = FileImportFileStat(
             sizeBytes: 12345, modificationDate: nil, pathExtension: "m4a"
         )
         let asr = FileImportFakeASR()
         latch.configureASR(asr, slot: slot)
+        let statFn: (@Sendable (URL) -> FileImportFileStat?)? = switch latch {
+        case .cancelAtStatRecheck:
+            { _ in
+                let call = statCalls.bump()
+                if call == 1 {
+                    slot.flags?.latchCancel()
+                }
+                return expected
+            }
+        case .cancelOnTranscribingPublish, .cancelDuringVAD:
+            nil
+        }
         let harness = FileImportJobFixtures.makeHarness(
-            asr: asr, decoder: FileImportFakeDecoder(),
-            probeFn: preStartProbeFn(latch: latch, probeCalls: probeCalls),
-            statFn: preStartStatFn(
-                latch: latch, slot: slot, statCalls: statCalls, expected: expected
-            )
+            asr: asr, decoder: FileImportFakeDecoder(), statFn: statFn
         )
         slot.job = harness.job
         slot.flags = harness.job.flags
         if latch == .cancelOnTranscribingPublish {
             let recorder = harness.recorder
             let job = harness.job
-            job.onStagingChange = { (snapshot: FileImportStaging) in
-                recorder.snapshots.append(snapshot)
+            recorder.onSnapshot = { snapshot in
                 if snapshot.jobState == .transcribing {
                     job.latchCancel()
                 }
             }
         }
-        return PreStartFixture(harness: harness, asr: asr, probeCalls: probeCalls)
+        return PreStartFixture(harness: harness, asr: asr)
     }
 
     @Test(
-        "a latch at a pre-start point aborts or restages before the first decode",
+        "a latch at a pre-start point restages before the first decode",
         arguments: [
-            PreStartLatch.abortBeforePreflight, .abortDuringStat, .cancelAtStatRecheck,
-            .cancelOnTranscribingPublish, .cancelDuringVAD
+            PreStartLatch.cancelAtStatRecheck, .cancelOnTranscribingPublish, .cancelDuringVAD
         ]
     )
     func preStartLatchRestoresBeforeDecode(latch: PreStartLatch) async {
         let fixture = preStartFixture(latch: latch)
         let harness = fixture.harness
         let asr = fixture.asr
-        let probeCalls = fixture.probeCalls
-
+        await FileImportJobFixtures.pressAndProceed(harness)
         switch latch {
-        case .abortBeforePreflight, .abortDuringStat:
-            if latch == .abortBeforePreflight {
-                harness.job.abortPress()
-            }
-            let preparation = await harness.job.preparePress(
-                picks: harness.job.staging.picks, settingsTarget: "en"
-            )
-            #expect(preparation == .aborted)
-            #expect(harness.job.staging.jobState == .staged)
-            #expect(harness.job.staging.progress == nil)
-            #expect(probeCalls.current == 0)
-        case .cancelAtStatRecheck, .cancelOnTranscribingPublish, .cancelDuringVAD:
-            await FileImportJobFixtures.pressAndProceed(harness)
-            switch latch {
-            case .cancelAtStatRecheck:
-                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-                #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
-                #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
-                #expect(asr.decodeCalls == 0)
-            case .cancelOnTranscribingPublish:
-                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
-                #expect(harness.job.staging.noticeTitle == "Transcription cancelled")
-                #expect(harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
-                #expect(asr.decodeCalls == 0)
-            case .cancelDuringVAD:
-                #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.discarded] })
-                #expect(asr.vadCalls == 1)
-                #expect(asr.decodeCalls == 0)
-            case .abortBeforePreflight, .abortDuringStat:
-                break
-            }
+        case .cancelAtStatRecheck:
+            #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
+            #expect(harness.staging?.noticeTitle == "Transcription cancelled")
+            #expect(!harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
+            #expect(asr.decodeCalls == 0)
+        case .cancelOnTranscribingPublish:
+            #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.restaged] })
+            #expect(harness.staging?.noticeTitle == "Transcription cancelled")
+            #expect(harness.recorder.snapshots.map(\.jobState).contains(.transcribing))
+            #expect(asr.decodeCalls == 0)
+        case .cancelDuringVAD:
+            #expect(await pollUntil(timeout: resultTimeout) { harness.recorder.terminals == [.discarded] })
+            #expect(asr.vadCalls == 1)
+            #expect(asr.decodeCalls == 0)
         }
     }
 }

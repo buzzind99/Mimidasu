@@ -606,15 +606,15 @@ extension FileImportSurfaceTests {
         failureReason: FileProbeFailure?,
         probeFailure: FileProbeFailure?,
         swapRejection: FileProbeFailure?
-    ) -> FileImportStaging {
-        FileImportStaging(
+    ) -> StagedImportState {
+        StagedImportState(
             probeOutcome: probeFailure.map { failure in FileProbeOutcome.failed(failure) },
             isProbing: false,
             picks: FileImportPicks(
                 modelChoice: .haas, translateAfter: true,
                 targetLang: "en", provider: .appleFast
             ),
-            jobState: .staged,
+            control: .staging,
             progress: nil,
             noticeTitle: nil,
             noticeBody: nil,

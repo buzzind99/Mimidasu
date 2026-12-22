@@ -545,20 +545,16 @@ struct FileImportJobCoverageTests {
             asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
             resolveModelFn: { _ in nil }
         )
-        let modelPreparation = await missingModel.job.preparePress(
-            picks: missingModel.job.staging.picks, settingsTarget: "en"
-        )
+        let modelPreparation = await FileImportJobFixtures.preparePress(missingModel)
         #expect(modelPreparation == .refused)
-        #expect(missingModel.job.staging.noticeTitle == "Couldn’t prepare the model")
+        #expect(missingModel.staging?.noticeTitle == "Couldn’t prepare the model")
 
         let missingStat = FileImportJobFixtures.makeHarness(
             asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
             statFn: { _ in nil }
         )
-        let statPreparation = await missingStat.job.preparePress(
-            picks: missingStat.job.staging.picks, settingsTarget: "en"
-        )
+        let statPreparation = await FileImportJobFixtures.preparePress(missingStat)
         #expect(statPreparation == .refused)
-        #expect(missingStat.job.staging.failureReason == .unreadable)
+        #expect(missingStat.staging?.failureReason == .unreadable)
     }
 }

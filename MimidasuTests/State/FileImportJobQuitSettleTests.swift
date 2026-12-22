@@ -96,40 +96,6 @@ struct FileImportJobQuitSettleTests {
         #expect(FileImportJobFixtures.storedEntries(harness, id: interruptedID).count == 1)
     }
 
-    @Test("quit during a gated preflight probe aborts the press with staging restored")
-    func quitDuringGatedProbeAbortsPress() async {
-        let gate = AsyncGate()
-        let checkoutLog = FileImportObservedLog<[Bool]>([])
-        let ready = FileImportJobFixtures.probeResult()
-        let harness = FileImportJobFixtures.makeHarness(
-            asr: FileImportFakeASR(), decoder: FileImportFakeDecoder(),
-            checkoutFn: { _, _ in
-                checkoutLog.mutate { current in current.append(true) }
-                return FileImportFakeASR()
-            },
-            probeFn: { _, _ in
-                await gate.wait()
-                return .ready(ready, route: .audioFile)
-            }
-        )
-        let job = harness.job
-        let preparation = Task {
-            await job.preparePress(picks: job.staging.picks, settingsTarget: "en")
-        }
-        #expect(await pollUntil { gate.isEntered })
-        let finished = await harness.job.finishForQuit(timeout: .seconds(5))
-        gate.open()
-        let outcome = await preparation.value
-
-        #expect(finished)
-        #expect(outcome == .aborted)
-        #expect(harness.job.staging.jobState == .staged)
-        #expect(harness.job.staging.progress == nil)
-        #expect(harness.job.staging.failureReason == nil)
-        #expect(checkoutLog.value.isEmpty, "an aborted press never checks out")
-        #expect(harness.recorder.terminals.isEmpty)
-    }
-
     enum ZeroSavedRestageTrigger {
         case decoderThrow
         case emptyDecode
@@ -180,8 +146,7 @@ struct FileImportJobQuitSettleTests {
         )
         let recorder = harness.recorder
         let job = harness.job
-        job.onStagingChange = { snapshot in
-            recorder.snapshots.append(snapshot)
+        recorder.onSnapshot = { snapshot in
             if snapshot.jobState == .staged, snapshot.noticeTitle == trigger.noticeTitle {
                 job.flags.latchQuit()
             }
@@ -192,8 +157,8 @@ struct FileImportJobQuitSettleTests {
         await FileImportJobFixtures.pressAndProceed(harness)
 
         #expect(await pollUntil(timeout: resultTimeout) {
-            harness.job.staging.jobState == .staged
-                && harness.job.staging.noticeTitle == trigger.noticeTitle
+            harness.staging?.jobState == .staged
+                && harness.staging?.noticeTitle == trigger.noticeTitle
         })
         #expect(await harness.job.finishForQuit(timeout: .seconds(5)))
         #expect(harness.recorder.terminals.isEmpty)
@@ -323,6 +288,6 @@ struct FileImportJobQuitSettleTests {
 
         #expect(finished)
         #expect(harness.recorder.terminals.isEmpty)
-        #expect(harness.job.staging.jobState == .checkingOut)
+        #expect(harness.staging?.jobState == .checkingOut)
     }
 }
