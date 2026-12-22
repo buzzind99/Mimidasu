@@ -401,12 +401,16 @@ extension AppModel {
             // one already winding down): the teardown runs here.
             await performStop()
         }
+        // A press still in preflight or the confirmation dwell has no run
+        // job yet: drop its attempt so a late preflight result cannot start
+        // a run after termination began.
+        stagedImport.abortPressForQuit()
         // A file import winds down before the warm engine retires: its
         // producer finalizes landed sentences (or abandons to the launch
         // sweep) within the budget, and only an expired budget latches
         // retirement without closing under the in-flight call.
         if let fileImportJob {
-            pendingImportDiscardPromptCount = nil
+            stagedImport.clearPromptRequest()
             let finished = await fileImportJob.finishForQuit()
             guard finished else {
                 sessionController.latchRetiredWithoutClose()

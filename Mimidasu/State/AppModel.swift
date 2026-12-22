@@ -280,46 +280,15 @@ final class AppModel {
     /// in the bulk archive-translation surface.
     let archiveTranslationJob = ArchiveTranslationJob()
 
-    /// The staged or running file import, when one exists: staging present
-    /// holds the import lock (see the file-import surface) from the file's
-    /// first appearance until its terminal state releases it.
-    var importStaging: FileImportStaging?
-
-    /// The persisted sentence count awaiting a keep/discard answer, set
-    /// while the import prompt is presented; nil otherwise.
-    var pendingImportDiscardPromptCount: Int?
-
-    /// True while the import-specific confirmation (stop the running bulk
-    /// translation, then transcribe) is presented.
-    var pendingImportPhase2Confirmation = false
-
-    /// The security-scoped grant for the staged file, held from staging
-    /// until a terminal state (or a staging abandon) releases it. Retained
-    /// across re-stage exits so a retry press re-probes the same file.
-    @ObservationIgnored var importAccess: ScopedFileAccess?
-
-    /// The live import job, created at the Transcribe press and cleared
-    /// when its terminal outcome is handled. Nil while merely staged.
-    @ObservationIgnored var fileImportJob: FileImportJob?
+    /// The staged-import owner: the staged session, its authoritative
+    /// control phase and capability answers, the press preflight and the
+    /// active run job. `importStaging`, `fileImportJob`, the pending-press
+    /// and prompt facades in `AppModel+FileImport` read this owner.
+    let stagedImport = StagedImport()
 
     /// Test seam for the import job's collaborators; nil builds the
     /// production seams (real probe, decoder, and engine checkout).
     @ObservationIgnored var fileImportSeams: FileImportJobSeams?
-
-    /// A prepared press retained while the phase-2 confirmation dwell
-    /// waits for the user's answer.
-    @ObservationIgnored var pendingImportPress: PreparedPress?
-
-    /// The staged file's URL and scope flag, retained for the press-time
-    /// job creation and swaps (the staging snapshot carries display data
-    /// only).
-    @ObservationIgnored var importStagedURL: URL?
-    @ObservationIgnored var importStagedScoped = false
-
-    /// Bumped by every staging probe; a probe publishes only while its
-    /// generation is current, so the last file chosen wins over the last
-    /// probe to finish.
-    @ObservationIgnored var importProbeGeneration = 0
 
     /// An availability refresh whose tail deferred behind the import lock.
     /// Availability publishes immediately even under lock; the tail
@@ -516,6 +485,7 @@ final class AppModel {
             )
         }
         wireSessionController()
+        wireFileImport()
         bindLiveRecording()
         // The coordinators captured only values (queue, settings) above, so
         // no `self` escaped before full init. The host wiring below runs

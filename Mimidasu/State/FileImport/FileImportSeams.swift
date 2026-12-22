@@ -62,13 +62,21 @@ extension CrispASREngine: FileImportASR {
     }
 }
 
+/// One checked-out import engine with the release of the borrower lease that
+/// keeps it resident for the whole producer run. The producer awaits
+/// `release` on every exit after a successful checkout.
+struct CheckedOutImportEngine: Sendable {
+    let engine: any FileImportASR
+    let release: @Sendable () async -> Void
+}
+
 /// Every collaborator the import job reaches outside itself, injected so
 /// tests drive the job against scripted fakes. The finalize verbs run on
 /// the main actor because they mutate the archive projection's cache.
 struct FileImportJobSeams: Sendable {
     var probeFn: @Sendable (URL, Bool) async -> FileProbeOutcome
     var makeDecoder: @Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding
-    var checkoutFn: @Sendable (URL, @escaping @Sendable () -> Bool) async throws -> any FileImportASR
+    var checkoutFn: @Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine
     var resolveModel: @Sendable (ASRModelChoice) -> URL?
     var store: ArchiveStore
     /// The writer's durable batch landing, mirroring the store's batch

@@ -86,16 +86,6 @@ struct PreparedPress: Equatable, Sendable {
     var pressedAt: Date
 }
 
-/// The fresh probe facts a press gathers before the model resolves.
-struct PressFacts: Sendable {
-    let result: FileProbeResult
-    let route: FileRoute
-    let picks: FileImportPicks
-    let settingsTarget: String
-    let stat: FileImportFileStat
-    let pressedAt: Date
-}
-
 /// The preflight verdict handed back to the press handler.
 enum PressPreparation: Equatable, Sendable {
     case ready(PreparedPress)
@@ -103,24 +93,13 @@ enum PressPreparation: Equatable, Sendable {
     case aborted
 }
 
-/// One progress publication's values, gathered before the staging
-/// mutation so the builder never reads staging mid-publish.
-struct FileImportProgressDraft: Sendable {
-    let state: FileImportJobState
-    let processedMS: Int
-    let totalMS: Int
-    let saved: Int?
-    let eta: Int?
-    let indeterminate: Bool
-}
-
-/// The producer-shared latches: cancellation, quit, preflight abort, and
-/// the keep/discard prompt continuation. One box because the producer task
-/// reads them off-main while the main actor writes them.
+/// The producer-shared latches: cancellation, quit, and the keep/discard
+/// prompt continuation. One box because the producer task reads them
+/// off-main while the main actor writes them. The press snapshot is not a
+/// job latch: the press preflight and its abort belong to `StagedImport`.
 final class FileImportRunFlags: Sendable {
     private let cancelled = Mutex(false)
     private let quitRequested = Mutex(false)
-    private let pressAborted = Mutex(false)
     private let promptContinuation = Mutex<CheckedContinuation<Bool, Never>?>(nil)
 
     func latchCancel() {
@@ -137,14 +116,6 @@ final class FileImportRunFlags: Sendable {
 
     var isQuitRequested: Bool {
         quitRequested.withLock { current in current }
-    }
-
-    func abortPress() {
-        pressAborted.withLock { current in current = true }
-    }
-
-    var isPressAborted: Bool {
-        pressAborted.withLock { current in current }
     }
 
     func setPromptContinuation(_ continuation: CheckedContinuation<Bool, Never>) {
@@ -182,20 +153,18 @@ private final class FinishRaceBox: Sendable {
     }
 }
 
-/// One file import run: preflight, engine checkout, the streaming decode
-/// loop, and terminal classification. The job owns its staging snapshot
-/// from creation; the app model assigns every published snapshot to its
-/// observable state and performs the terminal stretch. Sentences persist
-/// hidden through the sibling writer — the pane is never touched here.
+/// One file import run: engine checkout, the streaming decode loop, and
+/// terminal classification. The job owns only run-owned facts (its phase,
+/// progress, prompt request, restage notices, and terminal outcome); the
+/// staged session, press preflight and control phase belong to
+/// `StagedImport`, which applies these facts only for its active job.
+/// Sentences persist hidden through the sibling writer — the pane is never
+/// touched here.
 @MainActor
 final class FileImportJob {
     let url: URL
     let securityScoped: Bool
     let seams: FileImportJobSeams
-
-    /// The run's staging mirror; mutated only on the main actor through
-    /// `publish`, so every snapshot the UI sees is one coherent value.
-    private(set) var staging: FileImportStaging
 
     /// The phase-2 kick seeded by the press snapshot, when the toggle is
     /// on. Read by the app model at the completed terminal.
@@ -206,28 +175,32 @@ final class FileImportJob {
     /// classification lives in the run extension.
     var pendingFailureNotice: FileImportCopy.Notice?
 
-    var onStagingChange: (@MainActor (FileImportStaging) -> Void)?
+    /// Run-owned facts reported to the owner: progress, prompt, restage.
+    var onRunReport: (@MainActor (FileImportRunReport) -> Void)?
     var onTerminal: (@MainActor (FileImportTerminal) -> Void)?
     var onPromptRequest: (@MainActor (Int) -> Void)?
 
     let flags = FileImportRunFlags()
+    /// The checked-out import lease release, installed by the producer
+    /// once checkout succeeds. Terminal reporting awaits it first so the
+    /// owner's lock-release sweep never observes a finished run while its
+    /// import lease is still held.
+    nonisolated let leaseRelease = Mutex<(@Sendable () async -> Void)?>(nil)
     private var producerTask: Task<Void, Never>?
     private var pressStartedAt: ContinuousClock.Instant?
+    /// The probe's media duration: the progress denominator and the clamp
+    /// for the processed numerator.
+    private var durationMS = 0
+    /// The last clamped numerator reported, kept for the finalizing reports.
+    var currentProcessedMS = 0
 
-    init(url: URL, securityScoped: Bool, staging: FileImportStaging, seams: FileImportJobSeams) {
+    init(url: URL, securityScoped: Bool, seams: FileImportJobSeams) {
         self.url = url
         self.securityScoped = securityScoped
-        self.staging = staging
         self.seams = seams
     }
 
-    // MARK: - Publishing
-
-    /// Applies one coherent staging mutation and publishes the snapshot.
-    func publish(_ mutate: (inout FileImportStaging) -> Void) {
-        mutate(&staging)
-        onStagingChange?(staging)
-    }
+    // MARK: - Reporting run-owned facts
 
     private func elapsedSeconds() -> Int {
         guard let pressStartedAt else { return 0 }
@@ -235,160 +208,45 @@ final class FileImportJob {
         return Int(max(0, elapsed.components.seconds))
     }
 
-    func makeProgress(_ draft: FileImportProgressDraft) -> FileImportProgress {
-        FileImportProgress(
-            jobState: draft.state,
-            processedMS: min(max(draft.processedMS, 0), draft.totalMS),
-            totalMS: draft.totalMS,
-            sentencesSaved: draft.saved,
-            etaSeconds: draft.eta,
-            isIndeterminate: draft.indeterminate,
-            elapsedSeconds: elapsedSeconds()
-        )
-    }
-
-    /// Moves the run shell to a named state with a fresh progress value.
+    /// Reports one phase/progress publication. The processed numerator is
+    /// clamped to the media duration here, exactly as the published progress shows.
     func showProgress(
         state: FileImportJobState, processedMS: Int, saved: Int?, eta: Int?,
         indeterminate: Bool
     ) {
-        publish { current in
-            current.jobState = state
-            current.progress = self.makeProgress(FileImportProgressDraft(
-                state: state,
-                processedMS: processedMS,
-                totalMS: current.durationMS ?? 0,
-                saved: saved,
-                eta: eta,
-                indeterminate: indeterminate
-            ))
-        }
+        let clamped = min(max(processedMS, 0), durationMS)
+        currentProcessedMS = clamped
+        onRunReport?(.progress(FileImportRunProgress(
+            state: state,
+            processedMS: clamped,
+            saved: saved,
+            eta: eta,
+            indeterminate: indeterminate,
+            elapsedSeconds: elapsedSeconds()
+        )))
     }
 
-    /// Returns the run to the staged panel with a notice, retaining the
-    /// file, its access, and the user's picks for a retry.
-    func showRestage(notice: FileImportCopy.Notice) {
-        publish { current in
-            current.jobState = .staged
-            current.progress = nil
-            current.failureReason = nil
-            current.swapRejection = nil
-            current.noticeTitle = notice.title
-            current.noticeBody = notice.body
-        }
-    }
-
-    /// Returns the run to the probe-error panel: the staging probe outcome
-    /// itself failed at press re-probe, so the panel disables Transcribe.
-    func showRestageProbeFailure(_ failure: FileProbeFailure) {
-        publish { current in
-            current.jobState = .staged
-            current.progress = nil
-            current.probeOutcome = .failed(failure)
-            current.failureReason = failure
-            current.swapRejection = nil
-            current.trackReadout = nil
-            current.formatReadout = nil
-            current.durationMS = nil
-            current.fileSizeBytes = nil
-            current.noticeTitle = nil
-            current.noticeBody = nil
-        }
-    }
-
-    /// Restores the published shell to the staged panel after an aborted
-    /// preflight, leaving the probe and failure facts as they stood.
-    private func restoreStagedAfterAbort() {
-        publish { current in
-            current.jobState = .staged
-            current.progress = nil
-        }
-    }
-
-    // MARK: - Press lifecycle
-
-    /// The side-effect-free phase of a Transcribe press: re-probe, fresh
-    /// model resolution, and a file-identity stat. A refused or aborted
-    /// press publishes its own restage and never checks an engine out.
-    func preparePress(
-        picks: FileImportPicks, settingsTarget: String, pressedAt: Date = Date()
-    ) async -> PressPreparation {
-        showProgress(
-            state: .preflight, processedMS: 0, saved: nil, eta: nil, indeterminate: true
-        )
-        publish { current in
-            current.noticeTitle = nil
-            current.noticeBody = nil
-            current.swapRejection = nil
-        }
-        guard !flags.isPressAborted else {
-            restoreStagedAfterAbort()
-            return .aborted
-        }
-        guard !seams.isStoreDegraded() else {
-            showRestage(notice: FileImportCopy.archiveUnavailable)
-            return .refused
-        }
-        // Identity first: the stat captured here is the one the producer
-        // revalidates after checkout, before any decode touches the file.
-        guard let stat = seams.statFn(url) else {
-            showRestageProbeFailure(.unreadable)
-            return .refused
-        }
-        guard !flags.isPressAborted else {
-            restoreStagedAfterAbort()
-            return .aborted
-        }
-        let outcome = await seams.probeFn(url, securityScoped)
-        guard !flags.isPressAborted else {
-            restoreStagedAfterAbort()
-            return .aborted
-        }
-        switch outcome {
-        case let .failed(failure):
-            // A cancelled probe is an abort, not a refusal: like the
-            // abort latch above it publishes no failure state.
-            if failure == .cancelled {
-                restoreStagedAfterAbort()
-                return .aborted
-            }
-            showRestageProbeFailure(failure)
-            return .refused
-        case let .ready(result, route):
-            return prepareReady(facts: PressFacts(
-                result: result, route: route, picks: picks,
-                settingsTarget: settingsTarget, stat: stat, pressedAt: pressedAt
-            ))
-        }
-    }
-
-    private func prepareReady(facts: PressFacts) -> PressPreparation {
-        guard let modelURL = seams.resolveModel(facts.picks.modelChoice) else {
-            showRestage(notice: FileImportCopy.modelLoadFailed)
-            return .refused
-        }
-        publish { current in
-            current.probeOutcome = .ready(facts.result, route: facts.route)
-            current.trackReadout = facts.result.trackReadout
-            current.formatReadout = facts.result.formatReadout
-            current.durationMS = facts.result.durationMS
-            current.fileSizeBytes = facts.result.fileSizeBytes
-        }
-        return .ready(PreparedPress(
-            picks: facts.picks,
-            storedTarget: facts.picks.translateAfter ? facts.picks.targetLang : facts.settingsTarget,
-            probe: facts.result,
-            route: facts.route,
-            modelURL: modelURL,
-            stat: facts.stat,
-            pressedAt: facts.pressedAt
+    /// Reports the stopped-rail prompt state: the drained persist count the
+    /// prompt asks about and the producer-death copy that raced the cancel.
+    func showPrompting(savedCount: Int, notice: FileImportCopy.Notice?) {
+        onRunReport?(.prompting(
+            savedCount: savedCount, notice: notice, elapsedSeconds: elapsedSeconds()
         ))
     }
+
+    /// Reports a return to the staged panel with a notice, retaining the file.
+    func showRestage(notice: FileImportCopy.Notice) {
+        onRunReport?(.restage(notice))
+    }
+
+    // MARK: - Run start
 
     /// Starts the producer for a prepared press. The press snapshot is
     /// frozen into `PreparedPress`; the phase-2 kick seeds from it here.
     func proceedAfterPreflight(_ prepared: PreparedPress) {
         pressStartedAt = .now
+        durationMS = prepared.probe.durationMS
+        currentProcessedMS = 0
         importKick = prepared.picks.translateAfter
             ? (target: prepared.picks.targetLang, provider: prepared.picks.provider)
             : nil
@@ -403,25 +261,6 @@ final class FileImportJob {
             await runProducer(
                 prepared: prepared, url: fileURL, seams: seams, flags: flags
             )
-        }
-    }
-
-    /// Panel Cancel during preflight: the press is abandoned and its
-    /// snapshot discarded; nothing was checked out or cancelled elsewhere.
-    func abortPress() {
-        flags.abortPress()
-    }
-
-    /// The confirmation-gate restage: the press completed preflight but waits on
-    /// the confirmation alert, so the shell reads staged again while the
-    /// prepared press is retained by the app model.
-    func showRestageForConfirmationGate() {
-        publish { current in
-            current.jobState = .staged
-            current.progress = nil
-            current.noticeTitle = nil
-            current.noticeBody = nil
-            current.swapRejection = nil
         }
     }
 
@@ -447,7 +286,6 @@ final class FileImportJob {
     func finishForQuit(timeout: Duration = .seconds(10)) async -> Bool {
         flags.latchQuit()
         flags.latchCancel()
-        flags.abortPress()
         flags.takePromptContinuation()?.resume(returning: true)
         guard let producerTask else { return true }
         return await withCheckedContinuation { continuation in
@@ -538,5 +376,24 @@ extension FileImportJob {
             }
             await fireTerminal(.restaged)
         }
+    }
+}
+
+/// Releases one import run's lease exactly once; later callers join the
+/// same in-flight release so terminal delivery always follows it.
+actor ImportLeaseRelease {
+    private let release: @Sendable () async -> Void
+    private var task: Task<Void, Never>?
+
+    init(_ release: @escaping @Sendable () async -> Void) {
+        self.release = release
+    }
+
+    func releaseOnce() async {
+        if task == nil {
+            let release = release
+            task = Task { await release() }
+        }
+        await task?.value
     }
 }

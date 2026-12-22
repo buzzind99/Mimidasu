@@ -16,21 +16,23 @@ private enum ImportKickClaim {
 // drain spawns only after the stretch returns.
 
 extension AppModel {
-    /// Routes one producer terminal. A restage keeps the lock (staging
-    /// is already republished staged); every other outcome releases it.
+    /// Routes one producer terminal. A restage keeps the lock (the job's
+    /// restage fact already returned the panel to staged and detached the
+    /// run); every other outcome ends the staged session and releases it.
     func handleImportTerminal(_ outcome: FileImportTerminal) {
+        guard let job = stagedImport.activeJob else { return }
         switch outcome {
         case .restaged:
-            fileImportJob = nil
+            stagedImport.detachRun(job)
         case .discarded:
-            finishImportDiscarded()
+            finishImportDiscarded(job)
         case .finalizeLost:
-            finishImportFinalizeLost()
+            finishImportFinalizeLost(job)
         case let .completed(sessionID):
-            completeImportTerminal(sessionID: sessionID, kickEnabled: true)
+            completeImportTerminal(job, sessionID: sessionID, kickEnabled: true)
         case let .interruptedKeep(sessionID):
-            let failure = fileImportJob?.pendingFailureNotice
-            completeImportTerminal(sessionID: sessionID, kickEnabled: false)
+            let failure = job.pendingFailureNotice
+            completeImportTerminal(job, sessionID: sessionID, kickEnabled: false)
             if let failure {
                 toasts.post(
                     key: ToastKey.fileImportFailure, style: .yellowAuto,
@@ -38,24 +40,24 @@ extension AppModel {
                 )
             }
         case let .failedWithLanded(sessionID):
-            let failure = fileImportJob?.pendingFailureNotice
-            let opened = completeImportTerminal(sessionID: sessionID, kickEnabled: false)
+            let failure = job.pendingFailureNotice
+            let opened = completeImportTerminal(job, sessionID: sessionID, kickEnabled: false)
             postFailedWithLandedToast(sessionID: sessionID, failure: failure, opened: opened)
         }
     }
 
-    /// The keep-outcomes stretch: releases the lock, auto-opens the
-    /// finalized record, optionally kicks phase 2, then spawns the
-    /// deferred model drain. The kick still runs when the open fails —
-    /// it claims by session id — but never on finalize-lost. Returns
-    /// whether the record was auto-opened so the copy can name the right
-    /// place to translate from.
+    /// The keep-outcomes stretch: ends the staged session (releasing the
+    /// lock and file access), auto-opens the finalized record, optionally
+    /// kicks phase 2, then spawns the deferred model drain. The kick still
+    /// runs when the open fails — it claims by session id — but never on
+    /// finalize-lost. Returns whether the record was auto-opened so the
+    /// copy can name the right place to translate from.
     @discardableResult
-    private func completeImportTerminal(sessionID: Int64, kickEnabled: Bool) -> Bool {
-        let kick = kickEnabled ? fileImportJob?.importKick : nil
-        importStaging = nil
-        releaseImportAccess()
-        fileImportJob = nil
+    private func completeImportTerminal(
+        _ job: FileImportJob, sessionID: Int64, kickEnabled: Bool
+    ) -> Bool {
+        let kick = kickEnabled ? job.importKick : nil
+        stagedImport.endSession(job)
         dismissImportLockCards()
         let listed = archiveProjection.summaries.contains { summary in
             summary.id == sessionID && summary.status != .recording
@@ -77,11 +79,9 @@ extension AppModel {
     /// Direct discard and prompt-discard: the pane returns to empty, the
     /// access releases, and a racing producer failure surfaces as its
     /// own transient card after the resolution.
-    private func finishImportDiscarded() {
-        let failure = fileImportJob?.pendingFailureNotice
-        importStaging = nil
-        releaseImportAccess()
-        fileImportJob = nil
+    private func finishImportDiscarded(_ job: FileImportJob) {
+        let failure = job.pendingFailureNotice
+        stagedImport.endSession(job)
         dismissImportLockCards()
         if let failure {
             toasts.post(
@@ -94,10 +94,8 @@ extension AppModel {
 
     /// Finalize-lost: never auto-opens a recording row and never kicks;
     /// the pane empties and the sticky card names the next-launch sweep.
-    private func finishImportFinalizeLost() {
-        importStaging = nil
-        releaseImportAccess()
-        fileImportJob = nil
+    private func finishImportFinalizeLost(_ job: FileImportJob) {
+        stagedImport.endSession(job)
         dismissImportLockCards()
         postImportStickyCard(key: ToastKey.fileImportFinalizeLost, notice: FileImportCopy.finalizeLost)
         spawnDeferredModelDrain()
@@ -107,12 +105,6 @@ extension AppModel {
     /// import" condition no longer holds once the surface is gone.
     func dismissImportLockCards() {
         toasts.dismiss(key: ToastKey.fileImportManualKick)
-    }
-
-    private func releaseImportAccess() {
-        importAccess?.stop()
-        importAccess = nil
-        importStagedURL = nil
     }
 
     func spawnDeferredModelDrain() {

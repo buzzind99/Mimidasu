@@ -38,42 +38,46 @@ extension FileImportJob {
         pendingFailureNotice = notice
     }
 
-    /// The stopped-rail state behind the keep/discard prompt: the drained
-    /// persist count is the number the prompt asks about.
-    func showPrompting(savedCount: Int, notice: FileImportCopy.Notice?) {
-        publish { current in
-            current.jobState = .prompting
-            current.progress = self.makeProgress(FileImportProgressDraft(
-                state: .prompting,
-                processedMS: current.progress?.processedMS ?? 0,
-                totalMS: current.durationMS ?? 0,
-                saved: savedCount,
-                eta: nil,
-                indeterminate: false
-            ))
-            current.noticeTitle = notice?.title
-            current.noticeBody = notice?.body
-        }
-    }
-
     // MARK: - Producer
 
     /// The single producer pass: checkout, streaming decode, then the
-    /// drained classification. Runs detached; every staging write hops to
-    /// the main actor, every finalize verb is awaited there too.
+    /// drained classification. Runs detached; every run report hops to the
+    /// main actor, every finalize verb is awaited there too.
     nonisolated func runProducer(
         prepared: PreparedPress, url: URL, seams: FileImportJobSeams,
         flags: FileImportRunFlags
     ) async {
         let writer = FileImportWriter(store: seams.store, appendFn: seams.appendFn)
         writer.begin(metadata: Self.metadata(for: prepared, url: url))
-        let engine: any FileImportASR
+        let checkedOut: CheckedOutImportEngine
         do {
-            engine = try await seams.checkoutFn(prepared.modelURL) { !flags.isCancelled }
+            checkedOut = try await seams.checkoutFn(prepared.modelURL) { !flags.isCancelled }
         } catch {
             await checkoutFailed(flags: flags, seams: seams)
             return
         }
+        let release = ImportLeaseRelease(checkedOut.release)
+        leaseRelease.withLock { current in
+            current = { await release.releaseOnce() }
+        }
+        var context = FileImportRunContext(
+            decoder: nil, engine: checkedOut.engine, writer: writer,
+            prepared: prepared, seams: seams, flags: flags
+        )
+        await runCheckedOutProducer(&context, url: url)
+        await release.releaseOnce()
+    }
+
+    /// The producer body after a successful checkout, ending at the decode
+    /// loop or an early restage/cancel exit; the caller releases the import
+    /// lease before terminal delivery or once this returns on any path.
+    private nonisolated func runCheckedOutProducer(
+        _ context: inout FileImportRunContext, url: URL
+    ) async {
+        let writer = context.writer
+        let flags = context.flags
+        let seams = context.seams
+        let prepared = context.prepared
         guard await publishPreparingIfNotStopped(writer: writer, flags: flags) else { return }
         // Identity revalidation: the file on disk must still be the file
         // the press stat captured — a swap since checkout restages before
@@ -85,10 +89,6 @@ extension FileImportJob {
         if await cancelBeforeTranscribing(decoder: nil, writer: writer, flags: flags) {
             return
         }
-        var context = FileImportRunContext(
-            decoder: nil, engine: engine, writer: writer,
-            prepared: prepared, seams: seams, flags: flags
-        )
         do {
             context.decoder = try await seams.makeDecoder(prepared.probe, prepared.route, url)
         } catch {
@@ -298,7 +298,7 @@ extension FileImportJob {
         let flags = context.flags
         await hop { [weak self] in
             self?.showProgress(
-                state: .finalizing, processedMS: self?.staging.progress?.processedMS ?? 0,
+                state: .finalizing, processedMS: self?.currentProcessedMS ?? 0,
                 saved: writer.persistedCount, eta: nil, indeterminate: false
             )
         }
@@ -309,7 +309,7 @@ extension FileImportJob {
         // readout with it before classifying.
         await hop { [weak self] in
             self?.showProgress(
-                state: .finalizing, processedMS: self?.staging.progress?.processedMS ?? 0,
+                state: .finalizing, processedMS: self?.currentProcessedMS ?? 0,
                 saved: ack, eta: nil, indeterminate: false
             )
         }
@@ -597,6 +597,10 @@ extension FileImportJob {
     nonisolated func fireTerminal(
         _ outcome: FileImportTerminal, evenIfQuit: Bool = false
     ) async {
+        let release = leaseRelease.withLock { current in current }
+        if let release {
+            await release()
+        }
         await MainActor.run { [weak self] in
             guard let self else { return }
             if !evenIfQuit, flags.isQuitRequested {

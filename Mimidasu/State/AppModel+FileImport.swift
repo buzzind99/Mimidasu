@@ -1,30 +1,82 @@
 import Foundation
 
-// The file-import surface of `AppModel`: staging, the Transcribe press,
-// the phase-2 confirmation gate, prompt answers, and the deferred model
-// refresh drain. The run itself lives in `FileImportJob`; the terminal
-// stretch (lock release, auto-open, kick) lives in the terminal surface.
+// The file-import surface of `AppModel`: the entry gates and host-side
+// effects (toasts, overlays, the archive kick, model drains) around
+// `StagedImport`, which owns the staged session, its control phase, the
+// press preflight and the active run's lifecycle. Terminal handling lives
+// in `AppModel+FileImportTerminal`.
 
 extension AppModel {
-    /// The import lock: held from staging appearance through every
-    /// running and prompting state until a terminal outcome releases it.
-    /// Folded into Start, archive-open, model selection/delete/adopt, and
-    /// the archive-translation kick gates.
+    /// The import lock: held from staging appearance through every running
+    /// and prompting state until a terminal outcome releases it.
     var importLockActive: Bool {
-        importStaging != nil
+        stagedImport.isActive
+    }
+
+    // MARK: - Published state facades
+
+    /// The staged import's one published state, or nil when no file holds
+    /// the pane. Reading it observes the owner; assigning is a test seam
+    /// that installs a hand-built snapshot into the owner.
+    var importStaging: StagedImportState? {
+        get { stagedImport.state }
+        set { stagedImport.install(state: newValue) }
+    }
+
+    /// The staged file's URL; the setter is a test seam for fixtures that
+    /// install a snapshot before naming its file.
+    var importStagedURL: URL? {
+        get { stagedImport.url }
+        set { stagedImport.setStagedURL(newValue) }
+    }
+
+    /// The security-scoped grant currently held for the staged file.
+    var importAccess: ScopedFileAccess? {
+        stagedImport.access
+    }
+
+    /// The active run job, created when a prepared press proceeds and
+    /// cleared at its terminal.
+    var fileImportJob: FileImportJob? {
+        stagedImport.activeJob
+    }
+
+    /// True while the phase-2 confirmation dwell retains a prepared press.
+    var pendingImportPhase2Confirmation: Bool {
+        stagedImport.isAwaitingConfirmation
+    }
+
+    /// The prepared press retained by the confirmation dwell.
+    var pendingImportPress: PreparedPress? {
+        stagedImport.pendingPress
+    }
+
+    /// The persisted sentence count awaiting a keep/discard answer, set
+    /// while the import prompt is presented; nil otherwise.
+    var pendingImportDiscardPromptCount: Int? {
+        stagedImport.pendingPromptCount
+    }
+
+    /// Wires the owner's host reads and terminal callback; runs once the
+    /// model is fully initialized.
+    func wireFileImport() {
+        stagedImport.isBulkRunBusy = { [weak self] in
+            self?.archiveTranslationJob.isBusy ?? false
+        }
+        stagedImport.onTerminal = { [weak self] outcome in
+            self?.handleImportTerminal(outcome)
+        }
     }
 
     // MARK: - Staging
 
-    /// Stages one chosen file: seeds the picks, holds security-scoped
-    /// access, and starts the eager probe. Refused while an import is
-    /// already staged (replacement goes through `swapStagedFile`) or
-    /// while a live session owns the pane phases. Returns whether
-    /// staging engaged; every refusal returns false.
+    /// Stages one chosen file behind the entry gates: no pending disclosure
+    /// sheet, no existing import, a not-live-not-stopping phase, no model
+    /// check in flight and at least one available model. The owner holds
+    /// the access, seeds the picks and starts the eager probe.
     @discardableResult
     func stageImportedFile(url: URL, securityScoped: Bool) -> Bool {
-        // A pending disclosure sheet is modal: refuse silently behind it.
-        guard translationSession.providerAwaitingDisclosure == nil, importStaging == nil else {
+        guard translationSession.providerAwaitingDisclosure == nil, !importLockActive else {
             return false
         }
         guard !SessionPhaseMachine.isLiveOrStopping(phase) else {
@@ -39,32 +91,9 @@ extension AppModel {
             postEntryRefusal(FileImportCopy.entryNoModel)
             return false
         }
-        importStagedURL = url
-        importStagedScoped = securityScoped
-        importAccess = ScopedFileAccess(url: url, securityScoped: securityScoped)
-        importStaging = FileImportStaging(
-            probeOutcome: nil,
-            isProbing: true,
-            picks: seededImportPicks(),
-            jobState: .staged,
-            progress: nil,
-            noticeTitle: nil,
-            noticeBody: nil,
-            phase2Running: archiveTranslationJob.isBusy,
-            failureReason: nil,
-            fileName: url.lastPathComponent,
-            trackReadout: nil,
-            formatReadout: nil,
-            durationMS: nil,
-            fileSizeBytes: nil,
-            swapRejection: nil
+        return stagedImport.stage(
+            url: url, securityScoped: securityScoped, picks: seededImportPicks()
         )
-        importProbeGeneration += 1
-        runStagingProbe(
-            url: url, securityScoped: securityScoped,
-            generation: importProbeGeneration, isSwap: false
-        )
-        return true
     }
 
     /// Posts one transient entry-refusal card for a refused staging.
@@ -75,94 +104,9 @@ extension AppModel {
         )
     }
 
-    /// Replaces the staged file while still staged; picks carry over. An
-    /// invalid swap keeps the prior staging untouched and records the
-    /// rejection inline; the prior file's access stays held until the
-    /// replacement probes ready. Frozen while a phase-2 confirmation
-    /// retains its press snapshot.
+    /// Replaces the staged file; the owner applies its legality and probe rules.
     func swapStagedFile(url: URL, securityScoped: Bool) {
-        guard let staging = importStaging, staging.jobState == .staged,
-              !pendingImportPhase2Confirmation,
-              staging.probeOutcome != nil || !staging.isProbing
-        else { return }
-        importProbeGeneration += 1
-        importStaging?.isProbing = true
-        importStaging?.swapRejection = nil
-        runStagingProbe(
-            url: url, securityScoped: securityScoped,
-            generation: importProbeGeneration, isSwap: true
-        )
-    }
-
-    private func runStagingProbe(
-        url: URL, securityScoped: Bool, generation: Int, isSwap: Bool
-    ) {
-        Task { @MainActor [weak self] in
-            let outcome = await FileProbe.probe(url: url, securityScoped: securityScoped)
-            guard let self, generation == importProbeGeneration else { return }
-            applyStagingProbeOutcome(outcome, url: url, securityScoped: securityScoped, isSwap: isSwap)
-        }
-    }
-
-    func applyStagingProbeOutcome(
-        _ outcome: FileProbeOutcome, url: URL, securityScoped: Bool, isSwap: Bool
-    ) {
-        guard var staging = importStaging else { return }
-        staging.isProbing = false
-        staging.phase2Running = archiveTranslationJob.isBusy
-        switch outcome {
-        case let .ready(result, _):
-            staging.probeOutcome = outcome
-            staging.failureReason = nil
-            staging.swapRejection = nil
-            staging.noticeTitle = nil
-            staging.noticeBody = nil
-            staging.fileName = result.url.lastPathComponent
-            staging.trackReadout = result.trackReadout
-            staging.formatReadout = result.formatReadout
-            staging.durationMS = result.durationMS
-            staging.fileSizeBytes = result.fileSizeBytes
-            importStaging = staging
-            adoptProbedFile(url: url, securityScoped: securityScoped)
-        case let .failed(failure):
-            if failure == .cancelled {
-                // A cancelled probe publishes no failure: the prior
-                // staging stands with probing cleared. With no prior probe
-                // outcome to stand on, surface the unreadable refusal so the
-                // panel leaves its empty probing state.
-                if !isSwap, staging.probeOutcome == nil {
-                    staging.probeOutcome = .failed(.unreadable)
-                    staging.failureReason = .unreadable
-                    staging.swapRejection = nil
-                    staging.trackReadout = nil
-                    staging.formatReadout = nil
-                    staging.durationMS = nil
-                    staging.fileSizeBytes = nil
-                }
-                importStaging = staging
-                return
-            }
-            if isSwap {
-                staging.swapRejection = failure
-            } else {
-                staging.probeOutcome = outcome
-                staging.failureReason = failure
-                staging.trackReadout = nil
-                staging.formatReadout = nil
-                staging.durationMS = nil
-                staging.fileSizeBytes = nil
-            }
-            importStaging = staging
-        }
-    }
-
-    /// Moves staging ownership to a newly probed-ready file: the prior
-    /// grant releases and the new file's grant is held from here on.
-    private func adoptProbedFile(url: URL, securityScoped: Bool) {
-        importAccess?.stop()
-        importAccess = ScopedFileAccess(url: url, securityScoped: securityScoped)
-        importStagedURL = url
-        importStagedScoped = securityScoped
+        stagedImport.swap(url: url, securityScoped: securityScoped)
     }
 
     /// The staging seed picks: the Settings model when it is on disk,
@@ -187,98 +131,85 @@ extension AppModel {
         )
     }
 
-    /// Applies panel pick edits. Frozen outside the staged state (and
-    /// while a probe is in flight, and while a phase-2 confirmation
-    /// retains its press snapshot): a pick change mid-press would race
-    /// the press snapshot.
+    /// Applies panel pick edits; the owner freezes them outside a settled
+    /// staged panel and while a probe is in flight.
     func updateStagingPicks(_ picks: FileImportPicks) {
-        guard let staging = importStaging,
-              staging.jobState == .staged, !staging.isProbing,
-              !pendingImportPhase2Confirmation
-        else { return }
-        importStaging?.picks = picks
+        stagedImport.updatePicks(picks)
     }
 
-    /// Panel/X cancel: pre-press it abandons staging to the empty pane;
-    /// during preflight it aborts the press back to staged with the press
-    /// snapshot discarded (a running bulk translation is untouched).
+    /// Panel/X cancel and Escape before the run: the owner abandons staging
+    /// from the staged panel, or aborts the press from preflight and the
+    /// confirmation dwell. An abandoned staging releases the lock cards and
+    /// drains deferred model work here.
     func cancelStaging() {
-        guard let staging = importStaging else { return }
-        switch staging.jobState {
-        case .staged:
-            abandonStaging()
-        case .preflight:
-            fileImportJob?.abortPress()
-            importStaging?.jobState = .staged
-            importStaging?.progress = nil
-        default:
-            break
+        if stagedImport.cancelStaging() {
+            dismissImportLockCards()
+            spawnDeferredModelDrain()
         }
-    }
-
-    private func abandonStaging() {
-        importProbeGeneration += 1
-        pendingImportPhase2Confirmation = false
-        pendingImportPress = nil
-        fileImportJob?.latchCancel()
-        fileImportJob?.abortPress()
-        fileImportJob = nil
-        pendingImportDiscardPromptCount = nil
-        importStaging = nil
-        importAccess?.stop()
-        importAccess = nil
-        importStagedURL = nil
-        dismissImportLockCards()
-        spawnDeferredModelDrain()
     }
 
     // MARK: - Press
 
-    /// The Transcribe press: refuses while probing or failed, snapshots
-    /// the picks, runs the side-effect-free preflight, then either gates
-    /// on the phase-2 confirmation or proceeds into the run.
-    func pressTranscribe() async {
-        guard let staging = importStaging,
-              staging.jobState == .staged, !staging.isProbing,
-              !pendingImportPhase2Confirmation, fileImportJob == nil,
-              case .ready = staging.probeOutcome
-        else { return }
-        // A rejection from an earlier swap belongs to the staging panel's
-        // last interaction, never to this press's refusal or restage.
-        importStaging?.swapRejection = nil
-        guard !archive.isDegraded else {
-            importStaging?.noticeTitle = FileImportCopy.archiveUnavailable.title
-            importStaging?.noticeBody = FileImportCopy.archiveUnavailable.body
-            return
+    /// The owner's Press-readiness answer, folding the environment facts
+    /// outside the staged import (target catalog, resolved model, provider
+    /// options) into the published control gate, and gated by the owner's
+    /// run handoff so it agrees with when a press can be claimed. The
+    /// provider note comes from the base answer either way.
+    func importPressReadiness(
+        for staging: StagedImportState
+    ) -> FileImportTranscribeReadiness {
+        let plan = retranslate.plan(
+            surface: .archive,
+            target: TargetLanguage(code: staging.picks.targetLang),
+            selection: staging.picks.provider
+        )
+        let base = staging.transcribeReadiness(
+            catalogLoaded: appleTranslationAvailability.isLoaded,
+            providerOptions: plan.options,
+            resolvedModelURL: resolvedModelURL(for: staging.picks.modelChoice)
+        )
+        guard stagedImport.acceptsPress else {
+            return FileImportTranscribeReadiness(
+                canPress: false,
+                providerUnavailableNote: base.providerUnavailableNote
+            )
         }
-        let picks = staging.picks
-        let settingsTarget = translationSettings.targetLanguage.code
-        let pressedAt = Date()
-        let job = makeFileImportJob()
-        fileImportJob = job
-        let preparation = await job.preparePress(
-            picks: picks, settingsTarget: settingsTarget, pressedAt: pressedAt
+        return base
+    }
+
+    /// The Transcribe press: claims the attempt through the owner, runs
+    /// its side-effect-free preflight (fresh stat, re-probe, model resolve),
+    /// then either gates on the phase-2 confirmation or proceeds into the run.
+    func pressTranscribe() async {
+        guard let attempt = stagedImport.claimPress(
+            settingsTarget: translationSettings.targetLanguage.code,
+            archiveDegraded: archive.isDegraded
+        ) else { return }
+        let seams = fileImportSeams ?? productionImportSeams()
+        let preparation = await stagedImport.preparePress(
+            attempt: attempt, seams: seams, pressedAt: Date()
         )
         switch preparation {
         case .aborted, .refused:
-            if fileImportJob === job {
-                fileImportJob = nil
-            }
+            break
         case let .ready(prepared):
-            guard fileImportJob === job else { return }
+            guard stagedImport.isCurrentPress(attempt) else { return }
             if archiveTranslationJob.isBusy {
-                pendingImportPress = prepared
-                pendingImportPhase2Confirmation = true
-                job.showRestageForConfirmationGate()
+                stagedImport.awaitConfirmation(
+                    attempt: attempt, prepared: prepared, seams: seams
+                )
                 return
             }
-            proceedImport(prepared)
+            proceedImport(prepared, seams: seams, attempt: attempt)
         }
     }
 
     /// Runs the press-time surface resets (mirroring a live begin's
-    /// clears, without any pane takeover) and starts the producer.
-    private func proceedImport(_ prepared: PreparedPress) {
+    /// clears, without any pane takeover) and hands the press to the owner
+    /// to start its run job.
+    private func proceedImport(
+        _ prepared: PreparedPress, seams: FileImportJobSeams, attempt: Int
+    ) {
         tapLookup.clear()
         hideOverlays()
         toasts.dismiss(key: ToastKey.sessionFailed)
@@ -288,78 +219,46 @@ extension AppModel {
         sessionStartedAt = nil
         sessionEndedAt = nil
         captureLostAt = nil
-        fileImportJob?.proceedAfterPreflight(prepared)
+        stagedImport.proceed(attempt: attempt, prepared: prepared, seams: seams)
     }
 
     /// The confirmation's confirm answer: revalidates the file identity
-    /// against preflight before anything is cancelled — a mismatch aborts
-    /// to the staged panel with the running translation untouched. Only
-    /// then is the running bulk job cancelled and the press proceeded.
+    /// against preflight before anything is cancelled — a mismatch returns
+    /// to the staged panel with the running translation untouched. Only then
+    /// is the running bulk job cancelled and the press proceeded.
     func confirmImportPhase2Cancellation() async {
-        guard pendingImportPhase2Confirmation,
-              let prepared = pendingImportPress,
-              let job = fileImportJob, let url = importStagedURL
-        else { return }
-        let current = job.seams.statFn(url)
-        pendingImportPhase2Confirmation = false
-        pendingImportPress = nil
-        guard current == prepared.stat else {
-            job.showRestage(notice: FileImportCopy.fileUnavailable)
-            fileImportJob = nil
+        guard let pending = stagedImport.takeConfirmation() else { return }
+        let current = pending.seams.statFn(pending.url)
+        guard current == pending.prepared.stat else {
+            stagedImport.refuseConfirmation(
+                attempt: pending.attempt, notice: FileImportCopy.fileUnavailable
+            )
             return
         }
         cancelArchiveTranslation()
-        proceedImport(prepared)
+        proceedImport(pending.prepared, seams: pending.seams, attempt: pending.attempt)
     }
 
     /// The confirmation's decline answer: the press snapshot is discarded
     /// and the file stays staged; the running translation keeps running.
     func declineImportPhase2Cancellation() {
-        pendingImportPhase2Confirmation = false
-        pendingImportPress = nil
-        fileImportJob = nil
+        stagedImport.declineConfirmation()
     }
 
     // MARK: - Run controls
 
-    /// The rail Cancel (and Esc outside the prompt): latches the producer
-    /// token and acknowledges the stop immediately in every active state so
-    /// a pre-start cancel shows its pending restage and a transcribing stop
-    /// moves to cancelling. The prompt state itself is Esc=Keep, handled by
-    /// `respondImportPrompt`.
+    /// The rail Cancel (and Esc outside the prompt): the owner latches the
+    /// producer token and acknowledges the stop immediately in every active
+    /// run state.
     func cancelImportRun() {
-        guard let staging = importStaging else { return }
-        switch staging.jobState {
-        case .checkingOut, .preparing, .transcribing, .cancelling:
-            fileImportJob?.latchCancel()
-            var current = staging
-            current.jobState = .cancelling
-            if var progress = current.progress {
-                progress.jobState = .cancelling
-                current.progress = progress
-            } else {
-                current.progress = FileImportProgress(
-                    jobState: .cancelling,
-                    processedMS: 0,
-                    totalMS: staging.durationMS ?? 0,
-                    sentencesSaved: staging.progress?.sentencesSaved,
-                    etaSeconds: nil,
-                    isIndeterminate: true,
-                    elapsedSeconds: 0
-                )
-            }
-            importStaging = current
-        default:
-            break
-        }
+        stagedImport.cancelRun()
     }
 
     /// The keep/discard prompt's answer. Keep finalizes the landed
     /// sentences interrupted; discard deletes the partial record.
     func respondImportPrompt(keep: Bool) {
-        guard pendingImportDiscardPromptCount != nil else { return }
-        pendingImportDiscardPromptCount = nil
-        fileImportJob?.resolvePrompt(keep: keep)
+        guard stagedImport.takePromptRequest() != nil else { return }
+        stagedImport.resolvePrompt(keep: keep)
     }
 
     // MARK: - Deferred model work
@@ -384,34 +283,6 @@ extension AppModel {
         sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
     }
 
-    // MARK: - Job factory
-
-    /// Builds the press's job with its seams (the injected test seams when
-    /// set, else production) and wires the staging/terminal callbacks.
-    private func makeFileImportJob() -> FileImportJob {
-        guard let staging = importStaging, let url = importStagedURL else {
-            preconditionFailure("Transcribe press without a staged file")
-        }
-        let seams = fileImportSeams ?? productionImportSeams()
-        let job = FileImportJob(
-            url: url, securityScoped: importStagedScoped,
-            staging: staging, seams: seams
-        )
-        job.onStagingChange = { [weak self, weak job] snapshot in
-            guard let self, let job, fileImportJob === job else { return }
-            importStaging = snapshot
-        }
-        job.onPromptRequest = { [weak self, weak job] count in
-            guard let self, let job, fileImportJob === job else { return }
-            pendingImportDiscardPromptCount = count
-        }
-        job.onTerminal = { [weak self, weak job] outcome in
-            guard let self, let job, fileImportJob === job else { return }
-            handleImportTerminal(outcome)
-        }
-        return job
-    }
-
     private func productionImportSeams() -> FileImportJobSeams {
         let projection = archiveProjection
         let archive = archive
@@ -424,9 +295,15 @@ extension AppModel {
             },
             checkoutFn: { [weak self] modelURL, shouldContinue in
                 guard let self else { throw CancellationError() }
-                return try await sessionController.checkoutWarmEngine(
+                let controller = sessionController
+                let loan = try await controller.checkoutWarmEngine(
                     modelURL: modelURL, shouldContinue: shouldContinue
                 )
+                return CheckedOutImportEngine(engine: loan.engine) {
+                    await MainActor.run {
+                        controller.releaseImportLease(loan.lease)
+                    }
+                }
             },
             resolveModel: modelResolve,
             store: archive,
