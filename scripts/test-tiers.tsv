@@ -279,6 +279,7 @@ suite	TargetLanguageTests	2	Translation
 suite	TierVocabularyTests	2	Translation
 suite	ToastCenterTests	2	State
 suite	TranscriptGutterTests	2	UI
+suite	PinnedScrollModelTests	2	UI
 suite	TranscriptPaneTests	2	State
 suite	TranscriptScrollPinArchiveTests	2	UI
 suite	TranscriptScrollPinTests	2	UI

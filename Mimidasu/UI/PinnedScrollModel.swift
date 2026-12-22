@@ -10,16 +10,23 @@ import SwiftUI
 @Observable
 @MainActor
 final class PinnedScrollModel {
+    /// Performs one scroll request on the composed list: its
+    /// `ScrollViewReader` proxy in the app, or a recorder in tests.
+    typealias ScrollAction = @MainActor @Sendable (_ anchorID: String, _ anchor: UnitPoint) -> Void
+
     private var snapshot: TranscriptScrollPin.Snapshot?
-    private var pinnedToBottom = true
+    private(set) var pinnedToBottom = true
     /// Coalesces bursts of re-anchor requests into a single scrollTo.
     private var reAnchorScheduled = false
+    /// Identifies the transcript a queued re-anchor belongs to: a block from
+    /// an older transcript must not scroll the current one.
+    private var reAnchorGeneration = 0
     /// The open record's id; nil for the live feed. The transcript the
     /// pane holds follows from it, so the two can never disagree.
     private var recordID: Int64?
     /// The record's opening jump: pending until the viewport sits flush
     /// with the content top.
-    private var topJumpPending = false
+    private(set) var topJumpPending = false
     /// The jump's scroll has been issued and its landing has not been seen
     /// yet: the next tick tells whether it landed flush or short.
     private var topJumpInFlight = false
@@ -28,7 +35,7 @@ final class PinnedScrollModel {
     /// Coalesces bursts of top-jump requests into a single scrollTo.
     private var topJumpScheduled = false
     /// Identifies the transcript a queued jump belongs to: a block from an
-    /// older record must not scroll the current one.
+    /// older transcript must not scroll the current one.
     private var topJumpGeneration = 0
 
     private(set) var showUpButton = false
@@ -59,24 +66,53 @@ final class PinnedScrollModel {
     /// record's rows are not laid out when the record opens, and the
     /// scroll range is not final until they are.
     func applyRecord(_ recordID: Int64?, proxy: ScrollViewProxy) {
+        applyRecord(recordID, scroll: Self.scrollAction(for: proxy))
+    }
+
+    func applyRecord(_ recordID: Int64?, scroll: @escaping ScrollAction) {
         guard recordID != self.recordID else { return }
         self.recordID = recordID
         let change = TranscriptScrollPin.modeChange(to: mode)
         pinnedToBottom = change.pinnedAfter
         topJumpPending = change.jumpsToTop
-        topJumpInFlight = false
-        topJumpsIssued = 0
-        // A jump queued for the previous transcript belongs to it: abandon
-        // it so its block cannot serve (or spend the budget of) this one.
-        topJumpGeneration &+= 1
-        topJumpScheduled = false
-        // The previous transcript's geometry says nothing about this one's
-        // buttons; hide them until the new layout ticks.
-        snapshot = nil
+        abandonPreviousTranscript()
         refreshVisibility()
         if change.jumpsToTop {
-            issueTopJump(proxy)
+            issueTopJump(scroll: scroll)
         }
+    }
+
+    /// Applies a live-transcript replacement: a fresh live session starts
+    /// at its newest sentence even when the previous live feed's pin had
+    /// been released. The live rule decides the pin, every request and the
+    /// geometry left over from the previous transcript are abandoned, and
+    /// the new list is re-anchored to its tail.
+    func applyLiveReplacement(_ proxy: ScrollViewProxy) {
+        applyLiveReplacement(scroll: Self.scrollAction(for: proxy))
+    }
+
+    func applyLiveReplacement(scroll: @escaping ScrollAction) {
+        recordID = nil
+        let change = TranscriptScrollPin.modeChange(to: .live)
+        pinnedToBottom = change.pinnedAfter
+        topJumpPending = change.jumpsToTop
+        abandonPreviousTranscript()
+        refreshVisibility()
+        reAnchor(scroll: scroll)
+    }
+
+    /// Abandons every request queued for the previous transcript and drops
+    /// its geometry snapshot: its blocks must neither scroll nor spend the
+    /// jump budget of the next transcript, and its geometry says nothing
+    /// about the next transcript's buttons.
+    private func abandonPreviousTranscript() {
+        topJumpInFlight = false
+        topJumpsIssued = 0
+        topJumpGeneration &+= 1
+        topJumpScheduled = false
+        reAnchorGeneration &+= 1
+        reAnchorScheduled = false
+        snapshot = nil
     }
 
     /// Consumes one geometry tick: re-evaluates the pin decision, refreshes
@@ -88,15 +124,23 @@ final class PinnedScrollModel {
         new: TranscriptScrollPin.Snapshot,
         proxy: ScrollViewProxy
     ) {
+        handle(old: old, new: new, scroll: Self.scrollAction(for: proxy))
+    }
+
+    func handle(
+        old: TranscriptScrollPin.Snapshot,
+        new: TranscriptScrollPin.Snapshot,
+        scroll: @escaping ScrollAction
+    ) {
         snapshot = new
-        settleTopJump(old: old, new: new, proxy: proxy)
+        settleTopJump(old: old, new: new, scroll: scroll)
         let tick = TranscriptScrollPin.tick(
             old: old, new: new, pinned: pinnedToBottom, mode: mode
         )
         pinnedToBottom = tick.pinnedAfter
         refreshVisibility()
         if tick.reanchors {
-            reAnchor(proxy)
+            reAnchor(scroll: scroll)
         }
     }
 
@@ -105,11 +149,15 @@ final class PinnedScrollModel {
     /// back down). The reader has taken over the position, so a pending
     /// record jump is dropped.
     func unpinAndScrollToTop(_ proxy: ScrollViewProxy) {
+        unpinAndScrollToTop(scroll: Self.scrollAction(for: proxy))
+    }
+
+    func unpinAndScrollToTop(scroll: @escaping ScrollAction) {
         pinnedToBottom = false
         topJumpPending = false
         topJumpInFlight = false
         refreshVisibility()
-        scrollToTop(proxy)
+        scrollToTop(scroll: scroll)
     }
 
     /// Down button: re-engage the pin and chase the bottom marker. A
@@ -117,17 +165,21 @@ final class PinnedScrollModel {
     /// one-shot jump to the newest sentence: the pin stays released and
     /// nothing chases the marker afterwards.
     func repinAndChase(_ proxy: ScrollViewProxy) {
+        repinAndChase(scroll: Self.scrollAction(for: proxy))
+    }
+
+    func repinAndChase(scroll: @escaping ScrollAction) {
         // The reader has taken over the position: a pending opening or
         // retry jump must not undo their move.
         topJumpPending = false
         topJumpInFlight = false
         guard TranscriptScrollPin.downButtonRepins(in: mode) else {
-            scrollToBottom(proxy)
+            scrollToBottom(scroll: scroll)
             return
         }
         pinnedToBottom = true
         refreshVisibility()
-        reAnchor(proxy)
+        reAnchor(scroll: scroll)
     }
 
     /// Scrolls to the bottom marker on the next runloop tick, once the
@@ -137,34 +189,42 @@ final class PinnedScrollModel {
     /// re-checked at execution time so a user drag that slipped in between
     /// still wins.
     func reAnchor(_ proxy: ScrollViewProxy) {
+        reAnchor(scroll: Self.scrollAction(for: proxy))
+    }
+
+    func reAnchor(scroll: @escaping ScrollAction) {
         guard !reAnchorScheduled else { return }
         reAnchorScheduled = true
+        let generation = reAnchorGeneration
         DispatchQueue.main.async { @MainActor [self] in
+            // A transcript change abandoned this anchor: it must not scroll
+            // the new transcript or clear the new anchor's scheduled flag.
+            guard generation == reAnchorGeneration else { return }
             reAnchorScheduled = false
             guard pinnedToBottom else { return }
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+                scroll(bottomAnchorID, .bottom)
             }
         }
     }
 
-    private func scrollToTop(_ proxy: ScrollViewProxy) {
+    private func scrollToTop(scroll: ScrollAction) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(topAnchorID, anchor: .top)
+            scroll(topAnchorID, .top)
         }
     }
 
     /// Scrolls to the bottom marker once, without a chase: a finished
     /// record's one-shot jump to its newest sentence.
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    private func scrollToBottom(scroll: ScrollAction) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+            scroll(bottomAnchorID, .bottom)
         }
     }
 
@@ -180,7 +240,7 @@ final class PinnedScrollModel {
     private func settleTopJump(
         old: TranscriptScrollPin.Snapshot,
         new: TranscriptScrollPin.Snapshot,
-        proxy: ScrollViewProxy
+        scroll: @escaping ScrollAction
     ) {
         guard topJumpPending else { return }
         let decision = TranscriptScrollPin.topJump(
@@ -209,7 +269,7 @@ final class PinnedScrollModel {
                 topJumpPending = false
                 return
             }
-            issueTopJump(proxy)
+            issueTopJump(scroll: scroll)
         case .none:
             break
         }
@@ -218,14 +278,14 @@ final class PinnedScrollModel {
     /// Issues the jump to the content top, at most a couple of times per
     /// record: the first lands on the rows once they are there, the second
     /// covers the jump that came too early. Past that the jump is dropped.
-    private func issueTopJump(_ proxy: ScrollViewProxy) {
+    private func issueTopJump(scroll: @escaping ScrollAction) {
         guard topJumpsIssued < Self.maxTopJumps, !topJumpScheduled else { return }
         topJumpsIssued += 1
         topJumpScheduled = true
         let generation = topJumpGeneration
         DispatchQueue.main.async { @MainActor [self] in
-            // A record change abandoned this jump: it must not clear the
-            // new record's scheduled flag or scroll its pane.
+            // A transcript change abandoned this jump: it must not clear the
+            // new transcript's scheduled flag or scroll its pane.
             guard generation == topJumpGeneration else { return }
             topJumpScheduled = false
             guard topJumpPending else { return }
@@ -235,8 +295,15 @@ final class PinnedScrollModel {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                proxy.scrollTo(topAnchorID, anchor: .top)
+                scroll(topAnchorID, .top)
             }
+        }
+    }
+
+    /// Routes a scroll request to the composed list's scroll proxy.
+    private static func scrollAction(for proxy: ScrollViewProxy) -> ScrollAction {
+        { anchorID, anchor in
+            proxy.scrollTo(anchorID, anchor: anchor)
         }
     }
 
