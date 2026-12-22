@@ -73,7 +73,7 @@ struct SessionControllerTests {
 
     @Test("repeated warm-up calls schedule exactly one background prepare")
     func warmUpPreparesOnce() async {
-        let sut = makeSUT()
+        let sut = makeSUT(isMock: false)
 
         await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
         await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
@@ -89,7 +89,7 @@ struct SessionControllerTests {
     /// otherwise the next start loads the new GGUF on the main actor.
     @Test("warm-up re-arms when the model path changes")
     func warmUpRearmsForDifferentPath() async {
-        let sut = makeSUT()
+        let sut = makeSUT(isMock: false)
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
         await sut.controller.warmUpIfNeeded(modelURL: warmUpModelURL)
@@ -107,7 +107,9 @@ struct SessionControllerTests {
     @Test("a failed warm-up prepare clears the warmed path so the next call retries")
     func warmUpFailureRetriesOnNextCall() async {
         let log = CallLog()
-        let engine = ScriptedASREngine(log: log, prepareError: .createFailed("no session"))
+        let engine = ScriptedASREngine(
+            log: log, prepareError: .createFailed("no session"), isMock: false
+        )
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in
@@ -123,8 +125,8 @@ struct SessionControllerTests {
 
         #expect(log.names == [
             "factory", "engine.prepare",
-            "factory", "engine.prepare"
-        ])
+            "engine.prepare"
+        ], "the cached engine's prepare retries without rebuilding")
     }
 
     /// Pins the production default: inside the unit-test host the warm-up is

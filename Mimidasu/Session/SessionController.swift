@@ -39,9 +39,12 @@ final class SessionController {
     /// `AudioPresenceHandoff`).
     private let audioPresence = AudioPresenceHandoff()
     private let translationQueue: TranslationQueue
-    let makeEngine: @Sendable (URL?, Bool) -> ASREngineBuild
     private let makeCapture: () -> any AudioCapturing
     let warmUpEnabled: () -> Bool
+    /// The one owner of engine residency, warm-up readiness, eviction,
+    /// retirement, and borrower leases. `begin`, checkout, warm-up, and quit
+    /// all go through it.
+    let resident: ResidentASREngine
 
     /// A session is about to run: clear transcript state.
     var onSessionBegin: (() -> Void)?
@@ -77,6 +80,11 @@ final class SessionController {
     private(set) var sessionMetadata: SessionMetadata?
 
     private var engine: ASREngine?
+    /// The live-session lease granted by `resident`, held until
+    /// `performStop` finishes the engine channel (or rolled back). Recorded
+    /// as soon as a native borrow grants it, so a stop during acquisition
+    /// releases it; held only while it names the current session.
+    private var sessionLease: ResidentASREngine.Lease?
     private var capture: (any AudioCapturing)?
     private var sentenceBuffer: SentenceBuffer?
     private var pollTimer: Timer?
@@ -103,45 +111,6 @@ final class SessionController {
     /// Bound for `stop()`'s translation-tail drain; `Self.translationDrainTimeout`
     /// unless a test injects a shorter one.
     private let translationDrainTimeout: TimeInterval
-    /// Path of the model the warm-up last loaded (nil = none yet). Keyed on
-    /// path so the warm-up re-arms when the user switches models: the new
-    /// GGUF gets prepared in the background instead of loading synchronously
-    /// inside the first `begin` after the switch. Set only after a
-    /// successful prepare (warm-up, checkout, or a native `begin`) and
-    /// cleared unconditionally on any failure, whichever path was
-    /// recorded — a failed swap closes
-    /// the previously warmed engine, so its path must not be trusted
-    /// afterwards either. A `begin` that falls back to the mock for a
-    /// requested model also forgets it: the native attempt evicted the
-    /// cached engine first. Repeat calls with the same warmed path are
-    /// no-ops.
-    var warmedModelPath: String?
-    /// The retained warm-up task, while it is still in flight. Later
-    /// warm-up calls and checkout join it instead of racing a parallel
-    /// load; a task clears its own slot on completion (see
-    /// `warmUpTaskToken`).
-    var warmUpTask: Task<Void, Never>?
-    /// Identity of the retained task: the task clears the retained
-    /// storage on completion only while its token is still current, so a
-    /// late-finishing task never drops a successor's task.
-    var warmUpTaskToken: UUID?
-    /// True while a checkout facade owns the factory engine. A warm-up
-    /// requested in that window is swallowed instead of spawning: its load
-    /// for another path would swap the engine out from under the
-    /// checkout's prepare. Swallowing is safe — the checkout syncs
-    /// `warmedModelPath` for its own path on success, and a publication
-    /// pass landing in this window never reaches the warm-up at all: the
-    /// refresh tail defers whole under the import lock
-    /// (`pendingModelRefresh`) and re-runs at lock release, where the
-    /// warm-up is scheduled afresh.
-    var checkoutInProgress = false
-    /// True while a `begin` is in flight: claimed synchronously at entry
-    /// (before the transition-tail wait) and released on every exit. A
-    /// checkout requested in that window refuses instead of swapping
-    /// the engine under begin's build — the symmetric half of the
-    /// `checkoutInProgress` backstop above. Plain Bool, not a refcount:
-    /// one begin at a time is the phase machine's composition contract.
-    var beginInProgress = false
     #if DEBUG
         private var debugIngressChunks = 0
     #endif
@@ -169,17 +138,18 @@ final class SessionController {
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         },
         silenceGracePeriod: Duration = SessionController.noAudioWarningDelay,
-        translationDrainTimeout: TimeInterval = SessionController.translationDrainTimeout
+        translationDrainTimeout: TimeInterval = SessionController.translationDrainTimeout,
+        resident: ResidentASREngine? = nil
     ) {
         self.live = live
         self.latency = latency
         self.audioLevel = audioLevel
         self.translationQueue = translationQueue
-        self.makeEngine = makeEngine
         self.makeCapture = makeCapture
         self.warmUpEnabled = warmUpEnabled
         self.silenceGracePeriod = silenceGracePeriod
         self.translationDrainTimeout = translationDrainTimeout
+        self.resident = resident ?? ResidentASREngine(makeEngine: makeEngine)
     }
 
     // MARK: - Session control
@@ -200,20 +170,19 @@ final class SessionController {
         // arriving while this begin is suspended still sees the claim
         // and refuses, instead of swapping the engine under the build
         // below.
-        beginInProgress = true
-        defer { beginInProgress = false }
+        resident.beginClaim()
+        defer { resident.endBeginClaim() }
         // A new session starts only after any in-flight transition settled: a
         // stop still tearing down must not interleave with this start.
         await transitionTail?.value
-        // A checkout owns the factory engine exclusively (see
-        // `checkoutWarmEngine`'s caller contract): building against it
+        // A checkout or import lease owns the resident engine exclusively
+        // (see `checkoutWarmEngine`'s caller contract): building against it
         // here would swap the engine under the checkout's prepare, so
         // refuse instead. Production composition already prevents this
         // overlap; this is the backstop.
-        if checkoutInProgress {
-            let failure = ASREngineError.createFailed(
-                "Session start refused while an engine checkout is in progress"
-            )
+        do {
+            try resident.checkBeginAllowed()
+        } catch let failure as ASREngineError {
             onEngineUnavailable?(failure)
             throw failure
         }
@@ -229,27 +198,20 @@ final class SessionController {
         // capture's `AudioDeviceStart`, which TCC blocks until the user
         // answers (verified on device); an unpermitted start therefore throws
         // from `startCapture` below instead of running silent.
-        let build = makeEngine(modelURL, true)
+        let borrowed = await resident.borrowForSession(modelURL: modelURL)
+        let build = borrowed.build
         guard let engine = build.engine else {
             // A native failure the build refuses to paper over with the mock
             // fails Start with its real reason; no engine and no failure just
             // means no model resolved.
             guard let failure = build.failure else { return false }
-            // The failed build attempted the native load: a path change
-            // evicted the previously warmed engine before constructing,
-            // and nothing is warmed now either way — forget the stale
-            // path so the next warm-up actually reloads.
-            warmedModelPath = nil
             onEngineUnavailable?(failure)
             throw failure
         }
-        // A mock built for a requested model is the DEBUG fallback for a
-        // failed native load: the factory dropped any previously cached
-        // engine before that attempt, so the recorded warm path is stale.
-        // A mock with no model builds nothing and leaves the cache intact.
-        if engine.isMock, modelURL != nil {
-            warmedModelPath = nil
-        }
+        // The borrow already recorded the owner's lease: keep our copy from
+        // that same instant so a stop that lands while acquisition is parked
+        // releases it instead of leaving the owner holding an abandoned lease.
+        sessionLease = borrowed.lease
         self.engine = engine
         onEngineChosen?(engine.isMock, modelURL, build.failure)
         engine.onEngineError = { [weak self] message in
@@ -268,11 +230,16 @@ final class SessionController {
         do {
             try await acquireEngineSession(for: engine)
         } catch {
-            // A native build may have evicted the previously warmed engine
-            // before capture, prepare, or openStream failed: forget the
-            // recorded path so the next warm-up actually reloads.
-            if !engine.isMock {
-                warmedModelPath = nil
+            // Roll back only the lease this begin still owns: a stop during
+            // acquisition already released it, and a newer session's lease
+            // and warmed path must survive this begin's late failure.
+            if let lease = borrowed.lease {
+                if sessionLease?.id == lease.id {
+                    resident.sessionAcquireFailed(lease)
+                    sessionLease = nil
+                }
+            } else if !engine.isMock {
+                resident.sessionAcquireFailed(nil)
             }
             throw error
         }
@@ -286,11 +253,7 @@ final class SessionController {
             chunkMS: 160
         )
 
-        // A native engine that prepared and opened is the warmed engine
-        // for its path; a mock loads nothing, so it never sets this.
-        if !engine.isMock, let modelURL {
-            warmedModelPath = modelURL.path
-        }
+        resident.sessionDidStart(borrowed.lease)
 
         return true
     }
@@ -516,6 +479,10 @@ final class SessionController {
             for event in drained {
                 handleASREvent(event)
             }
+        }
+        if sessionLease != nil {
+            resident.releaseSessionLease(sessionLease)
+            sessionLease = nil
         }
         engine = nil
         capture = nil

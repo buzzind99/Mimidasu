@@ -380,11 +380,12 @@ extension AppModel {
     ///
     /// Winds a live session down exactly like a manual stop — flush decode +
     /// translation tail stay exportable — then permanently releases the
-    /// process-warm ASR engine so the C library frees its session (and its
-    /// Metal contexts) before the process exits instead of leaving them alive
-    /// at device teardown. Completes with the teardown-complete notification
-    /// in all paths, including an idle model (the warm engine can exist with
-    /// no session ever started), latching `isTerminating` first.
+    /// process-warm ASR engine, awaiting its off-main close so the C library
+    /// frees its session (and its Metal contexts) before the process exits
+    /// instead of leaving them alive at device teardown. Completes with the
+    /// teardown-complete notification in all paths, including an idle model
+    /// (the warm engine can exist with no session ever started), latching
+    /// `isTerminating` first.
     func shutdownForTermination() async {
         // Re-entrancy latch: a second notification while the first teardown
         // is suspended must not run a concurrent second `performStop` (it is
@@ -415,7 +416,11 @@ extension AppModel {
                 return
             }
         }
-        retireWarmEngine()
+        if let retireWarmEngine {
+            await retireWarmEngine()
+        } else {
+            await sessionController.resident.retireWarmEngine()
+        }
         NotificationCenter.default.post(name: .mimidasuTerminationTeardownComplete, object: nil)
     }
 }

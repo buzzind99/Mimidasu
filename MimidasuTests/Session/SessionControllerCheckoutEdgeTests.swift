@@ -44,7 +44,7 @@ struct SessionControllerCheckoutEdgeTests {
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
         let factoryCalls = Mutex(0)
-        let engine = ScriptedASREngine(log: log)
+        let engine = ScriptedASREngine(log: log, isMock: false)
         let controller = makeController(log: log) { _, _ in
             let call = factoryCalls.withLock { count in count += 1; return count }
             log.record("factory")
@@ -58,12 +58,12 @@ struct SessionControllerCheckoutEdgeTests {
         let first = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
         #expect(
             await pollUntil { log.names.contains("factory") },
-            "the first warm-up factory call is in flight"
+            "the first warm-up builder call is in flight"
         )
-        let tokenBeforeJoin = controller.warmUpTaskToken
+        let tokenBeforeJoin = controller.resident.warmUpTaskToken
         let second = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
         #expect(
-            await pollUntil { controller.warmUpTaskToken != tokenBeforeJoin },
+            await pollUntil { controller.resident.warmUpTaskToken != tokenBeforeJoin },
             "the joining call claimed a successor slot behind the parked load"
         )
         #expect(log.names == ["factory"], "the joining call waits instead of loading again")
@@ -105,7 +105,7 @@ struct SessionControllerCheckoutEdgeTests {
         #expect(checkpoints.withLock { count in count } == 5)
         #expect(library.openSessionCount == 1, "prepare ran before the aborting checkpoint")
         #expect(
-            controller.warmedModelPath == modelFileURL.path,
+            controller.resident.warmedModelPath == modelFileURL.path,
             "prepare landed, so the warmed path stays recorded"
         )
         #expect(!resolvedFired, "resolution fires only on delivery, after the final checkpoint")
@@ -120,17 +120,14 @@ struct SessionControllerCheckoutEdgeTests {
 
     @Test("a failed checkout prepare clears the warmed path and surfaces the failure")
     func checkoutPrepareFailureClearsWarmedPath() async throws {
-        let goodLibrary = FakeCrispASRLibrary()
-        let (goodEngine, modelFileURL) = try makeCrispEngine(library: goodLibrary)
+        let library = FakeCrispASRLibrary()
+        let (goodEngine, modelFileURL) = try makeCrispEngine(library: library)
         defer { try? FileManager.default.removeItem(at: modelFileURL) }
-        let badLibrary = FakeCrispASRLibrary()
-        badLibrary.openSessionResult = nil
-        let badEngine = try CrispASREngine(modelPath: modelFileURL, library: badLibrary)
         let log = CallLog()
         let factoryCalls = Mutex(0)
         let controller = makeController(log: log) { _, _ in
-            let call = factoryCalls.withLock { count in count += 1; return count }
-            return ASREngineBuild(engine: call == 1 ? goodEngine : badEngine)
+            _ = factoryCalls.withLock { count in count += 1 }
+            return ASREngineBuild(engine: goodEngine)
         }
         var unavailable: [ASREngineError] = []
         controller.onEngineUnavailable = { failure in unavailable.append(failure) }
@@ -138,21 +135,31 @@ struct SessionControllerCheckoutEdgeTests {
         // Warm the path with the good engine so the checkout failure below
         // has a recorded warmed path to clear.
         await controller.warmUpIfNeeded(modelURL: modelFileURL)
+        #expect(controller.resident.warmedModelPath == modelFileURL.path)
+        #expect(factoryCalls.withLock { count in count } == 1)
 
+        // The cached engine's prepare fails once its model file is gone.
+        try FileManager.default.removeItem(at: modelFileURL)
         let thrown = await #expect(throws: ASREngineError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
         }
         let error = try #require(thrown)
-        guard case .createFailed = error else {
-            Issue.record("expected .createFailed, got \(error)")
-            return
-        }
-        #expect(unavailable == [error])
+        #expect(error == .modelNotFound(modelFileURL.path))
+        #expect(unavailable == [error], "the prepare failure surfaces on the unavailable channel")
+        #expect(
+            controller.resident.warmedModelPath == nil,
+            "the failed checkout prepare forgets the recorded warmed path"
+        )
 
-        // The warmed path was cleared: the next warm-up for the same path
-        // loads again (a third factory call) instead of trusting the path.
+        // The cached engine stayed, so the next warm-up retries its prepare
+        // without rebuilding; restoring the file records the warmed path.
         await controller.warmUpIfNeeded(modelURL: modelFileURL)
-        #expect(factoryCalls.withLock { count in count } == 3)
+        #expect(controller.resident.warmedModelPath == nil)
+        #expect(factoryCalls.withLock { count in count } == 1)
+        try Data("gguf".utf8).write(to: modelFileURL)
+        await controller.warmUpIfNeeded(modelURL: modelFileURL)
+        #expect(controller.resident.warmedModelPath == modelFileURL.path)
+        #expect(factoryCalls.withLock { count in count } == 1, "the cached engine is reused")
     }
 
     /// The checkout build is the swap point: building for a different
@@ -163,8 +170,8 @@ struct SessionControllerCheckoutEdgeTests {
     @Test("a checkout build for another path clears the warmed path on abort and on failure")
     func checkoutBuildForOtherPathClearsWarmedPath() async throws {
         let log = CallLog()
-        let good = ScriptedASREngine(log: log)
-        let other = ScriptedASREngine(log: log)
+        let good = ScriptedASREngine(log: log, isMock: false)
+        let other = ScriptedASREngine(log: log, isMock: false)
         let factoryCalls = Mutex(0)
         let controller = makeController(log: log) { _, _ in
             let call = factoryCalls.withLock { count in count += 1; return count }
@@ -177,7 +184,7 @@ struct SessionControllerCheckoutEdgeTests {
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
 
         let abortCheckpoints = Mutex(0)
         await #expect(throws: CancellationError.self) {
@@ -186,7 +193,7 @@ struct SessionControllerCheckoutEdgeTests {
             }
         }
         #expect(
-            controller.warmedModelPath == nil,
+            controller.resident.warmedModelPath == nil,
             "the other-path build closed the warmed engine before the abort"
         )
 
@@ -194,7 +201,7 @@ struct SessionControllerCheckoutEdgeTests {
         #expect(reload != nil, "the forgotten path schedules a fresh load")
         await reload?.value
         #expect(factoryCalls.withLock { count in count } == 3, "the warmed path reloaded")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
 
         let thrown = await #expect(throws: ASREngineError.self) {
             _ = try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
@@ -205,13 +212,13 @@ struct SessionControllerCheckoutEdgeTests {
             return
         }
         #expect(
-            controller.warmedModelPath == nil,
+            controller.resident.warmedModelPath == nil,
             "the failed other-path build warmed nothing"
         )
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
         #expect(factoryCalls.withLock { count in count } == 5, "the warmed path reloaded again")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
     }
 
     @Test("a checked-out engine's error callback reaches the controller channel")
@@ -226,8 +233,8 @@ struct SessionControllerCheckoutEdgeTests {
         var messages: [String] = []
         controller.onEngineError = { message in messages.append(message) }
 
-        let engine = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
-        engine.onEngineError?("vad warning")
+        let loan = try await controller.checkoutWarmEngine(modelURL: modelFileURL) { true }
+        loan.engine.onEngineError?("vad warning")
 
         #expect(
             await pollUntil { messages == ["vad warning"] },
@@ -273,7 +280,7 @@ struct SessionControllerCheckoutEdgeTests {
         }
         #expect(unavailable == [error], "the idle timeout surfaces on the unavailable channel")
         #expect(
-            controller.warmedModelPath == nil,
+            controller.resident.warmedModelPath == nil,
             "the idle timeout clears the recorded warmed path"
         )
 
@@ -340,7 +347,7 @@ struct SessionControllerCheckoutEdgeTests {
         #expect(unavailable.isEmpty, "a cancelled checkout is not an engine failure")
         #expect(!resolvedFired, "resolution fires only on delivery")
         #expect(
-            controller.warmedModelPath == modelFileURL.path,
+            controller.resident.warmedModelPath == modelFileURL.path,
             "prepare landed before the idle wait, so the warmed path stays recorded"
         )
         #expect(
@@ -356,24 +363,36 @@ struct SessionControllerCheckoutEdgeTests {
 
     // MARK: - Retirement latch and defaults
 
-    @Test("the controller latch passthrough retires the factory without handing out engines")
-    func latchRetiredWithoutClosePassthrough() {
-        defer { ASREngineFactory.rearmWarmCacheForTesting() }
+    @Test("the controller latch passthrough retires its resident owner without closing or building")
+    func latchRetiredWithoutClosePassthrough() async throws {
+        let library = FakeCrispASRLibrary()
+        let (engine, modelFileURL) = try makeCrispEngine(library: library)
+        defer { try? FileManager.default.removeItem(at: modelFileURL) }
         let log = CallLog()
-        let controller = makeController(log: log) { _, _ in ASREngineBuild() }
+        let factoryCalls = Mutex(0)
+        let controller = makeController(log: log) { _, _ in
+            _ = factoryCalls.withLock { count in count += 1 }
+            return ASREngineBuild(engine: engine)
+        }
+        await controller.warmUpIfNeeded(modelURL: modelFileURL)
+        #expect(controller.resident.warmedModelPath == modelFileURL.path)
+        #expect(library.openSessionCount == 1)
 
         controller.latchRetiredWithoutClose()
 
-        let build = ASREngineFactory.makeEngine(
-            modelURL: warmUpModelURL,
-            allowMock: true,
-            policy: .mock,
-            makeNative: { url in try CrispASREngine(modelPath: url, library: FakeCrispASRLibrary()) }
-        )
-        #expect(build.engine == nil && build.failure == nil, "a retired factory hands out nothing")
+        #expect(controller.resident.retired)
+        #expect(controller.resident.runtimePoisoned)
+        #expect(controller.resident.cachedEngine == nil)
+        #expect(controller.resident.warmedModelPath == nil)
+        #expect(library.closeSessionCount == 0, "the latch drops the engine without closing it")
+        let missingURL = URL(fileURLWithPath: "/tmp/mimidasu-latch-after-\(UUID().uuidString).gguf")
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: missingURL) == nil)
+        let borrow = await controller.resident.borrowForSession(modelURL: modelFileURL)
+        #expect(borrow.build.engine == nil && borrow.build.failure == nil)
+        #expect(factoryCalls.withLock { count in count } == 1, "no builder call after the latch")
     }
 
-    @Test("a default-constructed controller resolves its engine through the factory default")
+    @Test("a default-constructed controller resolves its engine through the resident default builder")
     func defaultControllerCheckoutUsesFactoryDefault() async {
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue()

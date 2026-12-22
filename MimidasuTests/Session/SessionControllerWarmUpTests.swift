@@ -32,8 +32,8 @@ struct SessionControllerWarmUpTests {
     @Test("a failed warm-up for a new path clears the previously warmed path")
     func warmUpFailureForNewPathClearsPreviousWarmedPath() async {
         let log = CallLog()
-        let good = ScriptedASREngine(log: log)
-        let bad = ScriptedASREngine(log: log, prepareError: .createFailed("no session"))
+        let good = ScriptedASREngine(log: log, isMock: false)
+        let bad = ScriptedASREngine(log: log, prepareError: .createFailed("no session"), isMock: false)
         let factoryCalls = Mutex(0)
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
@@ -48,17 +48,17 @@ struct SessionControllerWarmUpTests {
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
 
         await controller.warmUpIfNeeded(modelURL: otherURL)
         #expect(
-            controller.warmedModelPath == nil,
+            controller.resident.warmedModelPath == nil,
             "the failed swap forgets the previously warmed path"
         )
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
         #expect(factoryCalls.withLock { count in count } == 3, "the old path reloads")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
     }
 
     /// The schedule-only entry claims the slot and spawns the load, then
@@ -69,7 +69,7 @@ struct SessionControllerWarmUpTests {
     func scheduleWarmUpReturnsWithoutJoining() async {
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
-        let engine = ScriptedASREngine(log: log)
+        let engine = ScriptedASREngine(log: log, isMock: false)
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in
@@ -89,13 +89,13 @@ struct SessionControllerWarmUpTests {
             await pollUntil { log.names.contains("factory") },
             "the spawned load is in flight while schedule already returned"
         )
-        #expect(controller.warmUpTask != nil, "the task is retained for joiners")
+        #expect(controller.resident.warmUpTask != nil, "the task is retained for joiners")
 
         release.signal()
         await task?.value
 
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
-        #expect(controller.warmUpTask == nil, "the task cleared its own retained slot")
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmUpTask == nil, "the task cleared its own retained slot")
         #expect(
             controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil,
             "a repeat schedule for the warmed path is a no-op"
@@ -110,8 +110,8 @@ struct SessionControllerWarmUpTests {
     func successorWarmUpRunsAfterFailedPredecessor() async throws {
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
-        let bad = ScriptedASREngine(log: log, prepareError: .createFailed("no session"))
-        let good = ScriptedASREngine(log: log)
+        let bad = ScriptedASREngine(log: log, prepareError: .createFailed("no session"), isMock: false)
+        let good = ScriptedASREngine(log: log, isMock: false)
         let factoryCalls = Mutex(0)
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
@@ -138,7 +138,7 @@ struct SessionControllerWarmUpTests {
             "the predecessor factory call is in flight"
         )
         let successor = try #require(controller.scheduleWarmUpIfNeeded(modelURL: successorURL))
-        #expect(controller.warmUpTask != nil, "the successor owns the retained slot")
+        #expect(controller.resident.warmUpTask != nil, "the successor owns the retained slot")
 
         release.signal()
         await predecessor.value
@@ -149,8 +149,8 @@ struct SessionControllerWarmUpTests {
             log.names == ["factory", "engine.prepare", "factory", "engine.prepare"],
             "the successor loaded only after its failed predecessor settled"
         )
-        #expect(controller.warmedModelPath == successorURL.path, "the successor recorded its path")
-        #expect(controller.warmUpTask == nil, "the successor cleared the retained slot")
+        #expect(controller.resident.warmedModelPath == successorURL.path, "the successor recorded its path")
+        #expect(controller.resident.warmUpTask == nil, "the successor cleared the retained slot")
     }
 
     /// The `begin` outcomes past the build: a refused build, a mock
@@ -159,7 +159,7 @@ struct SessionControllerWarmUpTests {
     /// except the model-less mock evicted the previously warmed engine,
     /// so the recorded warm path is forgotten (and, where the original
     /// scenario reloaded, a later warm-up reloads the old model); the
-    /// model-less mock never touched the factory cache, so the warm path
+    /// model-less mock never touched the resident cache, so the warm path
     /// stays recorded and short-circuits a repeat warm-up.
     enum BeginOutcome: String, CaseIterable, Sendable {
         case buildRefused
@@ -203,7 +203,7 @@ struct SessionControllerWarmUpTests {
         }
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
 
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
         let beginURL = beginURL(for: outcome, otherURL: otherURL)
@@ -310,7 +310,7 @@ struct SessionControllerWarmUpTests {
     private func beginURL(for outcome: BeginOutcome, otherURL: URL) -> URL? {
         switch outcome {
         case .buildRefused:
-            warmUpModelURL
+            otherURL
         case .mockNoModelKeeps:
             nil
         default:
@@ -323,7 +323,7 @@ struct SessionControllerWarmUpTests {
     ) async {
         if outcome == .mockNoModelKeeps {
             #expect(
-                controller.warmedModelPath == warmUpModelURL.path,
+                controller.resident.warmedModelPath == warmUpModelURL.path,
                 "a mock with no model leaves the warm cache and its path intact"
             )
             #expect(
@@ -336,17 +336,17 @@ struct SessionControllerWarmUpTests {
         switch outcome {
         case .buildRefused:
             #expect(
-                controller.warmedModelPath == nil,
+                controller.resident.warmedModelPath == nil,
                 "the failed begin build forgets the warmed path"
             )
         case .mockFallback:
             #expect(
-                controller.warmedModelPath == nil,
+                controller.resident.warmedModelPath == nil,
                 "the mock fallback evicted the previously warmed engine"
             )
         case .captureThrows, .openStreamThrows:
             #expect(
-                controller.warmedModelPath == nil,
+                controller.resident.warmedModelPath == nil,
                 "the failed acquisition forgets the warmed path"
             )
         case .mockNoModelKeeps:
@@ -359,7 +359,7 @@ struct SessionControllerWarmUpTests {
             #expect(reload != nil, "the forgotten path schedules a fresh load")
             await reload?.value
             #expect(factoryCalls.current == 3, "the old path reloads")
-            #expect(controller.warmedModelPath == warmUpModelURL.path)
+            #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
         }
     }
 
@@ -382,7 +382,7 @@ struct SessionControllerWarmUpTests {
         let started = try await native.begin(modelURL: modelFileURL, modelID: sessionModelID)
 
         #expect(started)
-        #expect(native.warmedModelPath == modelFileURL.path)
+        #expect(native.resident.warmedModelPath == modelFileURL.path)
 
         let mockLog = CallLog()
         let mock = ScriptedASREngine(log: mockLog)
@@ -396,6 +396,6 @@ struct SessionControllerWarmUpTests {
         let mockStarted = try await mockController.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
 
         #expect(mockStarted)
-        #expect(mockController.warmedModelPath == nil, "a mock loads nothing, so it records nothing")
+        #expect(mockController.resident.warmedModelPath == nil, "a mock loads nothing, so it records nothing")
     }
 }

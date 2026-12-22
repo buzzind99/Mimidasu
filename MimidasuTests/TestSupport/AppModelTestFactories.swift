@@ -31,7 +31,7 @@ func makeIdleModel(
     modelRemove: @escaping @Sendable (ASRModelChoice) throws -> Void = { choice in
         try ModelRemoval.remove(choice)
     },
-    retireWarmEngine: @escaping @Sendable () -> Void = { ASREngineFactory.retireWarmEngine() },
+    retireWarmEngine: (@Sendable () async -> Void)? = nil,
     willTerminateNotifications: NotificationCenter = .default
 ) -> AppModel {
     AppModel(

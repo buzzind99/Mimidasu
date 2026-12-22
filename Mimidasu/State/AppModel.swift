@@ -422,9 +422,10 @@ final class AppModel {
     /// capture-error wiring below.
     var deferredCaptureError: String?
     /// Injectable so tests can observe (and fake) the quit-time release of
-    /// the process-warm ASR engine; the default drives the real factory.
-    /// Internal: invoked from the termination surface.
-    let retireWarmEngine: @Sendable () -> Void
+    /// the resident ASR engine, which closes the warm engine off the main
+    /// actor; nil retires the session controller's own `ResidentASREngine`
+    /// asynchronously. Internal: invoked from the termination surface.
+    let retireWarmEngine: (@Sendable () async -> Void)?
 
     /// Injectable so the terminate-notification wiring can be tested
     /// hermetically — posting on the shared `.default` center from a parallel
@@ -468,9 +469,7 @@ final class AppModel {
         modelRemove: @escaping @Sendable (ASRModelChoice) throws -> Void = { choice in
             try ModelRemoval.remove(choice)
         },
-        retireWarmEngine: @escaping @Sendable () -> Void = {
-            ASREngineFactory.retireWarmEngine()
-        },
+        retireWarmEngine: (@Sendable () async -> Void)? = nil,
         willTerminateNotifications: NotificationCenter = .default
     ) {
         self.translationSettings = translationSettings ?? TranslationSettings()
@@ -647,7 +646,7 @@ final class AppModel {
             guard let self else { return }
             if importLockActive {
                 guard importStaging?.picks.modelChoice == asrModelSettings.selected,
-                      !sessionController.beginInProgress
+                      !sessionController.resident.beginInProgress
                 else { return }
             }
             engineIsMock = false

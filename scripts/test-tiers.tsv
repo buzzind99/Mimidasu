@@ -22,6 +22,7 @@
 # suite: delete its row (and any tier0 test rows pointing into it).
 suite	ASREngineErrorTests	2	ASR
 suite	ASREngineFactoryTests	1	ASR
+suite	ResidentASREngineTests	1	ASR
 suite	ASRModelChoiceTests	2	Model
 suite	ASRModelSettingsTests	2	Model
 suite	AnthropicMessagesClientTests	2	Translation

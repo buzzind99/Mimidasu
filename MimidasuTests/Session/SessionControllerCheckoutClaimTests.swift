@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 
-/// The checkout-in-progress claim: while a checkout owns the factory
+/// The checkout-in-progress claim: while a checkout owns the resident
 /// engine, a warm-up request for another path is swallowed instead of
 /// spawning a load that would swap the engine under the checkout's
 /// prepare; once the checkout returns, warm-ups spawn again. The symmetric
@@ -30,11 +30,12 @@ struct SessionControllerCheckoutClaimTests {
     @Test("a warm-up requested during checkout is swallowed and works again afterwards")
     func warmUpDuringCheckoutIsSwallowed() async throws {
         let library = FakeCrispASRLibrary()
-        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        let (_, modelFileURL) = try makeCrispEngine(library: library)
         defer { try? FileManager.default.removeItem(at: modelFileURL) }
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
         let factoryCalls = Mutex(0)
+        let builtEngines = Mutex<[CrispASREngine]>([])
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { url, allowMock in
@@ -43,7 +44,13 @@ struct SessionControllerCheckoutClaimTests {
                 if call == 1 {
                     release.wait()
                 }
-                return ASREngineBuild(engine: crispEngine)
+                do {
+                    let engine = try CrispASREngine(modelPath: modelFileURL, library: library)
+                    builtEngines.withLock { list in list.append(engine) }
+                    return ASREngineBuild(engine: engine)
+                } catch {
+                    return ASREngineBuild(failure: .createFailed(error.localizedDescription))
+                }
             },
             makeCapture: { ScriptedCapture(log: log) },
             warmUpEnabled: { true }
@@ -65,26 +72,36 @@ struct SessionControllerCheckoutClaimTests {
         #expect(controller.scheduleWarmUpIfNeeded(modelURL: otherURL) == nil)
         #expect(
             log.names == ["factory mimidasu-checkout-claim.gguf allowMock=false"],
-            "no warm-up load runs while the checkout owns the factory engine"
+            "no warm-up load runs while the checkout owns the resident engine"
         )
 
         release.signal()
-        let checkedOut = try await checkout.value
-        #expect(checkedOut === crispEngine)
+        let loan = try await checkout.value
+        let firstCheckoutEngine = try #require(builtEngines.withLock { list in list.first })
+        #expect(loan.engine === firstCheckoutEngine)
+        #expect(controller.resident.importLeaseHeld, "the delivered checkout still holds its import lease")
+        #expect(!controller.resident.checkoutInProgress)
 
-        // The claim is released with the checkout: the same warm-up request
-        // now loads normally.
+        // A warm-up stays swallowed while the import lease is held...
+        await controller.warmUpIfNeeded(modelURL: otherURL)
+        #expect(log.names.count == 1)
+        // ...and spawns normally once the producer releases its lease.
+        controller.releaseImportLease(loan.lease)
+        #expect(!controller.resident.importLeaseHeld)
         await controller.warmUpIfNeeded(modelURL: otherURL)
         #expect(log.names == [
             "factory mimidasu-checkout-claim.gguf allowMock=false",
             "factory mimidasu-warmup-other.gguf allowMock=false"
         ])
+        #expect(controller.resident.warmedModelPath == otherURL.path)
+        #expect(library.closeSessionCount == 1, "the different-path warm-up closed the checked-out engine")
+        #expect(library.openSessionCount == 2)
     }
 
-    /// A checkout owns the factory engine exclusively: `begin` refuses
+    /// A checkout owns the resident engine exclusively: `begin` refuses
     /// while one is in flight, before building an engine or starting
     /// capture against the checked-out engine.
-    @Test("begin refuses while a checkout owns the factory engine")
+    @Test("begin refuses while a checkout owns the resident engine")
     func beginThrowsWhileCheckoutInProgress() async throws {
         let library = FakeCrispASRLibrary()
         let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
@@ -120,10 +137,9 @@ struct SessionControllerCheckoutClaimTests {
             _ = try await controller.begin(modelURL: modelFileURL, modelID: sessionModelID)
         }
         let error = try #require(thrown)
-        guard case .createFailed = error else {
-            Issue.record("expected .createFailed, got \(error)")
-            return
-        }
+        #expect(error == .createFailed(
+            "Session start refused while an engine checkout is in progress"
+        ))
         #expect(unavailable == [error], "the refusal surfaces on the unavailable channel")
         #expect(
             factoryCalls.withLock { count in count } == 1,
@@ -163,7 +179,7 @@ struct SessionControllerCheckoutClaimTests {
             try await controller.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
         }
         try #require(
-            await pollUntil(timeout: resultTimeout) { controller.beginInProgress },
+            await pollUntil(timeout: resultTimeout) { controller.resident.beginInProgress },
             "begin claimed its slot at entry"
         )
 
@@ -171,16 +187,15 @@ struct SessionControllerCheckoutClaimTests {
             _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }
         }
         let error = try #require(thrown)
-        guard case .createFailed = error else {
-            Issue.record("expected .createFailed, got \(error)")
-            return
-        }
-        #expect(unavailable == [error], "the refusal surfaces on the unavailable channel")
-        #expect(!controller.checkoutInProgress, "the refused checkout never claimed the factory")
+        #expect(error == .createFailed(
+            "Engine checkout refused while a session start is in progress"
+        ))
+        #expect(unavailable == [error], "the refusal surfaces exactly once on the unavailable channel")
+        #expect(!controller.resident.checkoutInProgress, "the refused checkout never claimed the resident")
 
         gateOpen.withLock { isOpen in isOpen = true }
         let started = try await beginTask.value
         #expect(started)
-        #expect(!controller.beginInProgress, "begin released its claim on exit")
+        #expect(!controller.resident.beginInProgress, "begin released its claim on exit")
     }
 }

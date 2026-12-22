@@ -26,21 +26,17 @@ struct SessionControllerCheckoutTests {
     @Test("checkout joins the in-flight warm-up instead of loading in parallel")
     func checkoutJoinsWarmUpPredecessor() async throws {
         let library = FakeCrispASRLibrary()
-        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        let (_, modelFileURL) = try makeCrispEngine(library: library)
         defer { try? FileManager.default.removeItem(at: modelFileURL) }
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
-        let factoryCalls = Mutex(0)
+        let factory = CheckoutEngineFactory(
+            library: library, modelFileURL: modelFileURL, log: log,
+            release: release, includeAllowMock: true
+        )
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { url, allowMock in
-                let call = factoryCalls.withLock { count in count += 1; return count }
-                log.record("factory \(url?.lastPathComponent ?? "nil") allowMock=\(allowMock)")
-                if call == 1 {
-                    release.wait()
-                }
-                return ASREngineBuild(engine: crispEngine)
-            },
+            makeEngine: { url, allowMock in factory.makeEngine(url: url, allowMock: allowMock) },
             makeCapture: { ScriptedCapture(log: log) },
             warmUpEnabled: { true }
         )
@@ -56,14 +52,11 @@ struct SessionControllerCheckoutTests {
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
         let warmUp = Task { await controller.warmUpIfNeeded(modelURL: warmUpModelURL) }
-        #expect(
-            await pollUntil { log.names.contains("factory mimidasu-warmup.gguf allowMock=false") },
-            "the warm-up factory call is in flight"
-        )
+        #expect(await pollUntil { log.names.contains("factory mimidasu-warmup.gguf allowMock=false") })
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
         }
-        #expect(await pollUntil { controller.checkoutInProgress }, "checkout claimed the slot behind the parked warm-up")
+        #expect(await pollUntil { controller.resident.checkoutInProgress })
         #expect(
             log.names == ["factory mimidasu-warmup.gguf allowMock=false"],
             "checkout waits for the warm-up instead of loading in parallel"
@@ -71,23 +64,32 @@ struct SessionControllerCheckoutTests {
 
         release.signal()
         _ = await warmUp.value
-        let checkedOut = try await checkout.value
+        let loan = try await checkout.value
 
-        #expect(checkedOut === crispEngine)
+        let built = factory.builtEngines
+        #expect(built.count == 2)
+        let warmEngine = built[0]
+        let checkoutEngine = built[1]
+        #expect(!(warmEngine === checkoutEngine))
+        #expect(loan.engine === checkoutEngine)
         #expect(log.names == [
             "factory mimidasu-warmup.gguf allowMock=false",
             "factory mimidasu-warmup-other.gguf allowMock=false"
         ], "loads run one after another, never in parallel")
-        #expect(library.openSessionCount == 1, "the checkout prepare reuses the warm session")
+        #expect(library.closeSessionCount == 1, "the different-path checkout closes the warm engine")
+        #expect(library.openSessionCount == 2, "each engine prepared its own session")
         #expect(resolvedIsMock == false && resolvedURL == otherURL)
         #expect(!chosenFired, "checkout never fires onEngineChosen")
-        #expect(
-            crispEngineState(crispEngine) { current in current.finishing },
-            "checkout latches streaming off for exclusive use"
-        )
+        #expect(crispEngineState(checkoutEngine) { current in current.finishing })
+        #expect(controller.resident.importLeaseHeld, "the delivered checkout holds its import lease")
 
-        // The warmed path now names the checked-out model: a warm-up for it
-        // does not call the factory again.
+        // While the import lease is held, a warm-up request is swallowed; the
+        // warmed path names the checked-out model, so a warm-up after release
+        // does not call the builder again.
+        await controller.warmUpIfNeeded(modelURL: otherURL)
+        #expect(log.names.count == 2)
+        controller.releaseImportLease(loan.lease)
+        #expect(!controller.resident.importLeaseHeld)
         await controller.warmUpIfNeeded(modelURL: otherURL)
         #expect(log.names.count == 2)
     }
@@ -95,21 +97,17 @@ struct SessionControllerCheckoutTests {
     @Test("a warm-up spawned behind a predecessor is joined by an immediate checkout")
     func checkoutJoinsWarmUpSpawnedBehindPredecessor() async throws {
         let library = FakeCrispASRLibrary()
-        let (crispEngine, modelFileURL) = try makeCrispEngine(library: library)
+        let (_, modelFileURL) = try makeCrispEngine(library: library)
         defer { try? FileManager.default.removeItem(at: modelFileURL) }
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
-        let factoryCalls = Mutex(0)
+        let factory = CheckoutEngineFactory(
+            library: library, modelFileURL: modelFileURL, log: log,
+            release: release, includeAllowMock: false
+        )
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
-            makeEngine: { url, _ in
-                let call = factoryCalls.withLock { count in count += 1; return count }
-                log.record("factory \(url?.lastPathComponent ?? "nil")")
-                if call == 1 {
-                    release.wait()
-                }
-                return ASREngineBuild(engine: crispEngine)
-            },
+            makeEngine: { url, allowMock in factory.makeEngine(url: url, allowMock: allowMock) },
             makeCapture: { ScriptedCapture(log: log) },
             warmUpEnabled: { true }
         )
@@ -130,11 +128,14 @@ struct SessionControllerCheckoutTests {
             controller.scheduleWarmUpIfNeeded(modelURL: successorURL),
             "the successor claims the warm-up slot"
         )
-        #expect(controller.warmUpTask != nil, "the successor owns the retained slot")
+        #expect(controller.resident.warmUpTask != nil, "the successor owns the retained slot")
         let checkout = Task {
             try await controller.checkoutWarmEngine(modelURL: checkoutURL) { true }
         }
-        #expect(await pollUntil { controller.checkoutInProgress }, "checkout claimed the slot behind the parked predecessor")
+        #expect(
+            await pollUntil { controller.resident.checkoutInProgress },
+            "checkout claimed the slot behind the parked predecessor"
+        )
         #expect(
             log.names == ["factory mimidasu-warmup.gguf"],
             "neither the successor load nor the checkout build starts beside the predecessor"
@@ -143,15 +144,19 @@ struct SessionControllerCheckoutTests {
         release.signal()
         _ = await predecessor.value
         await successor.value
-        let checkedOut = try await checkout.value
+        let loan = try await checkout.value
 
-        #expect(checkedOut === crispEngine)
+        let built = factory.builtEngines
+        #expect(built.count == 3)
+        #expect(loan.engine === built[2])
         #expect(log.names == [
             "factory mimidasu-warmup.gguf",
             "factory mimidasu-warmup-other.gguf",
             "factory mimidasu-warmup-third.gguf"
         ], "loads run strictly one after another")
-        #expect(library.openSessionCount == 1, "one session served every load")
+        #expect(library.closeSessionCount == 2, "each changed-path swap closes the stale engine")
+        #expect(library.openSessionCount == 3, "each engine prepared its own session")
+        controller.releaseImportLease(loan.lease)
     }
 
     @Test("checkout rejects a mock engine through onEngineUnavailable")
@@ -204,14 +209,13 @@ struct SessionControllerCheckoutTests {
         #expect(unavailable == [failure])
     }
 
-    /// A build failure for the very path recorded as warmed still forgets
-    /// it: the build attempted the native load and left the factory without
-    /// a warmed engine, so a later warm-up must reload rather than trust
-    /// the stale record.
-    @Test("a checkout build failure for the warmed path clears the warmed path")
-    func checkoutBuildFailureForWarmedPathClearsWarmedPath() async throws {
+    /// A build failure for a different path clears the previously warmed
+    /// path: the stale engine was evicted before the failed build, so the
+    /// old path must not be trusted afterwards.
+    @Test("a checkout build failure for a changed path clears the warmed path")
+    func checkoutBuildFailureForChangedPathClearsWarmedPath() async throws {
         let log = CallLog()
-        let good = ScriptedASREngine(log: log)
+        let good = ScriptedASREngine(log: log, isMock: false)
         let factoryCalls = Mutex(0)
         let controller = SessionController(
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
@@ -229,12 +233,13 @@ struct SessionControllerCheckoutTests {
         var resolvedFired = false
         controller.onEngineUnavailable = { failure in unavailable.append(failure) }
         controller.onCheckoutResolved = { _, _ in resolvedFired = true }
+        let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
         await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
 
         let thrown = await #expect(throws: ASREngineError.self) {
-            _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }
+            _ = try await controller.checkoutWarmEngine(modelURL: otherURL) { true }
         }
         let error = try #require(thrown)
         guard case .createFailed = error else {
@@ -244,15 +249,15 @@ struct SessionControllerCheckoutTests {
         #expect(unavailable == [error])
         #expect(!resolvedFired, "a failed build never resolves the checkout")
         #expect(
-            controller.warmedModelPath == nil,
-            "the failed build forgets the recorded path even for the same model"
+            controller.resident.warmedModelPath == nil,
+            "the failed build forgets the previously warmed path"
         )
 
         let reload = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
         #expect(reload != nil, "the forgotten path schedules a fresh load")
         await reload?.value
         #expect(factoryCalls.withLock { count in count } == 3, "the warmed path reloaded")
-        #expect(controller.warmedModelPath == warmUpModelURL.path)
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
     }
 
     @Test("checkout aborts with CancellationError when shouldContinue turns false")
@@ -286,5 +291,57 @@ struct SessionControllerCheckoutTests {
             "resolution fires only on delivery — this checkout aborted before prepare"
         )
         #expect(library.openSessionCount == 0, "prepare never ran")
+    }
+}
+
+/// A scripted engine factory for the checkout suites: fresh real
+/// `CrispASREngine` doubles over one fake library and model file, logging
+/// each build and optionally parking the first one.
+private final class CheckoutEngineFactory: @unchecked Sendable {
+    let library: FakeCrispASRLibrary
+    let log: CallLog
+    let release: DispatchSemaphore?
+
+    private let modelFileURL: URL
+    private let includeAllowMock: Bool
+    private let calls = Mutex(0)
+    private let engines = Mutex<[CrispASREngine]>([])
+
+    init(
+        library: FakeCrispASRLibrary, modelFileURL: URL, log: CallLog,
+        release: DispatchSemaphore?, includeAllowMock: Bool
+    ) {
+        self.library = library
+        self.modelFileURL = modelFileURL
+        self.log = log
+        self.release = release
+        self.includeAllowMock = includeAllowMock
+    }
+
+    var builtEngines: [CrispASREngine] {
+        engines.withLock { list in list }
+    }
+
+    func makeEngine(url: URL?, allowMock: Bool) -> ASREngineBuild {
+        let call = calls.withLock { count -> Int in
+            count += 1
+            return count
+        }
+        let name = url?.lastPathComponent ?? "nil"
+        if includeAllowMock {
+            log.record("factory \(name) allowMock=\(allowMock)")
+        } else {
+            log.record("factory \(name)")
+        }
+        if call == 1 {
+            release?.wait()
+        }
+        do {
+            let engine = try CrispASREngine(modelPath: modelFileURL, library: library)
+            engines.withLock { list in list.append(engine) }
+            return ASREngineBuild(engine: engine)
+        } catch {
+            return ASREngineBuild(failure: .createFailed(error.localizedDescription))
+        }
     }
 }
