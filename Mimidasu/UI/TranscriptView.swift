@@ -70,9 +70,33 @@ struct TranscriptView: View {
     )
     /// Whether a file drag is over the empty pane's drop area.
     @State private var isEmptyDropTargeted = false
+    /// The pane's live replacement signal the scroll model has already
+    /// consumed. A new live session empties the pane, which removes the
+    /// list together with its change handlers, so the rebuilt list compares
+    /// this on appear and consumes the replacement it missed.
+    @State private var appliedLiveFeedRevision = 0
 
     static let bottomAnchorID = "transcript-bottom-anchor"
     static let topAnchorID = "transcript-top-anchor"
+
+    /// Creates the view. Production passes only the model and the removal
+    /// callback: the view then owns a fresh scroll model that has consumed no
+    /// live replacement yet. Injecting either lets a mounted test observe
+    /// which replacement the view's first appearance has already handled.
+    init(
+        model: AppModel,
+        onFavoriteRemovalRequest: @escaping (String) -> Void,
+        scroll: PinnedScrollModel? = nil,
+        appliedLiveFeedRevision: Int = 0
+    ) {
+        self.model = model
+        self.onFavoriteRemovalRequest = onFavoriteRemovalRequest
+        _scroll = State(initialValue: scroll ?? PinnedScrollModel(
+            topAnchorID: TranscriptView.topAnchorID,
+            bottomAnchorID: TranscriptView.bottomAnchorID
+        ))
+        _appliedLiveFeedRevision = State(initialValue: appliedLiveFeedRevision)
+    }
 
     var body: some View {
         // Read here, in the body, and not inside the row closure: the matcher
@@ -228,7 +252,25 @@ struct TranscriptView: View {
                         // too: the mode does not move, the content does.
                         scroll.applyRecord(newID, proxy: proxy)
                     }
+                    .onChange(of: model.pane.liveFeedRevision) { _, newRevision in
+                        // A new live session replaced the previous transcript.
+                        // The record identity stays nil on both sides, so this
+                        // replacement event is what re-pins the new live list.
+                        appliedLiveFeedRevision = newRevision
+                        scroll.applyLiveReplacement(proxy)
+                    }
                     .onAppear {
+                        let liveRevision = model.pane.liveFeedRevision
+                        if liveRevision != appliedLiveFeedRevision,
+                           model.pane.openSessionID == nil
+                        {
+                            // The list was rebuilt after the pane emptied for
+                            // a new live session: the replacement fired while
+                            // no list was mounted to hear it.
+                            appliedLiveFeedRevision = liveRevision
+                            scroll.applyLiveReplacement(proxy)
+                            return
+                        }
                         // List has no `.initialOffset` anchor (ScrollView-only);
                         // start pinned at the newest sentence — unless a record is
                         // already open, which starts at its oldest.
