@@ -211,11 +211,11 @@ final class FavoritesDatabase: Sendable {
         return words
     }
 
-    /// Rewrites the romaji cache from each row's reading, in one
-    /// transaction, before the instance opens for search: a spelling
-    /// captured by an older converter is replaced by the derivation the
-    /// row displays today, so that once the heal lands, SQL search over
-    /// the column and the row's computed romaji agree again. Rows whose
+    /// Rewrites the romaji cache from each row's written headword and
+    /// reading, in one transaction, before the instance opens for search:
+    /// a spelling captured by an older converter is replaced by the
+    /// derivation the row displays today, so that once the heal lands, SQL
+    /// search over the column and the row's computed romaji agree again. Rows whose
     /// reading derives nothing (absent or unmappable) heal to "" — the
     /// writer's spelling of nil. A body or COMMIT fault rolls the heal
     /// back best-effort and a BEGIN fault starts nothing
@@ -224,7 +224,8 @@ final class FavoritesDatabase: Sendable {
     /// the fault, attempts a cleanup rollback before opening so the
     /// live handle does not inherit a zombie transaction, and opens
     /// anyway, so search over the column is the only stale surface —
-    /// display derives romaji from the reading on every read.
+    /// display derives romaji from the reading and written headword on every
+    /// read.
     private static func healRomaji(_ db: SQLiteDatabase) throws {
         try db.transaction {
             let select = try db.statement("SELECT headword, reading, romaji FROM favorites")
@@ -233,7 +234,9 @@ final class FavoritesDatabase: Sendable {
                 guard let headword = select.optionalText(0) else { continue }
                 let reading = emptyToNil(select.optionalText(1))
                 let stored = emptyToNil(select.optionalText(2))
-                let derived = reading.flatMap(ReadingRomaji.display(reading:))
+                let derived = reading.flatMap { kana in
+                    ReadingRomaji.display(reading: kana, writing: headword)
+                }
                 if derived != stored {
                     stale.append((headword: headword, romaji: derived ?? ""))
                 }

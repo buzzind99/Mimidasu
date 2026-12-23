@@ -51,7 +51,9 @@ enum DictionaryContent {
     /// (established lexical spellings included); nil when the reading
     /// is missing or unmappable (no line).
     static func romaji(for entry: JMDictEntry) -> String? {
-        entry.reb.flatMap(ReadingRomaji.display(reading:))
+        entry.reb.flatMap { reading in
+            ReadingRomaji.display(reading: reading, writing: entry.headword ?? reading)
+        }
     }
 
     /// Every tag of the stored comma-joined POS string, in stored order,

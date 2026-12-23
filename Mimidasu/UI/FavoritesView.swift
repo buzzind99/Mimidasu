@@ -255,12 +255,12 @@ func favoritesWordRow<Extras: View, ResolvedContent: View>(
 /// search row, spelled out once and shared by the view and its tests.
 ///
 /// The Favorites row reads a *stored* word: the reading it shows is the
-/// stored one. Its romaji, though, is derived from that reading through
-/// the shared display entry — the same derivation the search row makes
-/// from an entry's reading — and the column behind Favorites search is
-/// rewritten from the reading when the file opens, so display and
-/// search spell a word alike instead of stranding the transliteration
-/// captured at star time.
+/// stored one. Its romaji, though, is derived from that reading and the
+/// stored headword through the shared display entry — the same derivation
+/// the search row makes from an entry's reading and written headword — and
+/// the column behind Favorites search is rewritten from the reading and
+/// written headword when the file opens, so display and search spell a word
+/// alike instead of stranding the transliteration captured at star time.
 extension FavoriteWord {
     /// The reading the row shows, or nil when the word carries none. There
     /// is **no** kanji gate here: a kana-only favorite stores its reading as

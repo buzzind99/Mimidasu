@@ -483,7 +483,9 @@ extension DictionarySearchHit {
     /// derives from its stored reading through that same entry, so the
     /// two modes spell a word alike.
     var rowRomaji: String? {
-        reb.flatMap(ReadingRomaji.display(reading:))
+        reb.flatMap { reading in
+            ReadingRomaji.display(reading: reading, writing: headword ?? reading)
+        }
     }
 
     /// The span lit up in the headword: the kanji writing when the kanji

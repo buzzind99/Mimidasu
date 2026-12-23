@@ -466,7 +466,7 @@ final class ReadingAnnotator: @unchecked Sendable {
             reading = Self.surfaceReading(surface) ?? reading
         }
         reading = Self.lexicalKana[reading] ?? Self.spokenKana(reading)
-        var romaji = ReadingRomaji.display(reading: reading) ?? surface
+        var romaji = ReadingRomaji.display(reading: reading, writing: surface) ?? surface
         if let particle = Self.particleRomaji[surface] {
             romaji = particle
         }

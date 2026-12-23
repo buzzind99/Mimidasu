@@ -9,13 +9,15 @@ struct FavoriteWord: Identifiable, Equatable, Sendable {
     let headword: String
     /// The entry's kana reading (`reb`).
     let reading: String?
-    /// The reading transliterated for the row's mono sub-line, derived
-    /// from the reading every time it is read — never a snapshot taken
-    /// when the word was starred, so a converter change reaches
-    /// already-starred words instead of stranding the spelling captured
-    /// at star time.
+    /// The reading transliterated for the row's mono sub-line from the
+    /// stored headword and reading, derived every time it is read — never a
+    /// snapshot taken when the word was starred, so a converter change
+    /// reaches already-starred words instead of stranding the spelling
+    /// captured at star time.
     var romaji: String? {
-        reading.flatMap(ReadingRomaji.display(reading:))
+        reading.flatMap { kana in
+            ReadingRomaji.display(reading: kana, writing: headword)
+        }
     }
 
     /// Epoch **milliseconds**, written once and never updated. Millisecond
