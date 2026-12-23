@@ -56,6 +56,13 @@ struct DictionaryContentTests {
         #expect(DictionaryContent.romaji(for: entry(reb: "漢字")) == nil)
     }
 
+    @Test("romaji uses matcha only for the written word 抹茶")
+    func writtenMatchaRomaji() {
+        #expect(DictionaryContent.romaji(for: entry(keb: "抹茶", reb: "まっちゃ")) == "matcha")
+        #expect(DictionaryContent.romaji(for: entry(keb: "待っちゃ", reb: "まっちゃ")) == "maccha")
+        #expect(DictionaryContent.romaji(for: entry(keb: nil, reb: "まっちゃ")) == "maccha")
+    }
+
     @Test("POS labels are every stored tag, in stored order")
     func posLabels() {
         #expect(DictionaryContent.posLabels("n,vs") == ["n", "vs"])

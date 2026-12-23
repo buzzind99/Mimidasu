@@ -156,6 +156,47 @@ struct FavoritesDatabaseTests {
         #expect(try reopened.all().first { word in word.headword == "50%" }?.romaji == nil)
     }
 
+    @Test("opening heals romaji by written form, including the matcha exception")
+    func openHealsRomajiByWrittenForm() throws {
+        let fixture = makeDatabase()
+        defer { fixture.cleanup() }
+        try fixture.database.insert(
+            FavoriteWord(headword: "抹茶", reading: "まっちゃ", addedAt: 2000)
+        )
+        try fixture.database.insert(
+            FavoriteWord(headword: "待っちゃ", reading: "まっちゃ", addedAt: 2001)
+        )
+        try stampStaleRomaji(location: fixture.location, headword: "抹茶", romaji: "maccha")
+        try stampStaleRomaji(location: fixture.location, headword: "待っちゃ", romaji: "matcha")
+
+        let reopened = FavoritesDatabase(location: fixture.location)
+
+        #expect(try reopened.search("matcha").map(\.headword) == ["抹茶"])
+        #expect(try reopened.search("maccha").map(\.headword) == ["待っちゃ"])
+        #expect(
+            try reopened.all().first { word in word.headword == "抹茶" }?.romaji == "matcha"
+        )
+        #expect(
+            try reopened.all().first { word in word.headword == "待っちゃ" }?.romaji == "maccha"
+        )
+    }
+
+    @Test("insert writes writing-qualified romaji into the search column")
+    func insertPersistsRomajiByWrittenForm() throws {
+        let fixture = makeDatabase()
+        defer { fixture.cleanup() }
+
+        try fixture.database.insert(
+            FavoriteWord(headword: "抹茶", reading: "まっちゃ", addedAt: 2000)
+        )
+        try fixture.database.insert(
+            FavoriteWord(headword: "待っちゃ", reading: "まっちゃ", addedAt: 2001)
+        )
+
+        #expect(try fixture.database.search("matcha").map(\.headword) == ["抹茶"])
+        #expect(try fixture.database.search("maccha").map(\.headword) == ["待っちゃ"])
+    }
+
     @Test("a heal the file refuses rolls back and still opens for use")
     func refusedHealStillOpens() throws {
         let fixture = makeDatabase()

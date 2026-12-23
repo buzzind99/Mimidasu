@@ -234,4 +234,11 @@ struct FavoriteWordTests {
 
         #expect(word.romaji == nil)
     }
+
+    @Test("romaji uses matcha only for the written word 抹茶")
+    func writtenMatchaRomaji() {
+        #expect(FavoriteWord.starred(headword: "抹茶", reading: "まっちゃ").romaji == "matcha")
+        #expect(FavoriteWord.starred(headword: "待っちゃ", reading: "まっちゃ").romaji == "maccha")
+        #expect(FavoriteWord.starred(headword: "まっちゃ", reading: "まっちゃ").romaji == "maccha")
+    }
 }

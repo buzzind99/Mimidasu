@@ -165,6 +165,20 @@ struct DictionaryWordRowTests {
         #expect(favoritesRow(word(reading: nil)).romaji == nil)
     }
 
+    @Test("both rows qualify matcha by the written word")
+    func writtenMatchaRomaji() {
+        let matchaHit = hit(keb: "抹茶", reb: "まっちゃ")
+        let macchaHit = hit(keb: "待っちゃ", reb: "まっちゃ")
+        let kanaHit = hit(keb: nil, reb: "まっちゃ")
+
+        #expect(searchRow(matchaHit).romaji == "matcha")
+        #expect(favoritesRow(word(headword: "抹茶", reading: "まっちゃ")).romaji == "matcha")
+        #expect(searchRow(macchaHit).romaji == "maccha")
+        #expect(favoritesRow(word(headword: "待っちゃ", reading: "まっちゃ")).romaji == "maccha")
+        #expect(searchRow(kanaHit).romaji == "maccha")
+        #expect(favoritesRow(word(headword: "まっちゃ", reading: "まっちゃ")).romaji == "maccha")
+    }
+
     // MARK: - The headword and the controls
 
     @Test("the row's headword falls back to the reading, then to a dash")
