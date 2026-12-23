@@ -232,6 +232,8 @@ suite	ReadingAnnotatorFusionTests	2	Text
 suite	ReadingAnnotatorGuardTests	2	Text
 suite	ReadingAnnotatorHeadwordGateMemoTests	2	Text
 suite	ReadingAnnotatorLemmaTests	2	Text
+suite	ReadingAnnotatorLexicalLiveTests	3	Text
+suite	ReadingAnnotatorLexicalOverridesTests	2	Text
 suite	ReadingAnnotatorLiveTests	3	Text
 suite	ReadingAnnotatorOverridesLiveTests	3	Text
 suite	ReadingAnnotatorOverridesTests	2	Text
