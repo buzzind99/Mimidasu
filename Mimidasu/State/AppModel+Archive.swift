@@ -128,8 +128,8 @@ extension AppModel {
 
     /// Opens a stored session read-only into the transcript pane: rows and
     /// metadata swap, dictionary anchors reset, HUD/overlay force-hide, the
-    /// session-clock anchors clear, and the re-translate lane generation
-    /// turns over. Re-opening the session already in the pane is a no-op —
+    /// session-clock anchors and lag clear, and the re-translate lane
+    /// generation turns over. Re-opening the session already in the pane is a no-op —
     /// its bulk run (and card) stays untouched. A bulk run over a different
     /// archive keeps running (its airborne result still persists under its
     /// own id), and a pending main-window pick for the previous archive
@@ -158,6 +158,7 @@ extension AppModel {
         sessionStartedAt = nil
         sessionEndedAt = nil
         captureLostAt = nil
+        latency.reset()
         retranslate.archiveWillOpen()
         return true
     }
