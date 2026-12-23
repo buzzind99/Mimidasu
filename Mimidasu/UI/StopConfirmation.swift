@@ -63,6 +63,31 @@ struct ArchiveStartConfirmation: ViewModifier {
     }
 }
 
+/// The clear-transcript confirmation, attached once to the main window
+/// root — the sidebar x files the request
+/// (`AppModel.shouldConfirmClearTranscript` is the policy) and the window
+/// presents it, so the wording lives in one place. Only presented when the
+/// stopped transcript's archive writes can't be trusted; Cancel keeps it on
+/// screen.
+struct ClearTranscriptConfirmation: ViewModifier {
+    let model: AppModel
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        content.alert("Clear the transcript?", isPresented: $isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear transcript", role: .destructive) { model.clearTranscript() }
+        } message: {
+            Text(
+                "This transcript may not be fully saved in the archive. Clearing "
+                    + "removes it from this pane — anything already written will "
+                    + "reappear as Interrupted next launch. Copy or export it first "
+                    + "if you need the rest."
+            )
+        }
+    }
+}
+
 extension View {
     func stopConfirmation(_ model: AppModel, isPresented: Binding<Bool>) -> some View {
         modifier(StopConfirmation(model: model, isPresented: isPresented))
@@ -70,5 +95,9 @@ extension View {
 
     func archiveStartConfirmation(_ model: AppModel, isPresented: Binding<Bool>) -> some View {
         modifier(ArchiveStartConfirmation(model: model, isPresented: isPresented))
+    }
+
+    func clearTranscriptConfirmation(_ model: AppModel, isPresented: Binding<Bool>) -> some View {
+        modifier(ClearTranscriptConfirmation(model: model, isPresented: isPresented))
     }
 }
