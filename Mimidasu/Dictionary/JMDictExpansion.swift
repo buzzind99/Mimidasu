@@ -178,6 +178,11 @@ enum JMDictExpansion {
     /// candidates first, so the word the user tapped always leads the
     /// display result and a tap costs at most `maxCandidates` indexed
     /// queries.
+    ///
+    /// Candidate text is whitespace-folded for lookup: a merged render
+    /// surface (初 見) and the joins through it (初 見すぎた) query their
+    /// continuous spelling (初見, 初見すぎた). Raw surfaces stay the inputs
+    /// for join adjacency and kanji splitting.
     static func candidates(
         segments: [LookupSegment], tappedAt index: Int, sentenceText: String
     ) -> [ExpansionCandidate] {
@@ -185,24 +190,26 @@ enum JMDictExpansion {
 
         var candidates: [ExpansionCandidate] = []
         let tapped = segments[index]
-        if !tapped.surface.isEmpty {
+        let tappedText = Self.lookupText(tapped.surface)
+        if !tappedText.isEmpty {
             candidates.append(ExpansionCandidate(
-                candidate: LookupCandidate(text: tapped.surface, reading: tapped.reading),
+                candidate: LookupCandidate(text: tappedText, reading: tapped.reading),
                 origin: .tappedSurface
             ))
         }
         if let lemma = tapped.lemma, !lemma.isEmpty {
-            if lemma != tapped.surface {
+            let lemmaText = Self.lookupText(lemma)
+            if !lemmaText.isEmpty, lemmaText != tappedText {
                 candidates.append(ExpansionCandidate(
-                    candidate: LookupCandidate(text: lemma, reading: tapped.reading),
+                    candidate: LookupCandidate(text: lemmaText, reading: tapped.reading),
                     origin: .tappedLemma
                 ))
             }
             // The unwrapped potential candidate trails the lemma itself (a
             // genuine dictionary form still resolves there first) and never
             // repeats the tapped surface's own query.
-            if let dictionaryForm = Self.dictionaryForm(ofPotential: lemma),
-               dictionaryForm != tapped.surface
+            if let dictionaryForm = Self.dictionaryForm(ofPotential: lemmaText),
+               dictionaryForm != tappedText
             {
                 candidates.append(ExpansionCandidate(
                     candidate: LookupCandidate(text: dictionaryForm, reading: tapped.reading),
@@ -214,7 +221,7 @@ enum JMDictExpansion {
             segments: segments, tappedAt: index, sentenceText: sentenceText
         )
         for count in stride(from: min(maxTokens, members.count), to: 1, by: -1) {
-            let text = members[..<count].map(\.surface).joined()
+            let text = Self.lookupText(members[..<count].map(\.surface).joined())
             if !text.isEmpty {
                 candidates.append(ExpansionCandidate(
                     candidate: LookupCandidate(
@@ -249,6 +256,16 @@ enum JMDictExpansion {
             ExpansionCandidate(candidate: split, origin: .split)
         })
         return Array(candidates.prefix(maxCandidates))
+    }
+
+    /// The lookup text of a token-derived candidate: whitespace folded out
+    /// of the raw segment surface. A merged render surface can keep the
+    /// whitespace between the tokens it fused (初 見) while headword rows
+    /// carry none (初見) — raw surfaces still drive join adjacency and
+    /// splitting, only the queried text folds the gap away.
+    private static func lookupText(_ text: String) -> String {
+        guard text.contains(where: { character in character.isWhitespace }) else { return text }
+        return String(text.filter { character in !character.isWhitespace })
     }
 
     /// A text's kanji-substring split candidates, longest substring first:

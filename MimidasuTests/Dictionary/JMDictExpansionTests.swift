@@ -113,6 +113,39 @@ final class JMDictExpansionCandidateTests {
         #expect(candidates.map(\.candidate.text) == ["お", "お土産"])
     }
 
+    @Test("a whitespace-merged surface looks up the continuous word (初 見 → 初見)")
+    func spacedMergedSurfaceLooksUpContinuousWord() {
+        let segments = [
+            LookupSegment(surface: "初 見", lemma: nil, reading: "しょけん"),
+            LookupSegment(surface: "すぎ", lemma: "すぎる", reading: "すぎ"),
+            LookupSegment(surface: "た", lemma: "た", reading: "た")
+        ]
+        let candidates = JMDictExpansion.candidates(
+            segments: segments, tappedAt: 0, sentenceText: "初 見すぎた"
+        )
+
+        #expect(candidates.map(\.candidate.text) == ["初見", "初見すぎた", "初見すぎ", "初", "見"])
+        #expect(candidates.first?.candidate.reading == "しょけん")
+        #expect(candidates.first?.origin == .tappedSurface)
+        #expect(candidates.map(\.origin) == [.tappedSurface, .join, .join, .split, .split])
+    }
+
+    @Test("a join folds whitespace inside a merged neighbor surface (お + 土 産 → お土産)")
+    func spacedJoinMemberFoldsWhitespace() {
+        let candidates = JMDictExpansion.candidates(
+            segments: [
+                LookupSegment(surface: "お", reading: "お"),
+                LookupSegment(surface: "土 産", reading: "みやげ")
+            ],
+            tappedAt: 0,
+            sentenceText: "お土 産"
+        )
+
+        #expect(candidates.map(\.candidate.text) == ["お", "お土産"])
+        #expect(candidates.map(\.origin) == [.tappedSurface, .join])
+        #expect(candidates[1].candidate.reading == "おみやげ")
+    }
+
     @Test("a non-whitespace gap in the sentence text stops expansion")
     func punctuationGapStopsExpansion() {
         let candidates = JMDictExpansion.candidates(
@@ -168,6 +201,18 @@ final class JMDictExpansionCandidateTests {
         // The split matching the surface is deduplicated; the shorter
         // substrings trail.
         #expect(candidates.map(\.candidate.text) == ["土産", "土", "産"])
+    }
+
+    @Test("a lemma matching the spaced surface's folded lookup text is deduplicated")
+    func spacedSurfaceDeduplicatesFoldedLemma() {
+        let candidates = JMDictExpansion.candidates(
+            segments: [LookupSegment(surface: "初 見", lemma: "初見", reading: "しょけん")],
+            tappedAt: 0,
+            sentenceText: "初 見"
+        )
+
+        #expect(candidates.map(\.candidate.text) == ["初見", "初", "見"])
+        #expect(candidates.map(\.origin) == [.tappedSurface, .split, .split])
     }
 
     @Test("an out-of-bounds tap index yields no candidates")
