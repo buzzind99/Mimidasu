@@ -180,6 +180,42 @@ extension AppModel {
         retranslate.archiveWillClose()
     }
 
+    /// Whether the pane holds a stopped live transcript that can be cleared back
+    /// to the empty pane: rows present, no archive open, no live-ish session,
+    /// and no import holding the pane.
+    var canClearTranscript: Bool {
+        // Entries read last so the rendering leaf subscribes to the transcript only once the session has stopped (short-circuit).
+        !SessionPhaseMachine.isLiveOrStopping(phase) && pane.openSessionID == nil
+            && !importLockActive && !pane.entries.isEmpty
+    }
+
+    /// Whether clearing must ask first: only when the stopped session's
+    /// archive writes can't be trusted (degraded store or a latched lost
+    /// write). A fully saved transcript clears in one click, like closing
+    /// an archive; an untrusted one asks because clearing may lose
+    /// sentences that never landed (already-written ones reappear next
+    /// launch as Interrupted).
+    var shouldConfirmClearTranscript: Bool {
+        canClearTranscript && !archiveAvailable
+    }
+
+    /// Clears the stopped live transcript from the pane back to the empty pane
+    /// (no restore; a saved session stays in the archive). Anchors, the HUD pin,
+    /// overlays, and the session clock (anchors and lag) reset with the rows,
+    /// and the re-translate lane retires so nothing lands on the emptied pane.
+    func clearTranscript() {
+        guard canClearTranscript else { return }
+        pane.closeSession()
+        tapLookup.clear()
+        hudPinnedIndex = nil
+        hideOverlays()
+        sessionStartedAt = nil
+        sessionEndedAt = nil
+        captureLostAt = nil
+        latency.reset()
+        retranslate.transcriptWillClear()
+    }
+
     /// Selects the opened archive's viewing language — view-only: the
     /// stored translations are untouched.
     func selectArchiveViewingLanguage(_ lang: String) {

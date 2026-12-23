@@ -145,4 +145,10 @@ extension RetranslateCoordinator {
     func archiveWillClose() {
         retireLaneWork()
     }
+
+    /// Live-transcript boundary — the stopped transcript was cleared from the
+    /// pane. Same retirement: nothing the lane could deliver to remains on screen.
+    func transcriptWillClear() {
+        retireLaneWork()
+    }
 }
