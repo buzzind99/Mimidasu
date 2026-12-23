@@ -370,6 +370,26 @@ struct TranscriptPaneTests {
         )
     }
 
+    @Test("closeSession on a live pane empties it without bumping the live replacement signal")
+    func closeSessionClearsTheLivePane() {
+        let pane = makePane()
+        pane.append(testSentence(0, text: "こんにちは", span: 1))
+        pane.append(testSentence(1, text: "さようなら", startS: 1, span: 1))
+        let structural = pane.entriesRevision
+        let liveFeed = pane.liveFeedRevision
+
+        pane.closeSession()
+
+        #expect(pane.entries.isEmpty)
+        #expect(pane.characterCount == 0)
+        #expect(pane.entriesRevision == structural + 1)
+        #expect(
+            pane.liveFeedRevision == liveFeed,
+            "clearing a stopped transcript is not a live replacement"
+        )
+        #expect(pane.openSessionID == nil)
+    }
+
     @Test("an unknown openSession leaves the pane untouched")
     func unknownOpenSessionLeavesThePaneUntouched() throws {
         let fixture = makeArchiveFixture()

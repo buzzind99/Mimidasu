@@ -216,7 +216,9 @@ final class TranscriptPane {
     }
 
     /// Closes the opened record: the pane empties (no restore) and the
-    /// projection drops its open summary.
+    /// projection drops its open summary. The same call also clears a
+    /// stopped live transcript back to the empty pane — the open-summary
+    /// close is a no-op there.
     func closeSession() {
         projection.closeOpen()
         openSessionID = nil
