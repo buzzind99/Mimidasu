@@ -130,4 +130,24 @@ struct JMDictLookupLiveTests {
         #expect(entry.keb == "TKG")
         #expect(entry.reb == "ティー・ケー・ジー")
     }
+
+    @Test("finds 初見 when the tapped segment is a spaced pair fusion (初 見 → 初見 しょけん)")
+    func spacedFusedShoken() throws {
+        let answer = try engine.lookup(
+            segments: [
+                LookupSegment(surface: "初 見", reading: "しょけん"),
+                LookupSegment(surface: "すぎ", lemma: "すぎる", reading: "すぎ"),
+                LookupSegment(surface: "た", lemma: "た", reading: "た")
+            ],
+            tappedAt: 0, sentenceText: "初 見すぎた"
+        )
+        guard case let .found(result, _, origin) = answer else {
+            Issue.record("expected .found, got \(answer)")
+            return
+        }
+        #expect(origin == .tappedSurface)
+        #expect(result.matched == "初見")
+        #expect(result.entries.first?.entSeq == 1_798_820)
+        #expect(result.entries.map(\.entSeq).contains(15_365_925))
+    }
 }

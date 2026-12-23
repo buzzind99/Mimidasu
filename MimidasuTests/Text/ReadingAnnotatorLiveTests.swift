@@ -72,6 +72,15 @@ struct ReadingAnnotatorLiveTests {
         ])
     }
 
+    @Test("fuses the split 初 見 pair across a space onto the dictionary reading (初 見すぎた → shoken sugita)")
+    func spacedShokenSugitaFuses() throws {
+        let segments = try segments("初 見すぎた")
+
+        #expect(describe(segments) == [
+            ["初 見", "shoken", "しょけん"], ["すぎ", "sugi", nil], ["た", "ta", nil]
+        ])
+    }
+
     @Test("fuses the split 一回り onto the dictionary reading in a sentence (一回りになる → hitomawari ni naru, not ichimawari)")
     func hitomawariNiNaruFuses() throws {
         let segments = try segments("一回りになる")
