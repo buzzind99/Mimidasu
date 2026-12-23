@@ -17,6 +17,10 @@ struct SidebarView: View {
     /// The capsule's Start path (the archive-open close-and-start question
     /// lives in the window's slot).
     let onStartRequest: () -> Void
+    /// The capsule's clear-transcript path. The request, not the action: the
+    /// window owns the clear confirmation slot, so the sidebar only files the
+    /// intent.
+    let onClearTranscriptRequest: () -> Void
     @AppStorage(ReadingAnnotation.storageKey) private var readingAnnotation = AppStorageDefaults.readingAnnotation
     @AppStorage(CursorMode.storageKey) private var cursorMode = AppStorageDefaults.cursorMode
     @AppStorage(UIScale.storageKey) private var uiScale = AppStorageDefaults.uiScale
@@ -125,7 +129,8 @@ struct SidebarView: View {
     }
 
     /// The capsule plus its round companions: the pause/resume toggle while a
-    /// session is live, the close (x) while an archived session is open.
+    /// session is live, the close (x) while an archived session is open, and
+    /// the clear (x) while a stopped transcript can be cleared.
     private var sessionRow: some View {
         capsuleRow
     }
@@ -150,6 +155,7 @@ struct SidebarView: View {
                     model.closeArchive()
                 }
             }
+            ClearTranscriptButton(model: model, onClearRequest: onClearTranscriptRequest)
         }
     }
 
@@ -641,8 +647,27 @@ private struct SidebarIconButton: View {
     }
 }
 
-/// Round companion chrome (pause/resume, close archive): card fill with a
-/// hairline stroke, sized to the capsule row.
+/// The capsule row's clear-transcript x. Its own view so the transcript
+/// read behind its visibility stays local to the button instead of
+/// re-running the whole sidebar on every appended sentence — the
+/// `SidebarSessionCard` precedent. It reads the model's one predicate
+/// (`canClearTranscript`), so sidebar visibility and the action can no
+/// longer drift.
+private struct ClearTranscriptButton: View {
+    let model: AppModel
+    let onClearRequest: () -> Void
+
+    var body: some View {
+        if model.canClearTranscript {
+            CapsuleRoundButton(systemImage: "xmark", help: "Clear transcript") {
+                onClearRequest()
+            }
+        }
+    }
+}
+
+/// Round companion chrome (pause/resume, close archive, clear transcript):
+/// card fill with a hairline stroke, sized to the capsule row.
 private struct CapsuleRoundButton: View {
     let systemImage: String
     let help: String

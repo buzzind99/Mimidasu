@@ -166,12 +166,13 @@ struct ContentView: View {
     /// reason: the popover is a window of its own, and an alert presented there
     /// is orphaned — backdrop and all — the moment the popover closes.
     @State private var pendingFavoriteRemoval: String?
-    /// The stop awaiting confirmation, and the close-the-archive-and-start
-    /// question. Window-level slots (the sidebar capsule files the request,
-    /// the window presents), one each per `FavoriteRemovalConfirmation`'s
-    /// pattern.
+    /// The stop awaiting confirmation, the close-the-archive-and-start
+    /// question, and the clear-transcript question. Window-level slots (the
+    /// sidebar capsule files the request, the window presents), one each per
+    /// `FavoriteRemovalConfirmation`'s pattern.
     @State private var pendingStop = false
     @State private var pendingArchiveStart = false
+    @State private var pendingClearTranscript = false
 
     @Environment(\.openWindow) private var openWindow
 
@@ -194,6 +195,7 @@ struct ContentView: View {
         .favoriteRemovalConfirmation(model, pendingRemoval: $pendingFavoriteRemoval)
         .stopConfirmation(model, isPresented: $pendingStop)
         .archiveStartConfirmation(model, isPresented: $pendingArchiveStart)
+        .clearTranscriptConfirmation(model, isPresented: $pendingClearTranscript)
         // The bulk archive translation's cloud disclosure: the intent slot is
         // shared with the settings sheet, each window presenting only its own
         // intents.
@@ -247,6 +249,17 @@ struct ContentView: View {
         }
     }
 
+    /// The sidebar ×: the policy decides whether the window asks first (only
+    /// when its archive writes can't be trusted); a saved transcript clears
+    /// directly.
+    private func requestClearTranscript() {
+        if model.shouldConfirmClearTranscript {
+            pendingClearTranscript = true
+        } else {
+            model.clearTranscript()
+        }
+    }
+
     private var mainContent: some View {
         // Read in this body, not inside a nested closure: the matcher accessor
         // builds a closure and observes nothing. The snapshot read is
@@ -259,7 +272,8 @@ struct ContentView: View {
                 model: model,
                 onFavoriteRemovalRequest: requestFavoriteRemoval,
                 onStopRequest: requestStop,
-                onStartRequest: requestStart
+                onStartRequest: requestStart,
+                onClearTranscriptRequest: requestClearTranscript
             )
             Rectangle()
                 .fill(Theme.divider)
