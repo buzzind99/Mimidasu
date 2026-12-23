@@ -72,6 +72,22 @@ struct ReadingAnnotatorLiveTests {
         ])
     }
 
+    @Test("fuses the split 一回り onto the dictionary reading in a sentence (一回りになる → hitomawari ni naru, not ichimawari)")
+    func hitomawariNiNaruFuses() throws {
+        let segments = try segments("一回りになる")
+
+        #expect(describe(segments) == [
+            ["一回り", "hitomawari", "ひとまわり"], ["に", "ni", nil], ["なる", "naru", nil]
+        ])
+    }
+
+    @Test("fuses the split 三毛 onto the kept override and leaves 猫 its own reading (三毛猫 → mike neko)")
+    func mikenekoFuses() throws {
+        let segments = try segments("三毛猫")
+
+        #expect(describe(segments) == [["三毛", "mike", "みけ"], ["猫", "neko", "ねこ"]])
+    }
+
     // MARK: single-word readings
 
     @Test("kanji words carry their IPADIC reading as romaji and furigana", arguments: [
@@ -86,6 +102,23 @@ struct ReadingAnnotatorLiveTests {
         ("一日", "ichinichi", "いちにち"),
         ("笑", "wara", "わら"),
         ("初見", "shoken", "しょけん"),
+        ("一回り", "hitomawari", "ひとまわり"),
+        ("一晩", "hitoban", "ひとばん"),
+        ("一通り", "hitotoori", "ひととおり"),
+        ("一切れ", "hitokire", "ひときれ"),
+        ("一呼吸", "hitokokyuu", "ひとこきゅう"),
+        ("一握り", "hitonigiri", "ひとにぎり"),
+        ("一飛び", "hitotobi", "ひととび"),
+        ("二回り", "futamawari", "ふたまわり"),
+        ("三毛", "mike", "みけ"),
+        ("三つ折り", "mitsuori", "みつおり"),
+        ("七五三", "shichigosan", "しちごさん"),
+        ("七転八倒", "shichitenbattou", "しちてんばっとう"),
+        ("四年", "yonen", "よねん"),
+        ("四桁", "yoketa", "よけた"),
+        ("四次元", "yojigen", "よじげん"),
+        ("四駆", "yonku", "よんく"),
+        ("千切る", "chigiru", "ちぎる"),
         ("600回", "roppyakkai", "ろっぴゃっかい"),
         ("私", "watashi", "わたし"),
         ("お母さん", "okaasan", "おかあさん"),

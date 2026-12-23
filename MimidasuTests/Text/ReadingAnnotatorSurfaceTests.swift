@@ -65,4 +65,46 @@ struct ReadingAnnotatorSurfaceTests {
 
         #expect(segments.map(\.surface).joined() == "2")
     }
+
+    // MARK: - Reverted homograph overrides
+
+    /// Context-dependent homographs stay out of the override table: the
+    /// tokenizer's reading is right for a modern sense the fused cardinal
+    /// matches (literal 四段ロケット, numeric 八百万, Noh 四拍子) or is one of
+    /// two attested readings, so the tokens keep what they produced.
+    @Test("leaves reverted numeral homographs on the tokenizer reading (四段 → yondan, 八百万 → hachihyakuman)",
+          arguments: [
+              (["四", "段"], ["よん", "だん"], "四段", "yondan", "よんだん"),
+              (["八", "百", "万"], ["はち", "ひゃく", "まん"], "八百万", "hachihyakuman", "はちひゃくまん"),
+              (["四拍子"], ["しびょうし"], "四拍子", "shibyoushi", "しびょうし"),
+              (["八", "目"], ["はち", "もく"], "八目", "hachimoku", "はちもく"),
+              (["八", "手"], ["はち", "て"], "八手", "hatte", "はって")
+          ])
+    func revertedNumeralHomographsKeepTheTokenizerReading(
+        surfaces: [String], readings: [String], text: String, romaji: String, furigana: String
+    ) throws {
+        let annotator = makeAnnotator(tokens(surfaces, readings: readings))
+
+        let segments = try #require(annotator.segments(for: text))
+
+        #expect(describe(segments) == [[text, romaji, furigana]])
+    }
+
+    @Test("leaves reverted literary and count homographs on the tokenizer reading (三返り → sankaeri, 二文字 → nimoji)",
+          arguments: [
+              (["一人天下"], ["ひとりでんか"], "一人天下", "hitoridenka", "ひとりでんか"),
+              (["三", "返り"], ["さん", "かえり"], "三返り", "sankaeri", "さんかえり"),
+              (["二", "十", "路"], ["に", "じゅう", "ろ"], "二十路", "nijuuro", "にじゅうろ"),
+              (["九", "十", "路"], ["きゅう", "じゅう", "ろ"], "九十路", "kyuujuuro", "きゅうじゅうろ"),
+              (["二", "文字"], ["に", "もじ"], "二文字", "nimoji", "にもじ")
+          ])
+    func revertedLiteraryAndCountHomographsKeepTheTokenizerReading(
+        surfaces: [String], readings: [String], text: String, romaji: String, furigana: String
+    ) throws {
+        let annotator = makeAnnotator(tokens(surfaces, readings: readings))
+
+        let segments = try #require(annotator.segments(for: text))
+
+        #expect(describe(segments) == [[text, romaji, furigana]])
+    }
 }
