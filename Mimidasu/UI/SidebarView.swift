@@ -134,7 +134,7 @@ struct SidebarView: View {
         HStack(spacing: 8) {
             sessionButton
             if status.showsPauseButton {
-                roundButton(
+                CapsuleRoundButton(
                     systemImage: model.phase == .paused ? "play.fill" : "pause.fill",
                     help: model.phase == .paused ? "Resume capture" : "Pause capture"
                 ) {
@@ -146,7 +146,7 @@ struct SidebarView: View {
                 }
             }
             if status.showsCloseArchive {
-                roundButton(systemImage: "xmark", help: "Close the archive") {
+                CapsuleRoundButton(systemImage: "xmark", help: "Close the archive") {
                     model.closeArchive()
                 }
             }
@@ -176,30 +176,6 @@ struct SidebarView: View {
             model.importLockActive && !status.isLiveSession
                 ? FileImportUICopy.importLockReason : ""
         )
-    }
-
-    /// Round companion chrome (pause/resume, close archive): card fill with a
-    /// hairline stroke, sized to the capsule row.
-    private func roundButton(
-        systemImage: String, help: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.primaryText)
-                .frame(width: 40, height: 40)
-                .background(
-                    Circle()
-                        .fill(Theme.cardFill)
-                        .overlay(Circle().stroke(Theme.cardStroke))
-                )
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .hoverHighlight(Circle())
-        .pointerStyle(.link)
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     // MARK: - Annotation picker
@@ -662,5 +638,33 @@ private struct SidebarIconButton: View {
         .disabled(disabled)
         .pointerStyle(showsLinkCursor ? .link : nil)
         .help(help)
+    }
+}
+
+/// Round companion chrome (pause/resume, close archive): card fill with a
+/// hairline stroke, sized to the capsule row.
+private struct CapsuleRoundButton: View {
+    let systemImage: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .frame(width: 40, height: 40)
+                .background(
+                    Circle()
+                        .fill(Theme.cardFill)
+                        .overlay(Circle().stroke(Theme.cardStroke))
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight(Circle())
+        .pointerStyle(.link)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
