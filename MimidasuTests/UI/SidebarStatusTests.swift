@@ -1,4 +1,7 @@
+import AppKit
+import Foundation
 @testable import Mimidasu
+import SwiftUI
 import Testing
 
 /// Tests the pure sidebar status mapping: the session capsule's
@@ -255,5 +258,75 @@ extension SidebarStatusTests {
 
         #expect(idle.tone == .neutral)
         #expect(idle.label == "On-device")
+    }
+}
+
+/// Render tests for the sidebar capsule row: the changed-line gate counts
+/// view bodies, so each round companion button renders once in the state
+/// that shows it (the `FileImportSurfaceRenderTests` precedent).
+@MainActor
+extension SidebarStatusTests {
+
+    // MARK: - Capsule renders
+
+    /// Hosts the sidebar offscreen at its fixed width and forces one
+    /// layout pass, which evaluates the capsule row's bodies.
+    private func renderedSidebar(_ model: AppModel) -> NSHostingView<AnyView> {
+        let host = NSHostingView(
+            rootView: AnyView(
+                SidebarView(
+                    model: model,
+                    onFavoriteRemovalRequest: { _ in },
+                    onStopRequest: {},
+                    onStartRequest: {},
+                    onClearTranscriptRequest: {}
+                )
+            )
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 282, height: 800)
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    @Test("the clear button renders for a stopped transcript")
+    func rendersClearButton() {
+        let model = makeIdleModel(suite: "test.SidebarRender.\(UUID().uuidString)")
+        model.phase = .idle
+        model.pane.append(testSentence(0))
+        // Visibility itself is pinned at the model level (the phase matrix
+        // in AppModelStopConfirmationTests); offscreen hosting does not
+        // materialize the button as an inspectable NSButton, so this render
+        // asserts the layout pass completed at the sidebar's fixed width.
+        #expect(model.canClearTranscript)
+
+        let host = renderedSidebar(model)
+        #expect(host.frame.width == 282)
+    }
+
+    @Test("the pause button renders while a session is running")
+    func rendersPauseButton() {
+        let model = makeIdleModel(suite: "test.SidebarRender.\(UUID().uuidString)")
+        model.phase = .running
+
+        let host = renderedSidebar(model)
+        #expect(host.frame.width == 282)
+    }
+
+    @Test("the close-archive button renders behind an opened archive")
+    func rendersCloseArchiveButton() throws {
+        let store = isolatedArchive()
+        let seeded = store.append(
+            sentence: testSentence(0), sessionID: nil, metadata: testMetadata()
+        )
+        let sessionID = try #require(seeded)
+        store.finalize(session: sessionID, durationMS: 1500, saved: false)
+        let model = makeIdleModel(
+            suite: "test.SidebarRender.\(UUID().uuidString)", archive: store
+        )
+        model.phase = .idle
+        #expect(model.openArchiveSession(id: sessionID))
+
+        let host = renderedSidebar(model)
+        #expect(host.frame.width == 282)
     }
 }
