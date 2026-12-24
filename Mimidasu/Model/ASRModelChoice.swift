@@ -5,9 +5,8 @@ import Foundation
 enum ASRModelChoice: String, CaseIterable, Identifiable {
     /// SenseVoice-Small q8_0 — the lightest: small download, fast start.
     case lite
-    /// Haas-ja-v1.0 q8_0 — the default: mid-size model with near-Full
-    /// accuracy at a fraction of the decode cost, so it sits between Lite and
-    /// Full.
+    /// Haas-ja q8_0 — the default: mid-size model with near-Full accuracy at
+    /// a fraction of the decode cost, so it sits between Lite and Full.
     case haas
     /// FunASR-Nano 2512 q8_0 — the original full model, kept for existing
     /// installs and as the largest accuracy reference.
@@ -26,74 +25,62 @@ enum ASRModelChoice: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Underlying speech-model name (Settings row subtitle).
-    var modelName: String {
+    /// The artifact the app downloads and prefers for this choice.
+    var currentArtifact: ASRModelArtifact {
         switch self {
-        case .lite: "SenseVoice-Small"
-        case .haas: "Haas-ja-v1.0"
-        case .full: "FunASR-Nano-2512"
+        case .lite: .senseVoiceSmall
+        case .haas: .haasV15
+        case .full: .funASRNano2512
         }
     }
 
-    /// GGUF file name inside the shared models directory (every choice lives
-    /// side-by-side, so switching never re-downloads).
+    /// Older artifacts still recognised when they are already installed,
+    /// newest first. Lite and Full have never changed their artifact.
+    var legacyArtifacts: [ASRModelArtifact] {
+        switch self {
+        case .lite, .full: []
+        case .haas: [.haasV10]
+        }
+    }
+
+    /// Every artifact this choice may resolve, current target first.
+    var artifacts: [ASRModelArtifact] {
+        [currentArtifact] + legacyArtifacts
+    }
+
+    /// GGUF file name of the current target inside the shared models
+    /// directory (every artifact lives side-by-side, so switching never
+    /// re-downloads).
     var ggufFileName: String {
-        switch self {
-        case .lite: "sensevoice-small-q8_0.gguf"
-        case .haas: "haas-ja-v1.0-q8_0.gguf"
-        case .full: "funasr-nano-2512-q8_0.gguf"
-        }
+        currentArtifact.ggufFileName
     }
 
-    /// Hugging Face repo id — also the session-metadata `model` value.
+    /// Hugging Face repo id of the current target — also the session-metadata
+    /// `model` value.
     var modelID: String {
-        switch self {
-        case .lite: "sensevoice-small-GGUF"
-        case .haas: "Haas-ja-v1.0-GGUF"
-        case .full: "funasr-nano-GGUF"
-        }
+        currentArtifact.modelID
     }
 
-    /// Upstream repo revision the download URL resolves against. Pinning a
-    /// commit SHA (instead of `main`) keeps shipped builds on bytes that can
-    /// never change: later upstream pushes only move `main`.
+    /// Upstream repo revision of the current target. Pinning a commit SHA
+    /// (instead of `main`) keeps shipped builds on bytes that can never
+    /// change: later upstream pushes only move `main`.
     var revision: String {
-        switch self {
-        case .lite: "e1ad67de9d05137a6a0b02beba1fd66e28df6ae4"
-        case .haas: "607fa1450398d589643fbb0e8bb1d0424af68d11"
-        case .full: "5d4346e47c268ba91a332a148a1fd39b766408ac"
-        }
+        currentArtifact.revision
     }
 
-    /// Hugging Face resolve URL for the pinned GGUF file.
+    /// Hugging Face resolve URL for the current target's pinned GGUF file.
     var downloadURL: URL {
-        let string = "https://huggingface.co/cstr/\(modelID)/resolve/\(revision)/\(ggufFileName)"
-        guard let url = URL(string: string) else {
-            preconditionFailure("malformed model download URL: \(string)")
-        }
-        return url
+        currentArtifact.downloadURL
     }
 
-    /// Pinned SHA-256 (release-time integrity check) — the Hugging Face LFS
-    /// oid of the GGUF at the pinned revision.
+    /// Pinned SHA-256 of the current target (release-time integrity check).
     var pinnedSHA256: String {
-        switch self {
-        case .lite:
-            "6b84003db9da214c129bcdbb1c471d25b211775a905aecb253dd23aebf18b7f4"
-        case .haas:
-            "630fb47ac99d5111b0f99a7488857405611f05d7acae0fb2ceba4847ae1f9a2c"
-        case .full:
-            "dac5e1b95659c0a95b2a1dc60083eb17740454a921ec39f9c24e50b930ca31ab"
-        }
+        currentArtifact.pinnedSHA256
     }
 
-    /// Approximate download size for UI copy.
+    /// Approximate download size of the current target for UI copy.
     var approximateSize: String {
-        switch self {
-        case .lite: "~250 MB"
-        case .haas: "~650 MB"
-        case .full: "~1.2 GB"
-        }
+        currentArtifact.approximateSize
     }
 
     /// One-line tradeoff copy for the onboarding cards and Settings rows.
