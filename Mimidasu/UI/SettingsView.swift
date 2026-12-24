@@ -49,6 +49,14 @@ struct SettingsView: View {
     /// it; only a real reopen should snap the carousel back to the model in
     /// use. Set when the window closes, consumed when it becomes key.
     @State private var carouselResetPending = true
+    /// Transient delete mode for downloaded models: never persisted, starts
+    /// off, and lives only while the header eligibility predicate holds.
+    @State private var deleteMode = false
+    /// Whether the next key on the cached Settings window is a real reopen
+    /// that should clear delete mode. Set only when the window closes; a
+    /// sheet or delete-confirmation alert re-keying the same window keeps
+    /// the mode on.
+    @State private var deleteModeResetPending = true
 
     /// The provider whose card (key entry + privacy notice) is displayed:
     /// the pending one while it's being configured, otherwise the selection.
@@ -138,6 +146,11 @@ struct SettingsView: View {
                 modelScrollPosition = initialCarouselPosition
                 carouselResetPending = false
             }
+            // The delete mode follows the same cached-window rule: only a
+            // real reopen clears it, never an alert or sheet re-key.
+            deleteMode = ModelDeleteModePolicy.modeAfterBecomeKey(
+                deleteMode, resetPending: &deleteModeResetPending
+            )
             // The cached window doesn't re-run `.task` on reopen; the
             // availability probe is a no-op once loaded anyway.
             Task { await model.appleTranslationAvailability.refreshIfNeeded() }
@@ -152,7 +165,15 @@ struct SettingsView: View {
                   SettingsWindowController.isSettingsWindow(window)
             else { return }
             carouselResetPending = true
+            deleteModeResetPending = true
             model.translationSession.declineDisclosure()
+        }
+        // Delete mode is on only while its predicate holds: a fresh download
+        // or Retry, an update, a live session, an import, or dropping below
+        // two installed models turns it off as soon as the registry or
+        // session state reports it.
+        .onChange(of: canEnterDeleteMode) { _, canEnter in
+            deleteMode = ModelDeleteModePolicy.retainsMode(deleteMode, canEnter: canEnter)
         }
     }
 
@@ -306,6 +327,7 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 KickerLabel("SPEECH MODEL", color: Palette.label)
                 Spacer()
+                deleteModeToggle
                 carouselChevron(systemName: "chevron.left", disabled: !canScrollCarouselBackward) {
                     scrollCarousel(by: -1)
                 }
@@ -316,14 +338,29 @@ struct SettingsView: View {
             modelCarousel
             HStack {
                 Spacer()
-                SettingsPill(label: "Re-check model") {
+                SettingsPill(label: "Re-check model", isEnabled: !model.isModelUpdateInstalling) {
+                    guard !model.isModelUpdateInstalling else { return }
                     Task { await model.refreshModelAvailability() }
                 }
+                .help(model.isModelUpdateInstalling ? "Finishing update…" : "")
+                .opacity(model.isModelUpdateInstalling ? 0.45 : 1)
                 .padding(.top, 6)
             }
         }
         .padding(16)
         .cardSurface(shadow: Palette.cardShadow)
+    }
+
+    // MARK: - Delete mode
+
+    /// Whether the delete-mode toggle is enabled right now.
+    private var canEnterDeleteMode: Bool {
+        ModelDeleteModePolicy.canEnter(
+            installedCount: model.installedModels.count,
+            isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(model.phase),
+            importLocked: model.importLockActive,
+            hasActiveTransfer: model.hasActiveModelTransfer
+        )
     }
 
     /// Two model cards visible at once, snapping to card boundaries. The
@@ -333,7 +370,7 @@ struct SettingsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(modelChoices) { choice in
-                    SettingsModelRow(choice: choice, model: model)
+                    SettingsModelRow(choice: choice, model: model, deleteMode: deleteMode)
                         .containerRelativeFrame(.horizontal, count: 2, spacing: 12)
                 }
             }
@@ -637,5 +674,47 @@ private extension SettingsView {
             return "The mock transcriber generates placeholder text in development builds: no native ASR model is resolved."
         }
         return engineDescription
+    }
+}
+
+private extension SettingsView {
+    /// The header trash toggle beside the carousel chevrons: same 28×28 plain
+    /// glyph sizing, accent-tinted with a soft accent circle while on, muted
+    /// while disabled, always visible.
+    private var deleteModeToggle: some View {
+        let enabled = canEnterDeleteMode
+        let isOn = deleteMode && enabled
+        let tint: Color = if !enabled {
+            Palette.mutedText.opacity(0.4)
+        } else if isOn {
+            Palette.accent
+        } else {
+            Palette.secondaryText
+        }
+        let help = ModelDeleteModePolicy.toggleHelp(
+            installedCount: model.installedModels.count,
+            isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(model.phase),
+            importLocked: model.importLockActive,
+            hasActiveTransfer: model.hasActiveModelTransfer
+        )
+        return Button {
+            deleteMode = ModelDeleteModePolicy.toggled(deleteMode, canEnter: enabled)
+        } label: {
+            Image(systemName: "trash")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill(isOn ? Palette.accent.opacity(0.16) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .hoverHighlight(Circle(), isEnabled: enabled, tint: Palette.accent, opacity: 0.12)
+        .settingsLinkCursor(isEnabled: enabled)
+        .help(help)
+        .accessibilityLabel("Delete downloaded models")
+        .accessibilityValue(deleteMode ? "On" : "Off")
     }
 }

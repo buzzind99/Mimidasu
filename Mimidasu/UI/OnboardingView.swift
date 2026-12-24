@@ -2,22 +2,13 @@ import SwiftUI
 
 /// Onboarding: explains screen-recording permission + system audio capture,
 /// then lets the user pick + download the ASR model with the same cards as
-/// Settings (`SettingsModelRow`: per-choice download with progress / resume
-/// / retry; a completed download auto-selects its model, which resolves
-/// `phase` out of `.needsModel` and advances to the main shell). A manually
-/// dropped-in GGUF is picked up by `ModelLocator.resolve(for:)` on the next
-/// availability refresh.
+/// Settings (`OnboardingModelRow`: the app's transfer registry owns each
+/// choice's download; a completed download auto-selects its model, which
+/// resolves `phase` out of `.needsModel` and advances to the main shell). A
+/// manually dropped-in GGUF is picked up by `ModelLocator.resolve(for:)` on
+/// the next availability refresh.
 struct OnboardingView: View {
     var model: AppModel
-    @State private var downloader: ModelDownloader
-
-    /// The downloader follows the persisted selection: a relaunch straight
-    /// into onboarding with e.g. Full selected must download Full, not the
-    /// Balanced default.
-    init(model: AppModel) {
-        self.model = model
-        _downloader = State(initialValue: ModelDownloader(choice: model.asrModelSettings.selected))
-    }
 
     var body: some View {
         VStack(spacing: 24) {
@@ -43,21 +34,12 @@ struct OnboardingView: View {
         .padding(OnboardingWindowMetrics.contentInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.window)
-        .onAppear {
-            Task { await model.refreshModelAvailability() }
-        }
-        .onChange(of: downloader.state) { _, _ in
-            // Advance out of onboarding once the chosen model lands (or a
-            // dropped-in GGUF appears while this screen is up).
-            Task { await model.refreshModelAvailability() }
-        }
-        .onChange(of: selectedChoice) { _, choice in
-            // A different target is a different download: stop any in-flight
-            // download (its session would otherwise keep running against the
-            // abandoned downloader) and start fresh on the new choice.
-            downloader.cancel()
-            downloader = ModelDownloader(choice: choice)
-            Task { await model.refreshModelAvailability() }
+        .onChange(of: selectedChoice) { previous, _ in
+            // A different target is a different download: stop the previous
+            // choice's transfer through the registry. The new selection's
+            // availability tail (and any resolve when it is not yet published)
+            // belongs to the shared admission that persisted the choice.
+            model.cancelModelTransfer(previous)
         }
     }
 
@@ -108,8 +90,8 @@ struct OnboardingView: View {
         .cardSurface()
     }
 
-    /// The onboarding model card: one card per choice sharing the selection-
-    /// following `downloader` (see `OnboardingModelRow`), in the same card
+    /// The onboarding model card: one card per choice reading the shared
+    /// registry presentation (see `OnboardingModelRow`), in the same card
     /// surface as `SettingsView.modelCard`. Capped at the permission card's
     /// width so a wider window stretches the surrounding layout, not the
     /// picker.
@@ -118,7 +100,7 @@ struct OnboardingView: View {
             KickerLabel("SPEECH MODEL", color: Palette.label)
             HStack(alignment: .top, spacing: 12) {
                 ForEach(ASRModelChoice.allCases) { choice in
-                    OnboardingModelRow(choice: choice, model: model, downloader: downloader)
+                    OnboardingModelRow(choice: choice, model: model)
                 }
             }
         }

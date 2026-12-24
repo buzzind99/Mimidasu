@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The empty-pane staging entry gate: the pane holds no entries, no open
 /// archive, and no import, and the model's staging entry would not
-/// refuse a live, checking, modelless, or disclosure-pending state.
-/// Pure so the gate stays testable without rendering.
+/// refuse a live, checking, modelless, disclosure-pending, update-in-flight,
+/// or runtime-quarantined state. Pure so the gate stays testable without
+/// rendering.
 struct EmptyPaneStagingGate: Equatable {
     var paneIsEmpty: Bool
     var hasOpenArchive: Bool
@@ -12,11 +13,14 @@ struct EmptyPaneStagingGate: Equatable {
     var isCheckingModel: Bool
     var hasAvailableModel: Bool
     var awaitsProviderDisclosure: Bool
+    var modelUpdateInFlight: Bool = false
+    var isRuntimeQuarantined: Bool = false
 
     /// Whether a drop or pick on the empty pane can stage a file.
     var isOpen: Bool {
         paneIsEmpty && !hasOpenArchive && !isStaging && !isLiveOrStopping
             && !isCheckingModel && hasAvailableModel && !awaitsProviderDisclosure
+            && !modelUpdateInFlight && !isRuntimeQuarantined
     }
 }
 
@@ -138,7 +142,9 @@ struct TranscriptView: View {
             isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(model.phase),
             isCheckingModel: model.isCheckingModel,
             hasAvailableModel: !model.modelAvailability.isEmpty,
-            awaitsProviderDisclosure: model.translationSession.providerAwaitingDisclosure != nil
+            awaitsProviderDisclosure: model.translationSession.providerAwaitingDisclosure != nil,
+            modelUpdateInFlight: model.hasActiveModelUpdate,
+            isRuntimeQuarantined: model.isRuntimeQuarantined
         )
         let canStage = stagingGate.isOpen
         let plan = model.retranslate.plan(

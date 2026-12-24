@@ -124,7 +124,10 @@ struct SidebarView: View {
         SidebarStatus.map(
             phase: model.phase, isCheckingModel: model.isCheckingModel,
             archiveOpen: model.pane.openSessionID != nil,
-            importLocked: model.importLockActive
+            importLocked: model.importLockActive,
+            modelUpdateInFlight: model.hasActiveModelUpdate,
+            isRuntimeQuarantined: model.isRuntimeQuarantined,
+            updatingModelName: ASRModelChoice.haas.displayName
         )
     }
 
@@ -178,10 +181,8 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .disabled(status.isSessionDisabled)
-        .accessibilityHint(
-            model.importLockActive && !status.isLiveSession
-                ? FileImportUICopy.importLockReason : ""
-        )
+        .help(status.sessionDisabledHelp ?? "")
+        .accessibilityHint(status.sessionDisabledHelp ?? "")
     }
 
     // MARK: - Annotation picker
@@ -357,7 +358,7 @@ extension SidebarView {
 
     private var asrDetail: String {
         if let staging = model.importStaging {
-            return staging.picks.modelChoice.modelName
+            return model.resolvedModelName(for: staging.picks.modelChoice)
         }
         if let failure = model.asrEngineFailure {
             // A mock substitute must read as one: its transcripts are not the
@@ -366,7 +367,9 @@ extension SidebarView {
                 ? "\(failure.shortDescription) (mock transcripts)"
                 : failure.shortDescription
         }
-        return model.engineIsMock ? "Mock transcriber (no model)" : model.asrModelSettings.selected.modelName
+        return model.engineIsMock
+            ? "Mock transcriber (no model)"
+            : model.resolvedModelName(for: model.asrModelSettings.selected)
     }
 
     private var asrDetailColor: Color {
@@ -386,7 +389,7 @@ extension SidebarView {
     /// placeholder text it produces.
     private var asrDetailHelp: String {
         if let staging = model.importStaging {
-            return "CrispASR · \(staging.picks.modelChoice.modelName)"
+            return "CrispASR · \(model.resolvedModelName(for: staging.picks.modelChoice))"
         }
         if let failure = model.asrEngineFailure {
             let reason = failure.errorDescription ?? failure.localizedDescription
@@ -397,7 +400,7 @@ extension SidebarView {
         if model.engineIsMock {
             return "The mock transcriber generates placeholder text in development builds: no native ASR model is resolved."
         }
-        return "CrispASR · \(model.asrModelSettings.selected.modelName)"
+        return "CrispASR · \(model.resolvedModelName(for: model.asrModelSettings.selected))"
     }
 
     /// The coordinator's live translation runtime snapshot — the one source

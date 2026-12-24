@@ -16,6 +16,10 @@ struct SidebarStatus: Equatable {
     /// While model discovery is in flight Start is gated (`isCheckingModel`);
     /// Stop must stay reachable from a live session.
     let isSessionDisabled: Bool
+    /// Why Start is unavailable right now, for the capsule's tooltip and
+    /// accessibility hint; nil while Start is enabled or a live session shows
+    /// Stop.
+    let sessionDisabledHelp: String?
     let asrDot: DotTone
     /// The round pause/resume button beside the capsule, shown while a
     /// session is live (`.running` / `.paused`). Hidden in archive mode.
@@ -26,7 +30,10 @@ struct SidebarStatus: Equatable {
 
     static func map(
         phase: SessionPhase, isCheckingModel: Bool, archiveOpen: Bool = false,
-        importLocked: Bool = false
+        importLocked: Bool = false,
+        modelUpdateInFlight: Bool = false,
+        isRuntimeQuarantined: Bool = false,
+        updatingModelName: String? = nil
     ) -> SidebarStatus {
         let isLive = SessionPhaseMachine.isLive(phase)
         let title = switch phase {
@@ -46,17 +53,53 @@ struct SidebarStatus: Equatable {
         // action asks to close first) and the round x closes directly.
         // Open implies a non-live phase by construction, so the live
         // presentation above never competes with it.
+        let gate = startGate(
+            StartGateInputs(
+                phase: phase, isLive: isLive, isCheckingModel: isCheckingModel,
+                importLocked: importLocked, modelUpdateInFlight: modelUpdateInFlight,
+                isRuntimeQuarantined: isRuntimeQuarantined, updatingModelName: updatingModelName
+            )
+        )
         return SidebarStatus(
             isLiveSession: isLive,
             sessionTitle: title,
             sessionIcon: isLive ? "stop.fill" : "play.fill",
-            isSessionDisabled: phase == .starting || phase == .stopping
-                || (isCheckingModel && !isLive)
-                || (importLocked && !isLive),
+            isSessionDisabled: gate.disabled,
+            sessionDisabledHelp: gate.help,
             asrDot: dot,
             showsPauseButton: phase == .running || phase == .paused,
             showsCloseArchive: archiveOpen && !isLive
         )
+    }
+
+    /// Whether the Start capsule is disabled and why. A live session keeps
+    /// Stop reachable; the transitional starting/stopping capsules stay
+    /// disabled without a tooltip; once idle the quarantine, update, check,
+    /// and import gates apply in that order.
+    private struct StartGateInputs {
+        let phase: SessionPhase
+        let isLive: Bool
+        let isCheckingModel: Bool
+        let importLocked: Bool
+        let modelUpdateInFlight: Bool
+        let isRuntimeQuarantined: Bool
+        let updatingModelName: String?
+    }
+
+    private static func startGate(
+        _ inputs: StartGateInputs
+    ) -> (disabled: Bool, help: String?) {
+        if inputs.phase == .starting || inputs.phase == .stopping { return (true, nil) }
+        if inputs.isLive { return (false, nil) }
+        if inputs.isRuntimeQuarantined { return (true, ASRRuntimeQuarantine.restartMessage) }
+        if inputs.modelUpdateInFlight {
+            let help = inputs.updatingModelName.map { name in "Updating \(name) model…" }
+                ?? "Updating model…"
+            return (true, help)
+        }
+        if inputs.isCheckingModel { return (true, "Checking models…") }
+        if inputs.importLocked { return (true, FileImportUICopy.importLockReason) }
+        return (false, nil)
     }
 
     /// The translation row's detail line. The latched Apple fallback stays

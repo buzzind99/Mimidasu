@@ -203,9 +203,6 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mimidasuOpenArchiveWindow)) { _ in
             openWindow(id: ArchiveWindow.sceneID)
         }
-        .onAppear {
-            Task { await model.refreshModelAvailability() }
-        }
     }
 
     /// Onboarding owns the window until a model resolves; the conditional
