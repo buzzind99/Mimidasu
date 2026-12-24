@@ -1,25 +1,29 @@
 import SwiftUI
 
 /// The onboarding variant of the settings model card (`SettingsModelRow`):
-/// selection is always allowed (it picks the download target, not a
-/// ready-to-run model), the shared `downloader` follows the picked card, and
-/// download affordances appear only on the picked card. The picked state
-/// shows as the card's accent fill/stroke — no "In use" pill or checkmark —
-/// and the footer shows only the size (no downloaded/not-downloaded story).
+/// selection is always allowed through the shared onboarding admission (it
+/// picks the download target, not a ready-to-run model), the app's transfer
+/// registry owns the download, and download affordances appear only on the
+/// picked card. The picked state shows as the card's accent fill/stroke — no
+/// "In use" pill or checkmark — and the footer shows only the size (no
+/// downloaded/not-downloaded story), with transfer status on the picked card.
 struct OnboardingModelRow: View {
     let choice: ASRModelChoice
     var model: AppModel
-    /// Shared with `OnboardingView`, which resets it when the selection
-    /// changes: switching targets abandons any in-flight download.
-    let downloader: ModelDownloader
-
-    var resolvedURL: URL? {
-        model.resolvedModelURL(for: choice)
-    }
 
     /// Whether this choice is the download target.
     var isPicked: Bool {
         model.isModelSelected(choice)
+    }
+
+    /// Whether the onboarding card may not be selected right now.
+    var selectionDisabled: Bool {
+        !model.isModelSelectable(choice, surface: .onboarding)
+    }
+
+    /// Why selection is refused, or nil while selectable.
+    var selectionDisabledReason: String? {
+        model.modelSelectionDisabledReason(choice, surface: .onboarding)
     }
 
     var body: some View {
@@ -32,26 +36,22 @@ struct OnboardingModelRow: View {
     func makeCard() -> ModelChoiceCard {
         ModelChoiceCard(
             choice: choice,
-            resolvedURL: resolvedURL,
-            downloader: downloader,
+            resolved: model.resolvedModel(for: choice),
+            presentation: model.modelCardPresentation(for: choice, surface: .onboarding),
+            surface: .onboarding,
             isSelected: isPicked,
-            // Picking the download target is always allowed here — which
-            // is why this cannot route through `AppModel.selectModel`:
-            // its availability guard would refuse the not-yet-downloaded
-            // pick that is onboarding's whole point. Its other two gates
-            // (live phase, import lock) are mirrored here instead.
-            selectionDisabled: false,
-            onSelect: {
-                guard !model.importLockActive,
-                      !SessionPhaseMachine.isLiveOrStopping(model.phase)
-                else { return }
-                model.asrModelSettings.select(choice)
-            },
+            selectionDisabled: selectionDisabled,
+            selectionDisabledReason: selectionDisabledReason,
             showsSelectionBadge: Self.showsSelectionBadge,
-            showsDownloadControls: showsDownloadControls,
+            showsDelete: Self.showsDelete,
             statusOnlyWhenSelected: Self.statusOnlyWhenSelected,
             footerStyle: Self.footerStyle,
-            density: Self.density
+            density: Self.density,
+            onSelect: { model.onboardingSelectModel(choice) },
+            onDownload: { model.startModelDownload(choice) },
+            onUpdate: { model.startModelUpdate(choice) },
+            onCancel: { model.cancelModelTransfer(choice) },
+            onRetry: { model.retryModelTransfer(choice) }
         )
     }
 }
@@ -59,17 +59,14 @@ struct OnboardingModelRow: View {
 extension OnboardingModelRow {
     /// The onboarding card shows no badge.
     static let showsSelectionBadge = false
-    /// The onboarding card shows the download status on the picked card
-    /// only: the three cards observe the same shared downloader.
+    /// The onboarding card never offers deletion.
+    static let showsDelete = false
+    /// The onboarding card shows the transfer status on the picked card only:
+    /// the registry's transfer presentation describes one choice.
     static let statusOnlyWhenSelected = true
     /// The onboarding card's resting footer line is the size alone.
     static let footerStyle: ModelChoiceCard.FooterStyle = .sizeOnly
     /// Three cards share one row here; the roomy card gives the picker more
     /// vertical breathing room than the Settings carousel.
     static let density: ModelChoiceCard.Density = .roomy
-
-    /// The download overlay renders on the picked card only.
-    var showsDownloadControls: Bool {
-        isPicked
-    }
 }

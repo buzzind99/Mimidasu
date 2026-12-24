@@ -5,11 +5,12 @@ import SwiftUI
 ///
 /// The card owns the chrome — the title, the surface, the hover treatment,
 /// the overlay controls and the footer — and none of the decisions: the
-/// selection action arrives as a closure, the downloader arrives injected,
-/// and every difference between the two surfaces arrives as a flag.
+/// selection and transfer actions arrive as closures, the effective transfer
+/// presentation arrives from the model's registry, and every difference
+/// between the two surfaces arrives as a surface policy plus flags.
 ///
-/// The card never sees `AppModel`: it takes the resolved model URL, the
-/// selection state, the disabled state and the action.
+/// The card never sees `AppModel`: it takes the resolved artifact, the
+/// presentation, the selection state, the disabled state and the intents.
 @MainActor
 struct ModelChoiceCard: View {
 
@@ -54,12 +55,32 @@ struct ModelChoiceCard: View {
     enum Footer: Equatable {
         /// A download in flight.
         case progress(bytes: Int64, total: Int64?)
-        /// A failed download.
+        /// An indeterminate transfer: a spinner and its label.
+        case indeterminate(label: String)
+        /// An inert status line, e.g. checking or installing.
+        case status(label: String)
+        /// A failed download or update.
         case error(message: String)
         /// The size alone.
         case sizeOnly(size: String)
         /// The size plus whether the model is downloaded.
         case sizeAndStatus(size: String, downloaded: Bool)
+    }
+
+    /// The top-right overlay affordance, as data.
+    enum Overlay: Equatable {
+        /// No control in the overlay slot.
+        case none
+        /// The circular download glyph.
+        case download
+        /// The circular update glyph, dimmed and inert when disabled.
+        case update(enabled: Bool, reason: String?)
+        /// The Cancel pill.
+        case cancel
+        /// The Retry pill, dimmed and inert when disabled.
+        case retry(enabled: Bool, reason: String?)
+        /// The delete glyph; never dimmed or disabled while shown.
+        case delete
     }
 
     /// The card's chrome decisions, as data: what the flags mean, in one
@@ -76,24 +97,37 @@ struct ModelChoiceCard: View {
         var actionIsBlocked: Bool
         /// The hover wash shows.
         var showsHover: Bool
-        /// The download overlay renders.
-        var showsDownloadOverlay: Bool
-        /// The delete overlay renders.
-        var showsDelete: Bool
+        /// The overlay affordance.
+        var overlay: Overlay
         /// What the footer shows.
         var footer: Footer
+
+        /// The delete glyph sits in the overlay slot.
+        var showsDelete: Bool {
+            overlay == .delete
+        }
+
+        /// The overlay slot renders a control at all.
+        var showsOverlayControls: Bool {
+            overlay != .none
+        }
     }
+
+    /// The tooltip for a card whose model availability is being checked.
+    static let checkingHelp = "Checking models…"
 
     // MARK: - Parameters
 
     /// The choice this card stands for.
     let choice: ASRModelChoice
-    /// The resolved model file, or `nil` while it is missing.
-    let resolvedURL: URL?
-    /// The downloader this card reports on. Injected, never created here:
-    /// the Settings row owns one per choice, the onboarding row shares one
-    /// across all three cards.
-    let downloader: ModelDownloader
+    /// The verified resolved artifact, or nil while nothing usable is installed.
+    let resolved: ResolvedASRModel?
+    /// The registry's presentation for this choice on this surface: title
+    /// subtitle and effective transfer state.
+    let presentation: ModelCardPresentation
+    /// The surface whose policy the card projects (Settings shows update
+    /// arrows and delete; onboarding shows controls only on the picked card).
+    let surface: ModelCardSurface
     /// Whether this choice is the selected one.
     ///
     /// Settings reads it as "this is the model in use"; onboarding reads it
@@ -102,82 +136,102 @@ struct ModelChoiceCard: View {
     let isSelected: Bool
     /// Whether the card may not be selected right now.
     let selectionDisabled: Bool
-    /// The selection action.
-    let onSelect: () -> Void
+    /// Why selection is disabled; shown as the card's tooltip when present.
+    var selectionDisabledReason: String?
     /// Whether the title carries the selection badge. The badge marks the
     /// *selected* card, so it needs the flag and the selection.
     let showsSelectionBadge: Bool
-    /// Whether the download overlay renders.
-    let showsDownloadControls: Bool
-
-    /// Whether the delete control renders in the overlay slot.
+    /// Whether the delete control replaces any normal overlay control.
     var showsDelete: Bool = false
-    /// The delete action. The row owns the confirmation; the card only reports
-    /// the press.
-    var onDelete: () -> Void = {}
-
-    /// Whether the footer's progress/error branch is limited to the selected
-    /// card.
+    /// Whether the footer's transfer status is limited to the selected card.
     let statusOnlyWhenSelected: Bool
     /// How the footer's resting line reads.
     let footerStyle: FooterStyle
     /// How tightly the card packs its content.
     var density: Density = .regular
 
+    /// The selection action.
+    let onSelect: () -> Void
+    /// The delete action. The row owns the confirmation; the card only reports
+    /// the press.
+    var onDelete: () -> Void = {}
+    /// Starts a fresh download of this choice's current target.
+    var onDownload: () -> Void = {}
+    /// Starts the one-way update to the current target.
+    var onUpdate: () -> Void = {}
+    /// Cancels the active transfer.
+    var onCancel: () -> Void = {}
+    /// Retries a failed transfer.
+    var onRetry: () -> Void = {}
+
     // MARK: - Body
 
     var body: some View {
         card
             .overlay(alignment: .topTrailing) {
-                if chrome.showsDelete {
-                    deleteControl.padding(density.padding)
-                } else if chrome.showsDownloadOverlay {
-                    downloadControls.padding(density.padding)
-                }
+                overlayControl
+                    .padding(density.padding)
             }
+            .opacity(isChecking ? 0.7 : 1)
+            .help(cardHelp)
     }
 
-    // MARK: - Chrome
+    // MARK: - Derivation
 
-    /// The badge marks the *selected* card: it needs the flag and the
-    /// selection.
-    private var showsBadge: Bool {
-        showsSelectionBadge && isSelected
+    /// Whether availability is still being checked: the card dims, offers no
+    /// overlay action, and selection does nothing.
+    var isChecking: Bool {
+        presentation.transfer == .checking
     }
 
     /// The hover wash never shows while the card is disabled or already
     /// selected.
     private var showsHover: Bool {
-        !selectionDisabled && !isSelected
+        !(selectionDisabled || isChecking) && !isSelected
     }
 
-    /// The footer's progress/error branch, gated on the selection.
-    private var showsDownloadStatus: Bool {
+    /// The footer's transfer status is gated on the selection when the surface
+    /// asks for it.
+    private var showsTransferStatus: Bool {
         statusOnlyWhenSelected ? isSelected : true
     }
 
     /// The chrome decisions, as data.
     var chrome: Chrome {
         Chrome(
-            showsSelectionBadge: showsBadge,
-            isDisabled: selectionDisabled,
+            showsSelectionBadge: showsSelectionBadge && isSelected,
+            isDisabled: selectionDisabled || isChecking,
             usesAccentSurface: isSelected,
-            actionIsBlocked: blocksSelection,
+            actionIsBlocked: selectionDisabled || isChecking || isSelected,
             showsHover: showsHover,
-            showsDownloadOverlay: showsDownloadControls,
-            showsDelete: showsDelete,
+            overlay: overlayPlan,
             footer: footerPlan
         )
     }
 
-    /// The selection action is blocked when the card may not be selected, or
-    /// when it already is the selected one — pressing the model in use must
-    /// not re-resolve and re-warm it.
-    ///
-    /// This is the source of the fact; the chrome carries it, and the button
-    /// reads the chrome, so the two can never disagree.
-    private var blocksSelection: Bool {
-        selectionDisabled || isSelected
+    /// The overlay affordance for this card's inputs.
+    var overlayPlan: Overlay {
+        Self.overlayPlan(
+            transfer: presentation.transfer,
+            showsDelete: showsDelete,
+            surface: surface,
+            isSelected: isSelected
+        )
+    }
+
+    /// The footer's content, as data.
+    var footerPlan: Footer {
+        let resting = Self.restingFooter(
+            footerStyle: footerStyle,
+            size: choice.approximateSize,
+            downloaded: resolved != nil
+        )
+        return Self.footerPlan(
+            transfer: presentation.transfer,
+            surface: surface,
+            showsStatus: showsTransferStatus,
+            resting: resting
+        )
     }
 
     /// The card's selection action. Internal so the rule is testable without
@@ -187,45 +241,125 @@ struct ModelChoiceCard: View {
         onSelect()
     }
 
-    /// The footer's content, as data.
-    private var footerPlan: Footer {
-        Self.footerPlan(
-            state: downloader.state,
-            showsDownloadStatus: showsDownloadStatus,
-            footerStyle: footerStyle,
-            size: choice.approximateSize,
-            downloaded: resolvedURL != nil
-        )
+    /// The download control's action; inert unless the overlay offers it.
+    func download() {
+        guard overlayPlan == .download else { return }
+        onDownload()
     }
 
-    /// The footer's content, as a pure function of the downloader's state.
-    /// The rules — the selection gate, the stale-`.done` fall-through — are
-    /// rules, and a rule is testable when it is a function of its inputs.
-    static func footerPlan(
-        state: ModelDownloader.State,
-        showsDownloadStatus: Bool,
-        footerStyle: FooterStyle,
-        size: String,
-        downloaded: Bool
-    ) -> Footer {
-        guard showsDownloadStatus else {
-            return restingFooter(footerStyle: footerStyle, size: size, downloaded: downloaded)
+    /// The update control's action; inert unless enabled.
+    func update() {
+        guard case let .update(enabled, _) = overlayPlan, enabled else { return }
+        onUpdate()
+    }
+
+    /// The Cancel pill's action; inert unless the overlay offers it.
+    func cancel() {
+        guard overlayPlan == .cancel else { return }
+        onCancel()
+    }
+
+    /// The Retry pill's action; inert unless enabled.
+    func retry() {
+        guard case let .retry(enabled, _) = overlayPlan, enabled else { return }
+        onRetry()
+    }
+
+    /// The delete control's action; never dimmed or disabled while shown.
+    func delete() {
+        guard overlayPlan == .delete else { return }
+        onDelete()
+    }
+
+    /// The card's tooltip: the checking state, or why selection is disabled.
+    private var cardHelp: String {
+        if isChecking {
+            return Self.checkingHelp
         }
-        switch state {
+        if selectionDisabled, let selectionDisabledReason {
+            return selectionDisabledReason
+        }
+        return ""
+    }
+
+    // MARK: - Pure plans
+
+    /// The transfer a surface actually renders: onboarding never offers the
+    /// one-way update, so it projects that action to none.
+    static func projectedTransfer(
+        _ transfer: ModelCardTransferPresentation,
+        for surface: ModelCardSurface
+    ) -> ModelCardTransferPresentation {
+        guard surface == .onboarding else { return transfer }
+        if case .idle(action: .update) = transfer {
+            return .idle(action: ModelCardAction.none)
+        }
+        return transfer
+    }
+
+    /// The overlay affordance for one effective transfer state. Delete mode
+    /// wins over every normal transfer/action on Settings; onboarding shows
+    /// controls only on the picked card and never delete.
+    static func overlayPlan(
+        transfer: ModelCardTransferPresentation,
+        showsDelete: Bool,
+        surface: ModelCardSurface,
+        isSelected: Bool
+    ) -> Overlay {
+        let projected = projectedTransfer(transfer, for: surface)
+        if surface == .onboarding, !isSelected {
+            return .none
+        }
+        if surface == .settings, showsDelete {
+            return .delete
+        }
+        switch projected {
+        case .checking, .installing:
+            return .none
+        case .preparing, .downloading:
+            return .cancel
+        case let .failed(_, retryEnabled, reason):
+            return .retry(enabled: retryEnabled, reason: reason)
+        case let .idle(action):
+            switch action {
+            case .none:
+                return .none
+            case .download:
+                return .download
+            case let .update(enabled, reason):
+                return .update(enabled: enabled, reason: reason)
+            }
+        }
+    }
+
+    /// The footer's content, as a pure function of the transfer presentation.
+    /// Resting states read the size and the resolved artifact; active states
+    /// replace the resting line while status is shown.
+    static func footerPlan(
+        transfer: ModelCardTransferPresentation,
+        surface: ModelCardSurface,
+        showsStatus: Bool,
+        resting: Footer
+    ) -> Footer {
+        guard showsStatus else { return resting }
+        switch projectedTransfer(transfer, for: surface) {
+        case .checking:
+            return .status(label: "Checking installed models…")
+        case .preparing:
+            return .indeterminate(label: "Preparing update…")
         case let .downloading(_, bytes, total):
             return .progress(bytes: bytes, total: total)
-        case let .failed(message):
+        case .installing:
+            return .status(label: "Installing…")
+        case let .failed(message, _, _):
             return .error(message: message)
-        default:
-            // A stale `.done` (the file deleted after a completed download)
-            // must not read "downloaded": it falls through to the resting
-            // line, which reads the resolved URL.
-            return restingFooter(footerStyle: footerStyle, size: size, downloaded: downloaded)
+        case .idle:
+            return resting
         }
     }
 
     /// The footer's resting line.
-    private static func restingFooter(
+    static func restingFooter(
         footerStyle: FooterStyle,
         size: String,
         downloaded: Bool
@@ -276,7 +410,7 @@ struct ModelChoiceCard: View {
         } label: {
             VStack(alignment: .leading, spacing: density.contentSpacing) {
                 title
-                Text(choice.modelName)
+                Text(presentation.subtitle)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Palette.primaryText)
                 Text(choice.blurb)
@@ -318,6 +452,19 @@ struct ModelChoiceCard: View {
         switch chrome.footer {
         case let .progress(bytes, total):
             ModelDownloadProgressView(bytes: bytes, total: total)
+        case let .indeterminate(label):
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(Palette.accent)
+                Text(label)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Palette.secondaryText)
+            }
+        case let .status(label):
+            Text(label)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(Palette.mutedText)
         case let .error(message):
             Text(message)
                 .font(.system(size: 10.5))
@@ -339,35 +486,61 @@ private extension ModelChoiceCard {
 
     // MARK: - Overlay controls
 
-    /// Download affordances for a missing model; these stay enabled even
-    /// while selection is disabled (mid-session or not-yet-downloaded).
+    /// The transfer tooltip naming the target artifact.
+    var updateHelp: String {
+        "Update \(choice.displayName) to \(choice.currentArtifact.modelName)"
+    }
+
     @ViewBuilder
-    private var downloadControls: some View {
-        switch downloader.state {
-        case .downloading:
-            SettingsPill(label: "Cancel") { downloader.cancel() }
-        case .failed:
-            SettingsPill(label: "Retry") { downloader.start() }
-        default:
-            if resolvedURL == nil {
-                circleOverlayButton(
-                    style: CircleOverlayButtonStyle(
-                        icon: "arrow.down.circle",
-                        iconSize: 14,
-                        tint: Palette.accent,
-                        hoverTint: Palette.accent,
-                        hoverOpacity: 0.12,
-                        help: "Download \(choice.displayName) model (\(choice.approximateSize))"
-                    )
-                ) {
-                    downloader.start()
-                }
+    private var overlayControl: some View {
+        switch chrome.overlay {
+        case .none:
+            EmptyView()
+        case .delete:
+            deleteControl
+        case .download:
+            circleOverlayButton(
+                style: CircleOverlayButtonStyle(
+                    icon: "arrow.down.circle",
+                    iconSize: 14,
+                    tint: Palette.accent,
+                    hoverTint: Palette.accent,
+                    hoverOpacity: 0.12,
+                    help: "Download \(choice.displayName) model (\(choice.approximateSize))"
+                )
+            ) {
+                download()
+            }
+        case let .update(enabled, reason):
+            circleOverlayButton(
+                style: CircleOverlayButtonStyle(
+                    icon: "arrow.up.circle",
+                    iconSize: 14,
+                    tint: Palette.accent,
+                    hoverTint: Palette.accent,
+                    hoverOpacity: 0.12,
+                    help: enabled ? updateHelp : (reason ?? updateHelp),
+                    accessibilityLabel: updateHelp,
+                    isEnabled: enabled
+                )
+            ) {
+                update()
+            }
+        case .cancel:
+            ModelCardPill(label: "Cancel", isEnabled: true, help: "") {
+                cancel()
+            }
+        case let .retry(enabled, reason):
+            ModelCardPill(
+                label: "Retry", isEnabled: enabled, help: enabled ? "" : (reason ?? "")
+            ) {
+                retry()
             }
         }
     }
 
     /// The delete affordance for a downloaded model; like the download
-    /// overlay it stays enabled while selection is disabled.
+    /// overlay it stays enabled while selection is disabled or checking.
     private var deleteControl: some View {
         circleOverlayButton(
             style: CircleOverlayButtonStyle(
@@ -380,12 +553,12 @@ private extension ModelChoiceCard {
                 accessibilityLabel: "Delete downloaded \(choice.displayName) model"
             )
         ) {
-            onDelete()
+            delete()
         }
     }
 
     /// Appearance and wording of one circular overlay affordance. The
-    /// download and delete controls differ only in these facts.
+    /// download, update, and delete controls differ only in these facts.
     struct CircleOverlayButtonStyle {
         let icon: String
         let iconSize: CGFloat
@@ -394,10 +567,13 @@ private extension ModelChoiceCard {
         let hoverOpacity: Double
         let help: String
         var accessibilityLabel: String?
+        var isEnabled: Bool = true
     }
 
     /// One circular overlay affordance: a padded glyph on the pill fill,
-    /// plain-styled with its hover wash and link cursor.
+    /// plain-styled with its hover wash and link cursor. A disabled control
+    /// dims its glyph and fill, drops the hover wash and link cursor, and
+    /// keeps its explanatory tooltip.
     @ViewBuilder
     private func circleOverlayButton(
         style: CircleOverlayButtonStyle,
@@ -406,19 +582,58 @@ private extension ModelChoiceCard {
         let button = Button(action: action) {
             Image(systemName: style.icon)
                 .font(.system(size: style.iconSize))
-                .foregroundStyle(style.tint)
+                .foregroundStyle(style.isEnabled ? style.tint : style.tint.opacity(0.38))
                 .padding(6)
-                .background(Circle().fill(Palette.pillFill))
+                .background(
+                    Circle().fill(Palette.pillFill.opacity(style.isEnabled ? 1 : 0.55))
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .hoverHighlight(Circle(), tint: style.hoverTint, opacity: style.hoverOpacity)
-        .settingsLinkCursor()
+        .disabled(!style.isEnabled)
+        .hoverHighlight(
+            Circle(), isEnabled: style.isEnabled,
+            tint: style.hoverTint, opacity: style.hoverOpacity
+        )
+        .settingsLinkCursor(isEnabled: style.isEnabled)
         .help(style.help)
         if let accessibilityLabel = style.accessibilityLabel {
             button.accessibilityLabel(accessibilityLabel)
         } else {
             button
         }
+    }
+}
+
+/// Capsule pill used for the card's Cancel and Retry controls. The disabled
+/// variant dims its label and fill, drops the hover wash and link cursor, and
+/// still carries the reason tooltip.
+private struct ModelCardPill: View {
+    let label: String
+    let isEnabled: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(
+                    Palette.primaryText.opacity(isEnabled ? 0.75 : 0.35)
+                )
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule().fill(Palette.pillFill.opacity(isEnabled ? 1 : 0.6))
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .hoverHighlight(
+            Capsule(), isEnabled: isEnabled, tint: Palette.accent, opacity: 0.12
+        )
+        .settingsLinkCursor(isEnabled: isEnabled)
+        .help(help)
     }
 }

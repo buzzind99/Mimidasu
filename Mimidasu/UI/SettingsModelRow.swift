@@ -1,24 +1,23 @@
 import SwiftUI
 
 /// A model card in the Settings Speech Model card (see
-/// `SettingsView.modelCard`). Owns one `ModelDownloader` per choice so
-/// downloads run (and resume) independently; a completed Settings download
-/// auto-selects the model.
+/// `SettingsView.modelCard`). The row is a render/intent adapter: the app's
+/// transfer registry owns every download and update, and the card renders the
+/// shared presentation for the Settings surface.
 @MainActor
 struct SettingsModelRow: View {
     let choice: ASRModelChoice
     var model: AppModel
-    @State private var downloader: ModelDownloader
+    /// Whether the Settings header's delete mode is on. The row only turns
+    /// the flag into a delete affordance for a model the app itself installed;
+    /// the header owns eligibility and auto-exit.
+    let deleteMode: Bool
     @State private var isConfirmingDeletion = false
 
-    init(choice: ASRModelChoice, model: AppModel) {
+    init(choice: ASRModelChoice, model: AppModel, deleteMode: Bool = false) {
         self.choice = choice
         self.model = model
-        _downloader = State(initialValue: ModelDownloader(choice: choice))
-    }
-
-    var resolvedURL: URL? {
-        model.resolvedModelURL(for: choice)
+        self.deleteMode = deleteMode
     }
 
     /// Whether this choice is the model in use.
@@ -26,47 +25,65 @@ struct SettingsModelRow: View {
         model.isModelSelected(choice)
     }
 
-    /// A selection change applies at the next session start; while a session
-    /// exists (including a lost source and a stop in flight) the warm engine
-    /// belongs to it and must not be replaced.
+    /// Whether the card's selection action is refused right now.
     var selectionDisabled: Bool {
-        resolvedURL == nil
-            || SessionPhaseMachine.isLiveOrStopping(model.phase)
-            || model.importLockActive
+        !model.isModelSelectable(choice, surface: .settings)
+    }
+
+    /// Why selection is refused, or nil while selectable.
+    var selectionDisabledReason: String? {
+        model.modelSelectionDisabledReason(choice, surface: .settings)
+    }
+
+    /// Whether the delete affordance renders: only in delete mode, and only
+    /// for a verified model file the app itself downloaded into its models
+    /// directory. Never dimmed or hidden for session, import, or transfer
+    /// state once delete mode is on; the header predicate ends the mode first.
+    func showsDelete(resolved: ResolvedASRModel?) -> Bool {
+        guard deleteMode, let resolved, ModelInventory.isAppOwned(
+            resolved.url, modelsDirectory: model.modelFilesDirectory
+        ) else { return false }
+        return FileManager.default.fileExists(atPath: resolved.url.path)
     }
 
     var body: some View {
         makeCard()
-            .onChange(of: downloader.state) { _, state in
-                // A finished Settings download is explicit intent: verify the
-                // new file and auto-select it (see `adoptDownloadedModel`).
-                if case .done = state {
-                    Task { await model.adoptDownloadedModel(choice) }
-                }
-            }
             .modelDeleteConfirmation(choice, model: model, isPresented: $isConfirmingDeletion)
-            .accessibilityHint(
-                model.importLockActive ? FileImportUICopy.importLockReason : ""
-            )
+            .accessibilityHint(accessibilityHint)
+    }
+
+    /// The card's spoken hint: the import lock first, otherwise the blocked
+    /// selection's own reason.
+    private var accessibilityHint: String {
+        if model.importLockActive {
+            return FileImportUICopy.importLockReason
+        }
+        return selectionDisabledReason ?? ""
     }
 
     /// The card this row renders. Exposed so the row's wiring to the shared
     /// card is testable without rendering it — the flags are the whole
     /// difference between the two surfaces, so they are worth pinning.
     func makeCard() -> ModelChoiceCard {
-        ModelChoiceCard(
+        let resolved = model.resolvedModel(for: choice)
+        return ModelChoiceCard(
             choice: choice,
-            resolvedURL: resolvedURL,
-            downloader: downloader,
+            resolved: resolved,
+            presentation: model.modelCardPresentation(for: choice, surface: .settings),
+            surface: .settings,
             isSelected: isInUse,
             selectionDisabled: selectionDisabled,
-            onSelect: { model.selectModel(choice) },
+            selectionDisabledReason: selectionDisabledReason,
             showsSelectionBadge: Self.showsSelectionBadge,
-            showsDownloadControls: Self.showsDownloadControls,
-            showsDelete: model.canDeleteModel(choice),
-            onDelete: { isConfirmingDeletion = true },
+            showsDelete: showsDelete(resolved: resolved),
             statusOnlyWhenSelected: Self.statusOnlyWhenSelected,
-            footerStyle: Self.footerStyle
+            footerStyle: Self.footerStyle,
+            onSelect: { model.selectModel(choice) },
+            onDelete: { isConfirmingDeletion = true },
+            onDownload: { model.startModelDownload(choice) },
+            onUpdate: { model.startModelUpdate(choice) },
+            onCancel: { model.cancelModelTransfer(choice) },
+            onRetry: { model.retryModelTransfer(choice) }
         )
     }
 }
@@ -74,9 +91,7 @@ struct SettingsModelRow: View {
 extension SettingsModelRow {
     /// The Settings card badges the model in use.
     static let showsSelectionBadge = true
-    /// The Settings card always shows the download overlay.
-    static let showsDownloadControls = true
-    /// The Settings card always shows the download status in its footer.
+    /// The Settings card always shows the transfer status in its footer.
     static let statusOnlyWhenSelected = false
     /// The Settings card's resting footer line reads the size and the
     /// downloaded state.

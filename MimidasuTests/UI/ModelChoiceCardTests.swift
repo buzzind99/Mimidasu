@@ -2,405 +2,379 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Tests the shared model-choice card: what each flag does to the card's
-/// chrome (the badge, the disabled state, the hover wash, the overlay
-/// controls, the delete control and the footer), and the two surfaces' own
-/// flag tables — the Settings row and the onboarding row differ in exactly
-/// those flags.
-@MainActor
 @Suite("ModelChoiceCard", Tier2Trait())
+@MainActor
 struct ModelChoiceCardTests {
-
-    private let temporary: TemporaryDirectory
-
-    init() throws {
-        temporary = try TemporaryDirectory(prefix: "mimidasu-model-card")
+    private func presentation(
+        _ transfer: ModelCardTransferPresentation,
+        modelName: String = "Haas-ja-v1.5",
+        subtitle: String = "Haas-ja-v1.5"
+    ) -> ModelCardPresentation {
+        ModelCardPresentation(modelName: modelName, subtitle: subtitle, transfer: transfer)
     }
 
-    // MARK: - Helpers
-
-    /// A downloader over a scratch destination: the tests drive its state
-    /// through the delegate entry points, so no transfer ever runs.
-    private func makeDownloader() -> ModelDownloader {
-        ModelDownloader(
-            choice: .lite,
-            destination: temporary.fileURL("model.gguf"),
-            verdictStore: ModelVerifier.VerdictStore(url: temporary.fileURL("verdicts.json")),
-            makeSession: { _ in URLSession(configuration: .ephemeral) },
-            makeTask: { _ in nil }
-        )
-    }
-
-    private func makeDownloadTask() throws -> URLSessionDownloadTask {
-        let url = try #require(URL(string: "https://example.invalid/mimidasu-test.gguf"))
-        return URLSession.shared.downloadTask(with: url)
-    }
-
-    /// A downloader driven partway into its transfer: the delegate write
-    /// lands the downloading state both footer tests start from.
-    private func makeDownloadingDownloader() async throws -> ModelDownloader {
-        let downloader = makeDownloader()
-        let task = try makeDownloadTask()
-
-        downloader.urlSession(
-            .shared, downloadTask: task,
-            didWriteData: 250, totalBytesWritten: 250, totalBytesExpectedToWrite: 1000
-        )
-        #expect(await pollUntil {
-            downloader.state == .downloading(progress: 0.25, bytes: 250, total: 1000)
-        })
-        return downloader
+    private final class Recorder {
+        var selected = 0
+        var deleted = 0
+        var downloaded = 0
+        var updated = 0
+        var cancelled = 0
+        var retried = 0
     }
 
     private func makeCard(
-        choice: ASRModelChoice = .lite,
-        resolvedURL: URL? = nil,
-        downloader: ModelDownloader? = nil,
+        choice: ASRModelChoice = .haas,
+        resolved: ResolvedASRModel? = nil,
+        transfer: ModelCardTransferPresentation = .idle(action: .none),
+        surface: ModelCardSurface = .settings,
         isSelected: Bool = false,
         selectionDisabled: Bool = false,
+        selectionDisabledReason: String? = nil,
         showsSelectionBadge: Bool = true,
-        showsDownloadControls: Bool = true,
         showsDelete: Bool = false,
-        onDelete: @escaping () -> Void = {},
         statusOnlyWhenSelected: Bool = false,
         footerStyle: ModelChoiceCard.FooterStyle = .sizeAndStatus,
-        density: ModelChoiceCard.Density = .regular
+        density: ModelChoiceCard.Density = .regular,
+        recorder: Recorder = Recorder()
     ) -> ModelChoiceCard {
         ModelChoiceCard(
             choice: choice,
-            resolvedURL: resolvedURL,
-            downloader: downloader ?? makeDownloader(),
+            resolved: resolved,
+            presentation: presentation(transfer),
+            surface: surface,
             isSelected: isSelected,
             selectionDisabled: selectionDisabled,
-            onSelect: {},
+            selectionDisabledReason: selectionDisabledReason,
             showsSelectionBadge: showsSelectionBadge,
-            showsDownloadControls: showsDownloadControls,
             showsDelete: showsDelete,
-            onDelete: onDelete,
             statusOnlyWhenSelected: statusOnlyWhenSelected,
             footerStyle: footerStyle,
-            density: density
+            density: density,
+            onSelect: { recorder.selected += 1 },
+            onDelete: { recorder.deleted += 1 },
+            onDownload: { recorder.downloaded += 1 },
+            onUpdate: { recorder.updated += 1 },
+            onCancel: { recorder.cancelled += 1 },
+            onRetry: { recorder.retried += 1 }
         )
     }
 
-    private func makeSUT(modelFilesDirectory: URL = ModelLocator.modelsDirectory) async -> AppModel {
-        let model = AppModel(
-            translationSettings: isolatedTranslationSettings(suite: "test.ModelChoiceCard"),
-            asrModelSettings: isolatedASRModelSettings(suite: "test.ModelChoiceCard"),
-            favorites: isolatedFavorites(),
-            archive: isolatedArchive(),
-            highFidelityProbe: { _ in false },
-            initialModelResolve: { _ in nil },
-            modelFilesDirectory: modelFilesDirectory
-        )
-        await model.initialModelCheck?.value
-        return model
+    @Test("Settings overlay follows the registry transfer state")
+    func overlayMatrix() {
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .none), showsDelete: false, surface: .settings, isSelected: true
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .download), showsDelete: false, surface: .settings, isSelected: false
+        ) == .download)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .update(enabled: true, reason: nil)),
+            showsDelete: false, surface: .settings, isSelected: true
+        ) == .update(enabled: true, reason: nil))
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .update(enabled: false, reason: "End the session to update")),
+            showsDelete: false, surface: .settings, isSelected: true
+        ) == .update(enabled: false, reason: "End the session to update"))
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .checking, showsDelete: false, surface: .settings, isSelected: false
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .preparing, showsDelete: false, surface: .settings, isSelected: false
+        ) == .cancel)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .downloading(progress: 0.4, bytes: 4, total: 10),
+            showsDelete: false, surface: .settings, isSelected: false
+        ) == .cancel)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .installing, showsDelete: false, surface: .settings, isSelected: false
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .failed(message: "boom", retryEnabled: true, reason: nil),
+            showsDelete: false, surface: .settings, isSelected: false
+        ) == .retry(enabled: true, reason: nil))
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .failed(message: "boom", retryEnabled: false, reason: "Restart Mimidasu"),
+            showsDelete: false, surface: .settings, isSelected: false
+        ) == .retry(enabled: false, reason: "Restart Mimidasu"))
     }
 
-    // MARK: - Badge
+    @Test("delete mode replaces every normal Settings overlay with trash")
+    func deleteModeWinsOnSettings() {
+        let transfers: [ModelCardTransferPresentation] = [
+            .checking,
+            .idle(action: .download),
+            .idle(action: .update(enabled: true, reason: nil)),
+            .idle(action: .none),
+            .preparing,
+            .downloading(progress: 0.2, bytes: 2, total: 10),
+            .installing,
+            .failed(message: "boom", retryEnabled: true, reason: nil)
+        ]
+        for transfer in transfers {
+            #expect(ModelChoiceCard.overlayPlan(
+                transfer: transfer, showsDelete: true, surface: .settings, isSelected: false
+            ) == .delete, "delete must replace \(transfer)")
+        }
+    }
 
-    @Test("the chrome flags follow selection, disablement, and the delete offer")
+    @Test("onboarding never shows update or delete and shows controls only on the picked card")
+    func onboardingProjection() {
+        let update = ModelCardTransferPresentation.idle(
+            action: .update(enabled: true, reason: nil)
+        )
+        #expect(ModelChoiceCard.projectedTransfer(update, for: .onboarding)
+            == .idle(action: ModelCardAction.none))
+        #expect(ModelChoiceCard.projectedTransfer(update, for: .settings) == update)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: update, showsDelete: true, surface: .onboarding, isSelected: true
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .download), showsDelete: false, surface: .onboarding,
+            isSelected: false
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .idle(action: .download), showsDelete: false, surface: .onboarding,
+            isSelected: true
+        ) == .download)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .downloading(progress: 0.5, bytes: 5, total: 10),
+            showsDelete: false, surface: .onboarding, isSelected: true
+        ) == .cancel)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .downloading(progress: 0.5, bytes: 5, total: 10),
+            showsDelete: false, surface: .onboarding, isSelected: false
+        ) == ModelChoiceCard.Overlay.none)
+        #expect(ModelChoiceCard.overlayPlan(
+            transfer: .failed(message: "boom", retryEnabled: true, reason: nil),
+            showsDelete: true, surface: .onboarding, isSelected: true
+        ) == .retry(enabled: true, reason: nil))
+    }
+
+    @Test("footer derives from the same presentation")
+    func footerPlanMatrix() {
+        let size = ASRModelChoice.haas.approximateSize
+        let restingStatus = ModelChoiceCard.Footer.sizeAndStatus(size: size, downloaded: true)
+        let restingMissing = ModelChoiceCard.Footer.sizeAndStatus(size: size, downloaded: false)
+        let restingSizeOnly = ModelChoiceCard.Footer.sizeOnly(size: size)
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .checking, surface: .settings, showsStatus: true, resting: restingStatus
+        ) == .status(label: "Checking installed models…"))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .preparing, surface: .settings, showsStatus: true, resting: restingStatus
+        ) == .indeterminate(label: "Preparing update…"))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .downloading(progress: 0.5, bytes: 328_000_000, total: 656_000_000),
+            surface: .settings, showsStatus: true, resting: restingStatus
+        ) == .progress(bytes: 328_000_000, total: 656_000_000))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .installing, surface: .settings, showsStatus: true, resting: restingStatus
+        ) == .status(label: "Installing…"))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .failed(message: "Verification failed: bad", retryEnabled: true, reason: nil),
+            surface: .settings, showsStatus: true, resting: restingStatus
+        ) == .error(message: "Verification failed: bad"))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .idle(action: .download), surface: .settings, showsStatus: true,
+            resting: restingMissing
+        ) == restingMissing)
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .idle(action: .update(enabled: true, reason: nil)),
+            surface: .settings, showsStatus: true, resting: restingStatus
+        ) == restingStatus)
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .installing, surface: .settings, showsStatus: false, resting: restingStatus
+        ) == restingStatus)
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .downloading(progress: 0.2, bytes: 2, total: 10),
+            surface: .onboarding, showsStatus: true, resting: restingSizeOnly
+        ) == .progress(bytes: 2, total: 10))
+        #expect(ModelChoiceCard.footerPlan(
+            transfer: .preparing, surface: .onboarding, showsStatus: false, resting: restingSizeOnly
+        ) == restingSizeOnly)
+        #expect(ModelChoiceCard.restingFooter(
+            footerStyle: .sizeAndStatus, size: size, downloaded: true
+        ) == restingStatus)
+        #expect(ModelChoiceCard.restingFooter(
+            footerStyle: .sizeOnly, size: size, downloaded: false
+        ) == restingSizeOnly)
+    }
+
+    @Test("chrome flags follow selection, disablement, and checking")
     func chromeFlags() {
-        // The badge marks the selected card only, and only on a surface
-        // that shows badges at all.
-        #expect(makeCard(isSelected: false).chrome.showsSelectionBadge == false)
-        #expect(makeCard(isSelected: true).chrome.showsSelectionBadge == true)
-        #expect(
-            makeCard(isSelected: true, showsSelectionBadge: false).chrome.showsSelectionBadge == false,
-            "a surface that shows no badge never badges the selected card"
-        )
+        let selected = makeCard(isSelected: true)
+        #expect(selected.chrome.showsSelectionBadge)
+        #expect(selected.chrome.usesAccentSurface)
+        #expect(selected.chrome.actionIsBlocked)
+        #expect(!selected.chrome.showsHover)
 
-        // A disabled card is inert and shows no hover; an enabled card
-        // hovers until it is selected.
-        let disabled = makeCard(selectionDisabled: true)
+        let selectable = makeCard(isSelected: false)
+        #expect(!selectable.chrome.showsSelectionBadge)
+        #expect(!selectable.chrome.isDisabled)
+        #expect(!selectable.chrome.actionIsBlocked)
+        #expect(selectable.chrome.showsHover)
+
+        let disabled = makeCard(
+            isSelected: false, selectionDisabled: true, selectionDisabledReason: "Not downloaded"
+        )
         #expect(disabled.chrome.isDisabled)
-        #expect(disabled.chrome.showsHover == false)
-        #expect(makeCard(isSelected: false).chrome.showsHover)
-        #expect(makeCard(isSelected: true).chrome.showsHover == false)
+        #expect(disabled.chrome.actionIsBlocked)
+        #expect(!disabled.chrome.showsHover)
 
-        // The chrome carries the delete flag.
-        #expect(makeCard().chrome.showsDelete == false, "a card offers no delete by default")
-        #expect(makeCard(showsDelete: true).chrome.showsDelete, "the delete flag reaches the chrome")
+        let checking = makeCard(transfer: .checking, isSelected: false)
+        #expect(checking.isChecking)
+        #expect(checking.chrome.isDisabled)
+        #expect(checking.chrome.actionIsBlocked)
+        #expect(checking.chrome.overlay == ModelChoiceCard.Overlay.none)
     }
 
-    // MARK: - Delete control
+    @Test("selection and download intents are inert unless offered")
+    func selectionAndDownloadIntentGuards() {
+        let recorder = Recorder()
+        let selected = makeCard(isSelected: true, recorder: recorder)
+        selected.select()
+        #expect(recorder.selected == 0)
 
-    @Test("offering the delete control does not block selection")
-    func deleteDoesNotBlockSelection() {
-        var selections = 0
-        let card = makeSelectableCard(showsDelete: true) { selections += 1 }
-
-        #expect(card.chrome.actionIsBlocked == false)
-
-        card.select()
-
-        #expect(selections == 1, "a card with the delete control still selects")
-    }
-
-    @Test("the model in use stays deletable while its selection is blocked")
-    func inUseCardStaysDeletable() {
-        let card = makeCard(isSelected: true, showsDelete: true)
-
-        #expect(card.chrome.actionIsBlocked, "pressing the model in use does nothing")
-        #expect(card.chrome.showsDelete, "the delete control sits outside the selection gate")
-    }
-
-    // MARK: - Footer
-
-    @Test("the Settings resting footer reads the size and the downloaded state")
-    func settingsRestingFooter() {
-        let url = URL(fileURLWithPath: "/tmp/lite.gguf")
-        let size = ASRModelChoice.lite.approximateSize
-
-        #expect(
-            makeCard(resolvedURL: nil, footerStyle: .sizeAndStatus).chrome.footer
-                == .sizeAndStatus(size: size, downloaded: false)
-        )
-        #expect(
-            makeCard(resolvedURL: url, footerStyle: .sizeAndStatus).chrome.footer
-                == .sizeAndStatus(size: size, downloaded: true)
-        )
-    }
-
-    @Test("a download in flight replaces the footer's resting line")
-    func downloadReplacesTheRestingLine() async throws {
-        let downloader = try await makeDownloadingDownloader()
-
-        let card = makeCard(downloader: downloader, footerStyle: .sizeAndStatus)
-
-        #expect(card.chrome.footer == .progress(bytes: 250, total: 1000))
-    }
-
-    @Test("a failed download replaces the footer's resting line with the error")
-    func failureReplacesTheRestingLine() async throws {
-        let downloader = makeDownloader()
-        let task = try makeDownloadTask()
-        let error = NSError(
-            domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet,
-            userInfo: [NSLocalizedDescriptionKey: "offline"]
-        )
-
-        downloader.urlSession(.shared, task: task, didCompleteWithError: error)
-        #expect(await pollUntil {
-            downloader.state == .failed(ModelDownloader.downloadFailureMessage(error))
-        })
-
-        let card = makeCard(downloader: downloader, footerStyle: .sizeAndStatus)
-
-        guard case let .error(message) = card.chrome.footer else {
-            Issue.record("a failed download must replace the resting line with the error")
-            return
-        }
-        #expect(
-            message.hasPrefix("Download failed: offline."),
-            "the card surfaces the downloader's own failure copy"
-        )
-    }
-
-    @Test("the download status reaches the footer on the selected card only")
-    func downloadStatusIsGatedOnTheSelection() async throws {
-        let downloader = try await makeDownloadingDownloader()
-
-        let unpicked = makeCard(
-            downloader: downloader, isSelected: false,
-            statusOnlyWhenSelected: true, footerStyle: .sizeOnly
-        )
-        let picked = makeCard(
-            downloader: downloader, isSelected: true,
-            statusOnlyWhenSelected: true, footerStyle: .sizeOnly
-        )
-
-        #expect(unpicked.chrome.footer == .sizeOnly(size: ASRModelChoice.lite.approximateSize))
-        #expect(picked.chrome.footer == .progress(bytes: 250, total: 1000))
-    }
-
-    @Test("a stale completed download falls back to the resting line")
-    func staleDoneFallsBackToTheRestingLine() {
-        // The file was deleted after the download completed: the footer must
-        // read the resolved URL, not the downloader's stale "done".
-        let footer = ModelChoiceCard.footerPlan(
-            state: .done(URL(fileURLWithPath: "/tmp/lite.gguf")),
-            showsDownloadStatus: true,
-            footerStyle: .sizeAndStatus,
-            size: ASRModelChoice.lite.approximateSize,
-            downloaded: false
-        )
-
-        #expect(
-            footer == .sizeAndStatus(size: ASRModelChoice.lite.approximateSize, downloaded: false),
-            "a deleted model must not read as downloaded"
-        )
-    }
-
-    // MARK: - Surface flag tables
-
-    @Test("the Settings card badges the model in use and always shows the download overlay")
-    func settingsFlagTable() async {
-        let model = await makeSUT()
-        let row = SettingsModelRow(choice: .haas, model: model)
-        let card = row.makeCard()
-
-        #expect(card.chrome.showsSelectionBadge, "the model in use is badged")
-        #expect(card.chrome.showsDownloadOverlay, "the Settings card always offers the download")
-        #expect(card.chrome.usesAccentSurface, "the model in use wears the accent surface")
-        #expect(card.density == .regular, "the Settings card keeps the regular density")
-        #expect(
-            card.chrome.footer == .sizeAndStatus(
-                size: ASRModelChoice.haas.approximateSize, downloaded: false
-            ),
-            "the Settings footer reads the size and the downloaded state"
-        )
-    }
-
-    @Test("the Settings card offers no delete for a model the app did not download")
-    func settingsDeleteRequiresAnInstalledModel() async {
-        let model = await makeSUT()
-        let card = SettingsModelRow(choice: .lite, model: model).makeCard()
-
-        #expect(card.chrome.showsDelete == false)
-    }
-
-    @Test("the Settings card offers the trash only while the rule allows it")
-    func settingsDeleteFollowsTheRule() async throws {
-        let lite = try temporary.write(Data(), named: ASRModelChoice.lite.ggufFileName)
-        let haas = try temporary.write(Data(), named: ASRModelChoice.haas.ggufFileName)
-        let model = await makeSUT(modelFilesDirectory: temporary.url)
-        await model.refreshModelAvailability(resolve: { choice in
-            switch choice {
-            case .lite: lite
-            case .haas: haas
-            case .full: nil
-            }
-        })
-
-        #expect(
-            SettingsModelRow(choice: .lite, model: model).makeCard().chrome.showsDelete,
-            "two app-owned models: the selected card stays deletable"
-        )
-        #expect(
-            SettingsModelRow(choice: .haas, model: model).makeCard().chrome.showsDelete,
-            "two app-owned models: the other card offers the trash too"
-        )
-        #expect(
-            SettingsModelRow(choice: .full, model: model).makeCard().chrome.showsDelete == false,
-            "a model the app did not download offers no trash"
-        )
-
-        model.phase = .running
-        #expect(
-            SettingsModelRow(choice: .lite, model: model).makeCard().chrome.showsDelete == false,
-            "the trash is hidden while a session is live"
-        )
-    }
-
-    @Test("the onboarding card shows no badge and gates the download status on the picked card")
-    func onboardingFlagTable() async {
-        let model = await makeSUT()
-        let row = OnboardingModelRow(choice: .lite, model: model, downloader: makeDownloader())
-        let card = row.makeCard()
-
-        #expect(card.chrome.showsSelectionBadge == false, "the onboarding card never badges")
-        #expect(card.chrome.showsDelete == false, "the onboarding card never offers deletion")
-        #expect(card.density == .roomy, "the onboarding card is the roomy density")
-        #expect(
-            card.chrome.footer == .sizeOnly(size: ASRModelChoice.lite.approximateSize),
-            "the onboarding footer is the size alone"
-        )
-        #expect(ASRModelChoice.lite.approximateSize == "~250 MB", "the lite size literal")
-    }
-
-    // MARK: - The selection action
-
-    @Test("only an enabled, unselected card runs the selection action")
-    func selectionActionIsGuarded() {
-        var selections = 0
-
-        let selectable = makeSelectableCard { selections += 1 }
-        selectable.select()
-        #expect(selections == 1, "an enabled, unselected card selects")
-
-        let inUse = makeSelectableCard(isSelected: true) { selections += 1 }
-        inUse.select()
-        #expect(inUse.chrome.actionIsBlocked, "the model in use does not re-select")
-        #expect(selections == 1, "the model in use never re-resolves and re-warms")
-
-        let disabled = makeSelectableCard(selectionDisabled: true) { selections += 1 }
+        let disabled = makeCard(selectionDisabled: true, recorder: recorder)
         disabled.select()
-        #expect(disabled.chrome.actionIsBlocked, "a disabled card does not select")
-        #expect(selections == 1, "a disabled card never re-resolves and re-warms")
-    }
+        #expect(recorder.selected == 0)
 
-    private func makeSelectableCard(
-        isSelected: Bool = false,
-        selectionDisabled: Bool = false,
-        showsDelete: Bool = false,
-        onSelect: @escaping () -> Void
-    ) -> ModelChoiceCard {
-        ModelChoiceCard(
-            choice: .lite,
-            resolvedURL: nil,
-            downloader: makeDownloader(),
-            isSelected: isSelected,
-            selectionDisabled: selectionDisabled,
-            onSelect: onSelect,
-            showsSelectionBadge: true,
-            showsDownloadControls: true,
-            showsDelete: showsDelete,
-            onDelete: {},
-            statusOnlyWhenSelected: false,
-            footerStyle: .sizeAndStatus
+        let checking = makeCard(transfer: .checking, isSelected: false, recorder: recorder)
+        checking.select()
+        checking.download()
+        checking.update()
+        checking.cancel()
+        checking.retry()
+        checking.delete()
+        #expect(recorder.selected == 0)
+        #expect(recorder.downloaded == 0)
+        #expect(recorder.updated == 0)
+        #expect(recorder.cancelled == 0)
+        #expect(recorder.retried == 0)
+        #expect(recorder.deleted == 0)
+
+        let idle = makeCard(isSelected: false, recorder: recorder)
+        idle.select()
+        #expect(recorder.selected == 1)
+
+        let download = makeCard(
+            transfer: .idle(action: .download), isSelected: false, recorder: recorder
         )
+        download.download()
+        download.update()
+        #expect(recorder.downloaded == 1)
+        #expect(recorder.updated == 0)
     }
 
-    // MARK: - Surface state
-
-    @Test("the Settings card marks the model in use")
-    func settingsMarksTheModelInUse() async {
-        let model = await makeSUT()
-        let row = SettingsModelRow(choice: .haas, model: model)
-
-        #expect(row.isInUse, "Balanced is the default selection")
-
-        model.asrModelSettings.select(.full)
-
-        #expect(row.isInUse == false)
-    }
-
-    @Test("the Settings selection is disabled while the model is missing or a session exists")
-    func settingsSelectionDisabled() async {
-        let model = await makeSUT()
-        let row = SettingsModelRow(choice: .lite, model: model)
-
-        #expect(row.selectionDisabled, "a model that is not downloaded cannot be selected")
-
-        await model.refreshModelAvailability(resolve: { _ in URL(fileURLWithPath: "/tmp/lite.gguf") })
-        #expect(row.selectionDisabled == false, "a downloaded model can be selected")
-
-        for phase in [
-            SessionPhase.starting, .running, .sourceLost, .paused, .stopping
-        ] {
-            model.phase = phase
-
-            #expect(row.selectionDisabled, "a selection change waits for the next session start")
-        }
-    }
-
-    @Test("the onboarding card's download overlay follows the picked card")
-    func onboardingOverlayFollowsThePick() async {
-        let model = await makeSUT()
-        let row = OnboardingModelRow(choice: .haas, model: model, downloader: makeDownloader())
-
-        #expect(row.isPicked, "Balanced is the default selection")
-        #expect(row.showsDownloadControls)
-        #expect(row.makeCard().chrome.showsDownloadOverlay, "the picked card shows the overlay")
-
-        model.asrModelSettings.select(.full)
-
-        #expect(row.isPicked == false)
-        #expect(row.showsDownloadControls == false)
-        #expect(
-            row.makeCard().chrome.showsDownloadOverlay == false,
-            "the unpicked card shows no overlay"
+    @Test("update, cancel, retry, and delete intents honor their overlay")
+    func transferIntentGuards() {
+        let recorder = Recorder()
+        let updateEnabled = makeCard(
+            transfer: .idle(action: .update(enabled: true, reason: nil)),
+            isSelected: true, recorder: recorder
         )
+        updateEnabled.update()
+        #expect(recorder.updated == 1)
+
+        let updateDisabled = makeCard(
+            transfer: .idle(action: .update(enabled: false, reason: "End the session to update")),
+            isSelected: true, recorder: recorder
+        )
+        updateDisabled.update()
+        #expect(recorder.updated == 1)
+
+        let preparing = makeCard(transfer: .preparing, recorder: recorder)
+        preparing.cancel()
+        preparing.retry()
+        #expect(recorder.cancelled == 1)
+        #expect(recorder.retried == 0)
+
+        let retryDisabled = makeCard(
+            transfer: .failed(message: "boom", retryEnabled: false, reason: "Restart Mimidasu"),
+            recorder: recorder
+        )
+        retryDisabled.retry()
+        #expect(recorder.retried == 0)
+
+        let retryEnabled = makeCard(
+            transfer: .failed(message: "boom", retryEnabled: true, reason: nil),
+            recorder: recorder
+        )
+        retryEnabled.retry()
+        #expect(recorder.retried == 1)
+
+        let installing = makeCard(transfer: .installing, recorder: recorder)
+        installing.cancel()
+        installing.retry()
+        #expect(recorder.cancelled == 1)
+        #expect(recorder.retried == 1)
+
+        let delete = makeCard(
+            transfer: .failed(message: "boom", retryEnabled: true, reason: nil),
+            showsDelete: true, recorder: recorder
+        )
+        delete.delete()
+        #expect(recorder.deleted == 1)
+    }
+
+    @Test("legacy card renders resolved subtitle from the model presentation")
+    func resolvedSubtitle() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-card-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacyURL = directory.appendingPathComponent(ASRModelArtifact.haasV10.ggufFileName)
+        try Data("legacy".utf8).write(to: legacyURL)
+        let model = makeIdleModel(
+            suite: "ModelChoiceCardTests",
+            initialResolvedModelResolve: { choice in
+                guard choice == .haas else { return nil }
+                return ResolvedASRModel(
+                    choice: .haas, artifact: .haasV10, url: legacyURL, source: .downloaded
+                )
+            },
+            modelFilesDirectory: directory
+        )
+        #expect(model.modelCardPresentation(for: .haas, surface: .settings).transfer == .checking)
+        await model.initialModelCheck?.value
+        let settingsCard = SettingsModelRow(choice: .haas, model: model, deleteMode: false).makeCard()
+        #expect(settingsCard.presentation.subtitle == "Haas-ja-v1.0 → v1.5")
+        #expect(settingsCard.chrome.overlay == .update(enabled: true, reason: nil))
+        #expect(settingsCard.chrome.footer == .sizeAndStatus(
+            size: ASRModelChoice.haas.approximateSize, downloaded: true
+        ))
+        let deleteCard = SettingsModelRow(choice: .haas, model: model, deleteMode: true).makeCard()
+        #expect(deleteCard.chrome.overlay == .delete)
+        let onboardingCard = OnboardingModelRow(choice: .haas, model: model).makeCard()
+        #expect(onboardingCard.presentation.subtitle == "Haas-ja-v1.0")
+        #expect(onboardingCard.chrome.overlay == ModelChoiceCard.Overlay.none)
+        #expect(onboardingCard.chrome.footer == .sizeOnly(size: ASRModelChoice.haas.approximateSize))
+        #expect(model.modelCardPresentation(for: .haas, surface: .onboarding).transfer
+            == .idle(action: ModelCardAction.none))
+    }
+
+    @Test("onboarding picked card downloads while unpicked cards stay inert")
+    func onboardingPickedOnly() async {
+        let model = makeIdleModel(suite: "ModelChoiceCardTests.onboarding")
+        await model.initialModelCheck?.value
+        #expect(model.onboardingSelectModel(.lite))
+        let picked = OnboardingModelRow(choice: .lite, model: model).makeCard()
+        #expect(picked.chrome.overlay == .download)
+        #expect(picked.chrome.footer == .sizeOnly(size: ASRModelChoice.lite.approximateSize))
+        let unpicked = OnboardingModelRow(choice: .full, model: model).makeCard()
+        #expect(unpicked.chrome.overlay == ModelChoiceCard.Overlay.none)
+    }
+
+    @Test("updating Haas is refused for selection while other choices remain selectable")
+    func updatingChoiceSelection() async {
+        let model = makeIdleModel(suite: "ModelChoiceCardTests.updating")
+        await model.initialModelCheck?.value
+        _ = model.modelTransfers.begin(.update, for: .haas)
+        #expect(!model.isModelSelectable(.haas, surface: .settings))
+        #expect(model.modelSelectionDisabledReason(.haas, surface: .settings)
+            == "Updating Balanced model…")
+        #expect(!model.isModelSelectable(.haas, surface: .onboarding))
+        #expect(!model.onboardingSelectModel(.haas))
+        #expect(model.isModelSelectable(.lite, surface: .onboarding))
+        #expect(!model.isModelSelectable(.lite, surface: .settings))
+        #expect(model.modelCardPresentation(for: .haas, surface: .settings).transfer == .preparing)
     }
 }
