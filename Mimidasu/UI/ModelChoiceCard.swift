@@ -75,7 +75,7 @@ struct ModelChoiceCard: View {
         case download
         /// The circular update glyph, dimmed and inert when disabled.
         case update(enabled: Bool, reason: String?)
-        /// The Cancel pill.
+        /// The circular cancel glyph.
         case cancel
         /// The Retry pill, dimmed and inert when disabled.
         case retry(enabled: Bool, reason: String?)
@@ -253,7 +253,7 @@ struct ModelChoiceCard: View {
         onUpdate()
     }
 
-    /// The Cancel pill's action; inert unless the overlay offers it.
+    /// The cancel control's action; inert unless the overlay offers it.
     func cancel() {
         guard overlayPlan == .cancel else { return }
         onCancel()
@@ -528,7 +528,17 @@ private extension ModelChoiceCard {
                 update()
             }
         case .cancel:
-            ModelCardPill(label: "Cancel", isEnabled: true, help: "") {
+            circleOverlayButton(
+                style: CircleOverlayButtonStyle(
+                    icon: "xmark",
+                    iconSize: 12,
+                    tint: Palette.secondaryText,
+                    hoverTint: Palette.statusRed,
+                    hoverOpacity: 0.16,
+                    help: "Cancel transfer",
+                    accessibilityLabel: "Cancel transfer"
+                )
+            ) {
                 cancel()
             }
         case let .retry(enabled, reason):
@@ -559,7 +569,7 @@ private extension ModelChoiceCard {
     }
 
     /// Appearance and wording of one circular overlay affordance. The
-    /// download, update, and delete controls differ only in these facts.
+    /// download, update, delete, and cancel controls differ only in these facts.
     struct CircleOverlayButtonStyle {
         let icon: String
         let iconSize: CGFloat
@@ -606,7 +616,7 @@ private extension ModelChoiceCard {
     }
 }
 
-/// Capsule pill used for the card's Cancel and Retry controls. The disabled
+/// Capsule pill used for the card's Retry control. The disabled
 /// variant dims its label and fill, drops the hover wash and link cursor, and
 /// still carries the reason tooltip.
 private struct ModelCardPill: View {
