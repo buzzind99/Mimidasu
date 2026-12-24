@@ -202,7 +202,7 @@ struct ASREngineFactoryTests {
         let url = uniqueModelURL()
         let library = FakeCrispASRLibrary()
         let builds = Mutex(0)
-        let owner = ResidentASREngine { modelURL, _ in
+        let owner = makeIsolatedResident { modelURL, _ in
             _ = builds.withLock { count in count += 1 }
             do {
                 let engine = try CrispASREngine(
@@ -249,7 +249,7 @@ struct ASREngineFactoryTests {
         try engine.prepare()
         let builds = Mutex(0)
         let fallbackURL = uniqueModelURL()
-        let owner = ResidentASREngine { url, _ in
+        let owner = makeIsolatedResident { url, _ in
             let count = builds.withLock { current -> Int in
                 current += 1
                 return current
@@ -292,8 +292,9 @@ struct ASREngineFactoryTests {
         // Swapped in by the stale-model path and closed cleanly by the quit
         // below — the shutdown decision must hinge on the poison latch, not
         // on this engine's own close.
-        let freshEngine = try CrispASREngine(modelPath: freshURL, library: FakeCrispASRLibrary())
-        let owner = ResidentASREngine { modelURL, _ in
+        let freshLibrary = FakeCrispASRLibrary()
+        let freshEngine = try CrispASREngine(modelPath: freshURL, library: freshLibrary)
+        let owner = makeIsolatedResident { modelURL, _ in
             if modelURL == staleURL { return ASREngineBuild(engine: staleEngine) }
             return ASREngineBuild(engine: freshEngine)
         }
@@ -312,15 +313,22 @@ struct ASREngineFactoryTests {
         }
 
         // A different model path closes the stale engine, whose decode is
-        // still held — the close leaks and poisons the runtime — and caches
-        // the fresh engine in its place.
+        // still held — the close leaks and poisons the runtime, so the
+        // replacement build is refused by the quarantine.
         let freshBorrow = await owner.borrowForSession(modelURL: freshURL)
-        #expect(freshBorrow.build.engine != nil, "the fresh engine replaces the stale one despite the leaked close")
+        #expect(freshBorrow.build.engine == nil, "the leaked close refuses the replacement build")
+        #expect(freshBorrow.build.failure == .createFailed(ASRRuntimeQuarantine.restartMessage))
+        #expect(freshBorrow.lease == nil)
         #expect(leakingLibrary.closeSessionCount == 0, "the stale session was leaked, not freed")
-        owner.releaseSessionLease(freshBorrow.lease)
 
+        // A fresh engine that was resident before the runtime was poisoned
+        // still closes cleanly, but the poisoned runtime must not be shut down.
+        try freshEngine.prepare()
+        owner.cachedEngine = freshEngine
+        owner.cachedPath = freshURL.path
         var shutdownCalls = 0
         await owner.retireWarmEngine { shutdownCalls += 1 }
+        #expect(freshLibrary.closeSessionCount == 1, "the fresh engine closed cleanly")
         #expect(
             shutdownCalls == 0,
             "the fresh engine closed cleanly, but the poisoned runtime must not be shut down"

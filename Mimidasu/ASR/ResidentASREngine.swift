@@ -31,6 +31,8 @@ final class ResidentASREngine {
     /// The pure builder seam: returns the engine for one attempt (or the
     /// failure / fallback decision). The owner caches its non-mock results.
     let makeEngine: @Sendable (URL?, Bool) -> ASREngineBuild
+    /// The process-wide runtime quarantine shared with the rest of the app.
+    let quarantine: ASRRuntimeQuarantine
 
     /// The cached non-mock engine and the model path it was built for.
     var cachedEngine: (any ASREngine)?
@@ -51,6 +53,18 @@ final class ResidentASREngine {
     /// Latched when a close had to leak its session; the runtime's
     /// cached-model free must never run again in this process.
     var runtimePoisoned = false
+    /// True when this owner poisoned the runtime or the process-wide
+    /// quarantine is latched.
+    var runtimeQuarantined: Bool {
+        runtimePoisoned || quarantine.isQuarantined
+    }
+
+    /// The model path whose warm engine is frozen for an update in flight;
+    /// warm-up and generic eviction may not drop or rebuild it while held.
+    var updateHoldTargetPath: String?
+    /// The non-target path whose warm-up was skipped because it would have
+    /// evicted the held update target.
+    var deferredWarmUpPath: String?
 
     var sessionLease: Lease?
     var importLease: Lease?
@@ -58,9 +72,11 @@ final class ResidentASREngine {
     init(
         makeEngine: @escaping @Sendable (URL?, Bool) -> ASREngineBuild = { modelURL, allowMock in
             ASREngineFactory.makeEngine(modelURL: modelURL, allowMock: allowMock)
-        }
+        },
+        quarantine: ASRRuntimeQuarantine = .shared
     ) {
         self.makeEngine = makeEngine
+        self.quarantine = quarantine
     }
 
     // MARK: - Lease state
@@ -88,8 +104,10 @@ final class ResidentASREngine {
     }
 
     /// A session start is refused while a checkout owns the engine, or
-    /// while a file import still holds the engine under its lease.
+    /// while a file import still holds the engine under its lease. A
+    /// quarantined runtime refuses every start with the restart message.
     func checkBeginAllowed() throws {
+        try checkRuntimeQuarantined()
         if checkoutInProgress {
             throw ASREngineError.createFailed(
                 "Session start refused while an engine checkout is in progress"
@@ -104,8 +122,10 @@ final class ResidentASREngine {
 
     /// A checkout is refused while a session start is in flight, a live
     /// session holds the engine, an import run holds its lease, or another
-    /// checkout is in progress.
+    /// checkout is in progress. A quarantined runtime refuses every checkout
+    /// with the restart message.
     func checkCheckoutAllowed() throws {
+        try checkRuntimeQuarantined()
         if beginInProgress {
             throw ASREngineError.createFailed(
                 "Engine checkout refused while a session start is in progress"
@@ -126,6 +146,19 @@ final class ResidentASREngine {
                 "Engine checkout refused while another checkout is in progress"
             )
         }
+    }
+
+    /// Refuses ASR work once this owner or the process-wide runtime is
+    /// quarantined.
+    func checkRuntimeQuarantined() throws {
+        if runtimeQuarantined {
+            throw ASREngineError.createFailed(ASRRuntimeQuarantine.restartMessage)
+        }
+    }
+
+    /// The build a quarantined owner hands back: no engine, restart copy.
+    func quarantinedBuild() -> ASREngineBuild {
+        ASREngineBuild(failure: .createFailed(ASRRuntimeQuarantine.restartMessage))
     }
 
     // MARK: - Session lease transitions
@@ -164,31 +197,60 @@ final class ResidentASREngine {
 
     // MARK: - Cache eviction
 
-    /// Drops the cached engine only when no borrower holds a lease, closing
-    /// it when it is a concrete native engine; a leaked close poisons the
-    /// runtime for the rest of the process. Other engine types are simply
-    /// dropped. The cache entry is removed on the main actor before the
-    /// close runs off it, so a close that drains in-flight work never blocks
-    /// the main actor. Returns false when a lease refused the eviction.
+    /// Drops the cached engine only when no borrower holds a lease and no
+    /// update hold freezes its path, closing it when it is a concrete native
+    /// engine; a leaked close poisons the runtime and latches the
+    /// process-wide quarantine. Other engine types are simply dropped. The
+    /// cache entry is removed on the main actor before the close runs off
+    /// it, so a close that drains in-flight work never blocks the main
+    /// actor. Readiness is normalized so a missing or dropped engine never
+    /// leaves a stale warmed path. Returns false when a lease or an update
+    /// hold refused the eviction.
     @discardableResult
     func evictCachedEngine() async -> Bool {
         guard !hasActiveLease else { return false }
-        guard let engine = cachedEngine else { return true }
+        guard let engine = cachedEngine else {
+            normalizeWarmedState()
+            return true
+        }
+        if let holdPath = updateHoldTargetPath, cachedPath == holdPath {
+            return false
+        }
+        let droppedPath = cachedPath
         cachedEngine = nil
         cachedPath = nil
+        if let droppedPath, warmedModelPath == droppedPath {
+            warmedModelPath = nil
+        }
+        normalizeWarmedState()
         await closeEngine(engine)
+        normalizeWarmedState()
         return true
     }
 
-    /// Closes a concrete native engine off the main actor and latches the
-    /// runtime poison flag when its drain leaked the session.
-    func closeEngine(_ engine: any ASREngine) async {
-        guard let crisp = engine as? CrispASREngine else { return }
+    /// Closes a concrete native engine off the main actor. Returns false and
+    /// latches both this owner's poison flag and the process-wide quarantine
+    /// when the drain leaked the session; other engine types close
+    /// vacuously clean.
+    @discardableResult
+    func closeEngine(_ engine: any ASREngine) async -> Bool {
+        guard let crisp = engine as? CrispASREngine else { return true }
         let drained = await Task.detached(priority: .userInitiated) {
             crisp.close()
         }.value
         if !drained {
             runtimePoisoned = true
+            quarantine.latch()
+            return false
+        }
+        return true
+    }
+
+    /// Enforces the cache/readiness invariant: nothing is warmed unless the
+    /// cached engine sits at that exact path.
+    func normalizeWarmedState() {
+        if cachedEngine == nil || cachedPath != warmedModelPath {
+            warmedModelPath = nil
         }
     }
 }

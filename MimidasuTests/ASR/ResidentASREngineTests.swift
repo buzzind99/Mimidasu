@@ -19,7 +19,7 @@ struct ResidentASREngineTests {
         let log = CallLog()
         let engine = ScriptedASREngine(log: log, isMock: false)
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             log.record("factory")
             return ASREngineBuild(engine: engine)
@@ -57,7 +57,7 @@ struct ResidentASREngineTests {
         let log = CallLog()
         let release = DispatchSemaphore(value: 0)
         let engine = ScriptedASREngine(log: log, isMock: false)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             log.record("factory")
             release.wait()
             return ASREngineBuild(engine: engine)
@@ -86,7 +86,7 @@ struct ResidentASREngineTests {
             log: log, prepareError: .createFailed("no session"), isMock: false
         )
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             log.record("factory")
             return ASREngineBuild(engine: bad)
@@ -116,7 +116,7 @@ struct ResidentASREngineTests {
         )
         let good = ScriptedASREngine(log: log, isMock: false)
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             let call = calls.withLock { count -> Int in
                 count += 1
                 return count
@@ -152,7 +152,7 @@ struct ResidentASREngineTests {
         let modelURL = try tmp.write(Data("gguf".utf8), named: "model.gguf")
         let library = FakeCrispASRLibrary()
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             do {
                 let engine = try CrispASREngine(modelPath: modelURL, library: library)
@@ -188,7 +188,7 @@ struct ResidentASREngineTests {
         let release = DispatchSemaphore(value: 0)
         let log = CallLog()
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             log.record("factory")
             release.wait()
@@ -230,7 +230,7 @@ struct ResidentASREngineTests {
         let modelURL = try tmp.write(Data("gguf".utf8), named: "model.gguf")
         let library = FakeCrispASRLibrary()
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             do {
                 let engine = try CrispASREngine(modelPath: modelURL, library: library)
@@ -284,7 +284,7 @@ struct ResidentASREngineTests {
         staleEngine.closeDrainTimeout = 0.05
         let freshLibrary = FakeCrispASRLibrary()
         let freshEngine = try CrispASREngine(modelPath: freshURL, library: freshLibrary)
-        let owner = ResidentASREngine { url, _ in
+        let owner = makeIsolatedResident { url, _ in
             if url == staleURL { return ASREngineBuild(engine: staleEngine) }
             return ASREngineBuild(engine: freshEngine)
         }
@@ -303,10 +303,11 @@ struct ResidentASREngineTests {
         }
 
         let freshBorrow = await owner.borrowForSession(modelURL: freshURL)
-        #expect(freshBorrow.build.engine === freshEngine)
+        #expect(freshBorrow.build.engine == nil, "the leaked close quarantines before a replacement builds")
+        #expect(freshBorrow.build.failure == .createFailed(ASRRuntimeQuarantine.restartMessage))
+        #expect(freshBorrow.lease == nil)
         #expect(leakingLibrary.closeSessionCount == 0, "the stale session leaked on eviction")
-        #expect(owner.runtimePoisoned)
-        owner.releaseSessionLease(freshBorrow.lease)
+        #expect(owner.runtimePoisoned && owner.quarantine.isQuarantined && owner.runtimeQuarantined)
 
         var shutdownCalls = 0
         await owner.retireWarmEngine { shutdownCalls += 1 }
@@ -322,7 +323,7 @@ struct ResidentASREngineTests {
         let modelURL = try tmp.write(Data("gguf".utf8), named: "model.gguf")
         let library = FakeCrispASRLibrary()
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             do {
                 let engine = try CrispASREngine(modelPath: modelURL, library: library)
@@ -417,10 +418,17 @@ final class ResidentCrispCallCounter: Sendable {
 }
 
 @MainActor
+func makeIsolatedResident(
+    _ makeEngine: @escaping @Sendable (URL?, Bool) -> ASREngineBuild
+) -> ResidentASREngine {
+    ResidentASREngine(makeEngine: makeEngine, quarantine: ASRRuntimeQuarantine())
+}
+
+@MainActor
 func makeResidentCrispOwner(
     modelFileURL: URL, library: FakeCrispASRLibrary, calls: ResidentCrispCallCounter
 ) -> ResidentASREngine {
-    ResidentASREngine { _, _ in
+    makeIsolatedResident { _, _ in
         _ = calls.bump()
         do {
             let engine = try CrispASREngine(modelPath: modelFileURL, library: library)
