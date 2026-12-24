@@ -225,7 +225,7 @@ enum FileImportJobFixtures {
         checkoutFn: (@Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine)? = nil,
         makeDecoderFn: (@Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding)? = nil,
         probeFn: (@Sendable (URL, Bool) async -> FileProbeOutcome)? = nil,
-        resolveModelFn: (@Sendable (ASRModelChoice) -> URL?)? = nil,
+        resolveModelFn: (@MainActor @Sendable (ASRModelChoice) -> ResolvedASRModel?)? = nil,
         statFn: (@Sendable (URL) -> FileImportFileStat?)? = nil,
         deleteFn: (@MainActor (Int64) -> Bool)? = nil,
         archive: ArchiveStore? = nil,
@@ -240,7 +240,9 @@ enum FileImportJobFixtures {
             checkoutFn: checkoutFn ?? { _, _ in
                 CheckedOutImportEngine(engine: asr, release: {})
             },
-            resolveModel: resolveModelFn ?? { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
+            resolveModel: resolveModelFn ?? { choice in
+                resolvedModel(choice, url: URL(fileURLWithPath: "/tmp/model.gguf"))
+            },
             store: store,
             appendFn: appendFn ?? { sentences, sessionID, metadata in
                 store.appendBatch(sentences: sentences, sessionID: sessionID, metadata: metadata)
@@ -304,6 +306,7 @@ enum FileImportJobFixtures {
             probe: result,
             route: .audioFile,
             modelURL: URL(fileURLWithPath: "/tmp/model.gguf"),
+            modelID: picks.modelChoice.currentArtifact.modelID,
             stat: stat,
             pressedAt: pressedAt
         )
@@ -443,7 +446,9 @@ enum AppModelFileImportLockFixtures {
                 model: model, asr: asr, cancelledLog: checkoutCancelled,
                 gate: checkoutGate, claimAtCheckout: claimAtCheckout
             ),
-            resolveModel: { _ in URL(fileURLWithPath: "/tmp/model.gguf") },
+            resolveModel: { choice in
+                resolvedModel(choice, url: URL(fileURLWithPath: "/tmp/model.gguf"))
+            },
             store: store,
             appendFn: { sentences, sessionID, metadata in
                 store.appendBatch(sentences: sentences, sessionID: sessionID, metadata: metadata)

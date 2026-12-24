@@ -132,6 +132,16 @@ enum FileImportCopy {
         body: "End the current session before importing a file."
     )
 
+    static let entryModelUpdating: Notice = (
+        title: "Model update in progress",
+        body: "Wait for the Balanced model update to finish before importing a file."
+    )
+
+    static let entryRuntimeQuarantined: Notice = (
+        title: "Restart Mimidasu",
+        body: "Restart Mimidasu to use speech models again."
+    )
+
     static let manualKickLocked: Notice = (
         title: "Translation unavailable during import",
         body: "Mimidasu is transcribing an imported file. Translation will "

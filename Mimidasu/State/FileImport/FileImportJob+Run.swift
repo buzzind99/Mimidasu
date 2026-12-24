@@ -579,7 +579,7 @@ extension FileImportJob {
             startedAt: prepared.pressedAt,
             sourceLang: TargetLanguage.japaneseCode,
             targetLang: prepared.storedTarget,
-            model: prepared.picks.modelChoice.modelID,
+            model: prepared.modelID,
             chunkMS: 160,
             name: url.lastPathComponent,
             sourceKind: .file,

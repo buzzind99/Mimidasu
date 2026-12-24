@@ -79,6 +79,14 @@ extension AppModel {
         guard translationSession.providerAwaitingDisclosure == nil, !importLockActive else {
             return false
         }
+        guard !hasActiveModelUpdate else {
+            postEntryRefusal(FileImportCopy.entryModelUpdating)
+            return false
+        }
+        guard !isRuntimeQuarantined else {
+            postEntryRefusal(FileImportCopy.entryRuntimeQuarantined)
+            return false
+        }
         guard !SessionPhaseMachine.isLiveOrStopping(phase) else {
             postEntryRefusal(FileImportCopy.entryLiveSession)
             return false
@@ -168,7 +176,7 @@ extension AppModel {
             providerOptions: plan.options,
             resolvedModelURL: resolvedModelURL(for: staging.picks.modelChoice)
         )
-        guard stagedImport.acceptsPress else {
+        guard stagedImport.acceptsPress, !hasActiveModelUpdate, !isRuntimeQuarantined else {
             return FileImportTranscribeReadiness(
                 canPress: false,
                 providerUnavailableNote: base.providerUnavailableNote
@@ -181,7 +189,7 @@ extension AppModel {
     /// its side-effect-free preflight (fresh stat, re-probe, model resolve),
     /// then either gates on the phase-2 confirmation or proceeds into the run.
     func pressTranscribe() async {
-        guard let attempt = stagedImport.claimPress(
+        guard !hasActiveModelUpdate, !isRuntimeQuarantined, let attempt = stagedImport.claimPress(
             settingsTarget: translationSettings.targetLanguage.code,
             archiveDegraded: archive.isDegraded
         ) else { return }
@@ -194,6 +202,10 @@ extension AppModel {
             break
         case let .ready(prepared):
             guard stagedImport.isCurrentPress(attempt) else { return }
+            if let notice = importModelGateNotice {
+                stagedImport.abortPress(notice: notice)
+                return
+            }
             if archiveTranslationJob.isBusy {
                 stagedImport.awaitConfirmation(
                     attempt: attempt, prepared: prepared, seams: seams
@@ -210,6 +222,10 @@ extension AppModel {
     private func proceedImport(
         _ prepared: PreparedPress, seams: FileImportJobSeams, attempt: Int
     ) {
+        if let notice = importModelGateNotice {
+            stagedImport.abortPress(notice: notice)
+            return
+        }
         tapLookup.clear()
         hideOverlays()
         toasts.dismiss(key: ToastKey.sessionFailed)
@@ -228,6 +244,10 @@ extension AppModel {
     /// is the running bulk job cancelled and the press proceeded.
     func confirmImportPhase2Cancellation() async {
         guard let pending = stagedImport.takeConfirmation() else { return }
+        if let notice = importModelGateNotice {
+            stagedImport.abortPress(notice: notice)
+            return
+        }
         let current = pending.seams.statFn(pending.url)
         guard current == pending.prepared.stat else {
             stagedImport.refuseConfirmation(
@@ -237,6 +257,14 @@ extension AppModel {
         }
         cancelArchiveTranslation()
         proceedImport(pending.prepared, seams: pending.seams, attempt: pending.attempt)
+    }
+
+    /// Why a model-level gate refuses an import press right now, or nil when
+    /// neither an update in flight nor a quarantined runtime blocks it.
+    private var importModelGateNotice: FileImportCopy.Notice? {
+        if isRuntimeQuarantined { return FileImportCopy.entryRuntimeQuarantined }
+        if hasActiveModelUpdate { return FileImportCopy.entryModelUpdating }
+        return nil
     }
 
     /// The confirmation's decline answer: the press snapshot is discarded
@@ -278,7 +306,9 @@ extension AppModel {
             await refreshModelAvailability()
         }
         guard !importLockActive,
-              !SessionPhaseMachine.isLiveOrStopping(phase)
+              !SessionPhaseMachine.isLiveOrStopping(phase),
+              !hasActiveModelUpdate,
+              !isRuntimeQuarantined
         else { return }
         sessionController.scheduleWarmUpIfNeeded(modelURL: modelURL)
     }
@@ -305,7 +335,9 @@ extension AppModel {
                     }
                 }
             },
-            resolveModel: modelResolve,
+            resolveModel: { [weak self] choice in
+                self?.resolvedModel(for: choice)
+            },
             store: archive,
             appendFn: { sentences, sessionID, metadata in
                 archive.appendBatch(

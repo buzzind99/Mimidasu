@@ -59,7 +59,9 @@ extension StagedImportPressTests {
             url: AppModelFileImportLockFixtures.tempFileURL(),
             suite: "test.StagedImportPress.\(suite)"
         )
-        model.modelAvailability = [.haas: URL(fileURLWithPath: "/tmp/model.gguf")]
+        model.modelAvailability = [
+            .haas: resolvedModel(.haas, url: URL(fileURLWithPath: "/tmp/model.gguf"))
+        ]
         return model
     }
 }

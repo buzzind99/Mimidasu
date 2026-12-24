@@ -480,11 +480,19 @@ struct AppModelFileImportSeamEdgeTests {
             model.translationSession.tierAvailability.probe.targetCode == "en"
         })
         let absent = ASRModelChoice.allCases.first { choice in
-            !FileManager.default.fileExists(atPath: ModelLocator.downloadedURL(for: choice).path)
+            !FileManager.default.fileExists(
+                atPath: ModelLocator.downloadedURL(for: choice.currentArtifact).path
+            )
         }
         if let absent {
             do {
-                try model.modelRemove(absent)
+                let resolved = ResolvedASRModel(
+                    choice: absent,
+                    artifact: absent.currentArtifact,
+                    url: ModelLocator.downloadedURL(for: absent.currentArtifact),
+                    source: .downloaded
+                )
+                try model.modelRemove(resolved)
                 Issue.record("removing an absent model file should throw")
             } catch {
                 // Expected: the default removal target is not on disk.

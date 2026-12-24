@@ -65,9 +65,9 @@ struct AppModelFileImportCoverageTests {
         )
         model.asrModelSettings.select(.lite)
 
-        model.modelAvailability = [.haas: url]
+        model.modelAvailability = [.haas: resolvedModel(.haas, url: url)]
         #expect(model.seededImportPicks().modelChoice == .haas)
-        model.modelAvailability = [.full: url]
+        model.modelAvailability = [.full: resolvedModel(.full, url: url)]
         #expect(model.seededImportPicks().modelChoice == .full)
         model.modelAvailability = [:]
         #expect(model.seededImportPicks().modelChoice == .lite, "nothing on disk keeps the selection")

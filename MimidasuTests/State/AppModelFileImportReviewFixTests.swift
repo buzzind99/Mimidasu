@@ -186,9 +186,8 @@ struct AppModelFileImportReviewFixTests {
         await adopt.value
 
         #expect(model.asrModelSettings.selected == .haas, "nothing selected under lock")
-        #expect(model.modelAvailability[.lite]
-            == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
-            "availability published under lock")
+        #expect(model.modelAvailability[.lite]?.url == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
+                "availability published under lock")
         #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
 
         model.importStaging = nil
@@ -217,7 +216,7 @@ struct AppModelFileImportReviewFixTests {
         model.phase = .idle
 
         let sentinel = AppModelFileImportLockFixtures.tempFileURL()
-        model.modelAvailability = [.lite: sentinel]
+        model.modelAvailability = [.lite: resolvedModel(.lite, url: sentinel)]
         model.modelURL = sentinel
         let url = AppModelFileImportLockFixtures.tempFileURL()
         model.importStaging = AppModelFileImportLockFixtures.readyStaging(url: url)
@@ -227,7 +226,7 @@ struct AppModelFileImportReviewFixTests {
         // publishes, but the tail re-defers behind the lock.
         await model.drainDeferredModelRefresh()
 
-        #expect(model.modelAvailability == [
+        #expect(model.modelAvailability.mapValues(\.url) == [
             .lite: directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
             .haas: directoryURL.appendingPathComponent("\(ASRModelChoice.haas.rawValue).gguf"),
             .full: directoryURL.appendingPathComponent("\(ASRModelChoice.full.rawValue).gguf")
@@ -319,9 +318,8 @@ struct AppModelFileImportReviewFixTests {
         #expect(!model.pendingModelRefresh)
         #expect(model.asrModelSettings.selected == .haas)
         #expect(model.phase == .starting)
-        #expect(model.modelAvailability[.lite]
-            == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
-            "availability published")
+        #expect(model.modelAvailability[.lite]?.url == directoryURL.appendingPathComponent("\(ASRModelChoice.lite.rawValue).gguf"),
+                "availability published")
 
         // The live phase ends: teardown-complete spawns the deferred drain,
         // whose fresh pass runs the deferred tail — observable here as the

@@ -281,6 +281,12 @@ struct AppModelFileImportRunCoverageTests {
         let url = AppModelFileImportLockFixtures.tempFileURL()
         let model = makeIdleModel(
             suite: suite,
+            makeSessionController: { live, latency, _, translationQueue in
+                SessionController(
+                    live: live, latency: latency, translationQueue: translationQueue,
+                    quarantine: ASRRuntimeQuarantine()
+                )
+            },
             archive: isolatedArchive(),
             initialModelResolve: { _ in nil },
             retireWarmEngine: { retired.mutate { current in current.append(true) } }

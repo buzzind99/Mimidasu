@@ -93,7 +93,7 @@ extension StagedImport {
             restoreAfterProbeFailure(attempt: attempt, failure: failure)
             return .refused
         case let .ready(result, route):
-            guard let modelURL = seams.resolveModel(current.picks.modelChoice) else {
+            guard let resolved = seams.resolveModel(current.picks.modelChoice) else {
                 restoreAfterRefusal(attempt: attempt, notice: FileImportCopy.modelLoadFailed)
                 return .refused
             }
@@ -107,7 +107,8 @@ extension StagedImport {
                 picks: current.picks,
                 storedTarget: current.picks.translateAfter
                     ? current.picks.targetLang : current.settingsTarget,
-                probe: result, route: route, modelURL: modelURL,
+                probe: result, route: route, modelURL: resolved.url,
+                modelID: resolved.artifact.modelID,
                 stat: stat, pressedAt: pressedAt
             ))
         }
@@ -210,6 +211,26 @@ extension StagedImport {
         guard var updated = state else { return }
         updated.control = .staging
         updated.progress = nil
+        state = updated
+    }
+
+    /// Aborts a press that a model-level gate refused after it was claimed
+    /// (update started or runtime quarantined during preflight or the
+    /// confirmation dwell): the panel returns to staged with the refusal
+    /// notice, and the press identity and pending confirmation are dropped.
+    func abortPress(notice: FileImportCopy.Notice) {
+        guard let current = state,
+              current.control == .preflight || current.control == .awaitingConfirmation
+        else { return }
+        press = nil
+        pendingConfirmation = nil
+        var updated = current
+        updated.control = .staging
+        updated.progress = nil
+        updated.failureReason = nil
+        updated.swapRejection = nil
+        updated.noticeTitle = notice.title
+        updated.noticeBody = notice.body
         state = updated
     }
 

@@ -82,6 +82,7 @@ struct PreparedPress: Equatable, Sendable {
     var probe: FileProbeResult
     var route: FileRoute
     var modelURL: URL
+    var modelID: String
     var stat: FileImportFileStat
     var pressedAt: Date
 }

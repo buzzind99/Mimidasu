@@ -77,7 +77,7 @@ struct FileImportJobSeams: Sendable {
     var probeFn: @Sendable (URL, Bool) async -> FileProbeOutcome
     var makeDecoder: @Sendable (FileProbeResult, FileRoute, URL) async throws -> any FileImportDecoding
     var checkoutFn: @Sendable (URL, @escaping @Sendable () -> Bool) async throws -> CheckedOutImportEngine
-    var resolveModel: @Sendable (ASRModelChoice) -> URL?
+    var resolveModel: @MainActor @Sendable (ASRModelChoice) -> ResolvedASRModel?
     var store: ArchiveStore
     /// The writer's durable batch landing, mirroring the store's batch
     /// append shape: every sentence of one piece lands or the call fails.

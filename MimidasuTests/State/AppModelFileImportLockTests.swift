@@ -26,7 +26,7 @@ struct AppModelFileImportLockTests {
         #expect(model.phase == .idle)
         #expect(model.sessionStartedAt == nil)
 
-        model.modelAvailability = [.lite: url]
+        model.modelAvailability = [.lite: resolvedModel(.lite, url: url)]
         let selectedBefore = model.asrModelSettings.selected
         model.selectModel(.lite)
         #expect(model.asrModelSettings.selected == selectedBefore)
@@ -52,11 +52,9 @@ struct AppModelFileImportLockTests {
                 return FileManager.default.fileExists(atPath: url.path) ? url : nil
             },
             modelFilesDirectory: directory,
-            modelRemove: { choice in
-                removals.withLock { current in current.append(choice.rawValue) }
-                try FileManager.default.removeItem(
-                    at: directory.appendingPathComponent(choice.ggufFileName)
-                )
+            modelRemove: { resolved in
+                removals.withLock { current in current.append(resolved.choice.rawValue) }
+                try FileManager.default.removeItem(at: resolved.url)
             }
         )
         await model.initialModelCheck?.value
@@ -84,7 +82,7 @@ struct AppModelFileImportLockTests {
         await model.initialModelCheck?.value
         model.phase = .idle
         let sentinel = AppModelFileImportLockFixtures.tempFileURL()
-        model.modelAvailability = [.lite: sentinel]
+        model.modelAvailability = [.lite: resolvedModel(.lite, url: sentinel)]
         model.modelURL = sentinel
 
         model.stageImportedFile(url: url, securityScoped: false)
@@ -132,13 +130,10 @@ struct AppModelFileImportLockTests {
         await model.adoptDownloadedModel(.lite)
 
         #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
-        #expect(model.modelAvailability[.lite]
-            == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
-            "availability publishes under lock")
-        #expect(model.modelAvailability[.haas]
-            == directory.appendingPathComponent(ASRModelChoice.haas.ggufFileName))
-        #expect(model.modelAvailability[.full]
-            == directory.appendingPathComponent(ASRModelChoice.full.ggufFileName))
+        #expect(model.modelAvailability[.lite]?.url == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+                "availability publishes under lock")
+        #expect(model.modelAvailability[.haas]?.url == directory.appendingPathComponent(ASRModelChoice.haas.ggufFileName))
+        #expect(model.modelAvailability[.full]?.url == directory.appendingPathComponent(ASRModelChoice.full.ggufFileName))
         #expect(model.resolvedModelURL(for: .lite) != nil)
         #expect(model.importStaging?.picks.modelChoice == .haas)
 
@@ -150,9 +145,8 @@ struct AppModelFileImportLockTests {
         }, "X-cancel spawns the drain unprompted")
         #expect(model.asrModelSettings.selected == .haas,
                 "the release does not select either — the adopt intent was dropped")
-        #expect(model.modelAvailability[.lite]
-            == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
-            "availability stays published after the drain")
+        #expect(model.modelAvailability[.lite]?.url == directory.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+                "availability stays published after the drain")
     }
 
     @Test("X-cancel of a staged import drains the deferred refresh tail without selecting")
@@ -176,15 +170,14 @@ struct AppModelFileImportLockTests {
         #expect(await pollUntil(timeout: resultTimeout) { model.importStaging?.isProbing == false })
 
         let sentinel = AppModelFileImportLockFixtures.tempFileURL()
-        model.modelAvailability = [.lite: sentinel]
+        model.modelAvailability = [.lite: resolvedModel(.lite, url: sentinel)]
         await model.refreshModelAvailability()
         await model.adoptDownloadedModel(.lite)
 
         #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
         #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
-        #expect(model.modelAvailability[.lite]
-            == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
-            "availability already published under lock")
+        #expect(model.modelAvailability[.lite]?.url == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName),
+                "availability already published under lock")
 
         model.cancelStaging()
 
@@ -192,8 +185,7 @@ struct AppModelFileImportLockTests {
         #expect(await pollUntil(timeout: resultTimeout) {
             !model.pendingModelRefresh && !model.isCheckingModel
                 && model.asrModelSettings.selected == .haas
-                && model.modelAvailability[.lite]
-                == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName)
+                && model.modelAvailability[.lite]?.url == directoryURL.appendingPathComponent(ASRModelChoice.lite.ggufFileName)
                 && model.modelURL
                 == directoryURL.appendingPathComponent(ASRModelChoice.haas.ggufFileName)
         }, "the abandoned staging releases the lock into the drain")
@@ -367,7 +359,7 @@ struct AppModelFileImportLockTests {
         model.modelAvailability = [:]
         await model.adoptDownloadedModel(.lite)
         #expect(model.asrModelSettings.selected == .haas, "nothing selects under lock")
-        #expect(model.modelAvailability[.lite] == liteURL, "availability published under lock")
+        #expect(model.modelAvailability[.lite]?.url == liteURL, "availability published under lock")
         #expect(model.pendingModelRefresh, "the refresh tail deferred under lock")
         model.importStaging = nil
         defer { gate.open() }
@@ -392,6 +384,6 @@ struct AppModelFileImportLockTests {
         )
         #expect(model.phase == .failed(message), "the begin-failure drain leaves the failed phase alone")
         #expect(model.asrModelSettings.selected == .haas, "the begin-failure drain selects nothing")
-        #expect(model.modelAvailability[.lite] == liteURL, "published availability survives")
+        #expect(model.modelAvailability[.lite]?.url == liteURL, "published availability survives")
     }
 }
