@@ -19,7 +19,9 @@ extension AppModel {
         // would upsert live results into the opened archive's id, and closing
         // the archive would wipe the live transcript. The stop-confirmation's
         // confirm path closes the archive first.
-        guard pane.openArchive == nil, !isCheckingModel, !importLockActive else { return }
+        guard pane.openArchive == nil, !isCheckingModel, !importLockActive,
+              !hasActiveModelUpdate, !isRuntimeQuarantined
+        else { return }
         // A failed session restarts like an idle one (the sidebar offers
         // Start from `.failed`, and the failure card clears on the
         // next Start); every other active phase refuses. The quit-time latch
@@ -68,6 +70,17 @@ extension AppModel {
             // or quit that lands inside it supersedes this start exactly like
             // one that landed during the teardown wait.
             guard self.isCurrentStart(generation) else { return }
+            guard !self.hasActiveModelUpdate, !self.isRuntimeQuarantined else {
+                self.reportBeginFailure(
+                    ASREngineError.createFailed(
+                        self.isRuntimeQuarantined
+                            ? ASRRuntimeQuarantine.restartMessage
+                            : "Model update in progress"
+                    ),
+                    isDictionary: false
+                )
+                return
+            }
             do {
                 try await self.beginSession()
             } catch {
@@ -121,9 +134,11 @@ extension AppModel {
     }
 
     private func beginSession() async throws {
+        let selected = asrModelSettings.selected
+        let resolved = modelAvailability[selected]
         let started = try await sessionController.begin(
-            modelURL: modelURL,
-            modelID: asrModelSettings.selected.modelID,
+            modelURL: resolved?.url,
+            modelID: resolved?.artifact.modelID ?? selected.currentArtifact.modelID,
             targetLang: translationSettings.targetLanguage.code
         )
         // The session may have been cancelled (or its capture lost) while
@@ -429,232 +444,191 @@ extension AppModel {
     }
 }
 
-/// ASR model-selection surface of `AppModel`: availability refresh, switching
-/// the active choice, and adopting a freshly downloaded model.
+/// ASR model-selection surface of `AppModel`: typed availability refresh and
+/// the publication rules that gate selection, warm-up, and the update commit.
 extension AppModel {
 
     // MARK: - Availability
 
     /// Re-checks every model choice and moves `idle`↔`needsModel` by the
-    /// active choice's result. The resolve (existence + SHA-256 verify,
-    /// hashing up to ~1.2 GB) runs off-main and the result is hopped back
-    /// here; `isCheckingModel` gates Start while the check is in flight.
-    /// `resolve` overrides the stored resolver for tests; by default the
-    /// resolver injected at init drives the lookup. The active choice's URL
-    /// also lands in `modelURL` and every choice's result in
-    /// `modelAvailability` (Settings rows).
-    ///
-    /// Passes do not serialize: launch, Settings re-checks, a selection, and a
-    /// delete can overlap. Each pass carries the generation it started with
-    /// and only the newest one publishes, so a snapshot computed against an
-    /// older disk cannot replace a fresher map. The selection is read after
-    /// the wait, so a selection change that lands mid-pass is not published
-    /// under the old choice.
+    /// active choice's result. The typed resolve runs off-main (existence and
+    /// per-artifact SHA-256 verification, hashing up to ~1.2 GB) and the
+    /// result hops back here. A newer pass always owns publication; while an
+    /// update is at its commit point `.installing`, every non-commit pass is
+    /// deferred and coalesced so the commit's publication cannot be superseded.
+    /// Production callers share one in-flight pass; a request that arrives
+    /// while it runs is satisfied by a single trailing pass instead of
+    /// starting overlapping hash work.
+    func refreshModelAvailability() async {
+        if modelTransfers.isInstalling {
+            pendingModelRefresh = true
+            return
+        }
+        modelAvailabilityRefreshRequest &+= 1
+        await awaitAvailabilityPass(through: modelAvailabilityRefreshRequest)
+    }
+
+    /// Joins the single production availability pass in flight until a pass
+    /// started at or after `request` has completed. Only one trailing pass is
+    /// started for any number of requests that arrived during a pass.
+    private func awaitAvailabilityPass(through request: Int) async {
+        while modelAvailabilityRefreshCompleted < request {
+            if modelTransfers.isInstalling {
+                pendingModelRefresh = true
+                return
+            }
+            if let inFlight = modelAvailabilityRefreshTask {
+                await inFlight.value
+                continue
+            }
+            let startedFor = modelAvailabilityRefreshRequest
+            let pass = Task { @MainActor [weak self] in
+                guard let self else { return }
+                if modelTransfers.isInstalling {
+                    pendingModelRefresh = true
+                } else {
+                    await performModelAvailabilityRefresh(resolve: modelResolve)
+                }
+                modelAvailabilityRefreshCompleted = startedFor
+                modelAvailabilityRefreshTask = nil
+            }
+            modelAvailabilityRefreshTask = pass
+            await pass.value
+        }
+    }
+
+    /// Test seam: resolves URLs with the current target artifact of each
+    /// choice. URLs are treated as app-owned downloads for the typed map.
     func refreshModelAvailability(
-        resolve: (@Sendable (ASRModelChoice) -> URL?)? = nil
+        resolve: @escaping @Sendable (ASRModelChoice) -> URL?
     ) async {
-        let resolve = resolve ?? modelResolve
+        if modelTransfers.isInstalling {
+            pendingModelRefresh = true
+            return
+        }
+        let wrapped: @Sendable (ASRModelChoice) -> ResolvedASRModel? = { choice in
+            guard let url = resolve(choice) else { return nil }
+            return ResolvedASRModel(
+                choice: choice,
+                artifact: choice.currentArtifact,
+                url: url,
+                source: .downloaded
+            )
+        }
+        await performModelAvailabilityRefresh(resolve: wrapped)
+    }
+
+    /// Test seam: resolves typed model artifacts directly.
+    func refreshModelAvailability(
+        resolveResolved: @escaping @Sendable (ASRModelChoice) -> ResolvedASRModel?
+    ) async {
+        if modelTransfers.isInstalling {
+            pendingModelRefresh = true
+            return
+        }
+        await performModelAvailabilityRefresh(resolve: resolveResolved)
+    }
+
+    /// The single availability pass. The update commit invokes it directly to
+    /// bypass the installing deferral; every other caller goes through the
+    /// deferring overloads above.
+    func performModelAvailabilityRefresh(
+        resolve: @escaping @Sendable (ASRModelChoice) -> ResolvedASRModel?
+    ) async {
         modelAvailabilityGeneration &+= 1
         let generation = modelAvailabilityGeneration
         modelAvailabilityPassesInFlight += 1
         isCheckingModel = true
-        let resolved = await Task.detached(priority: .userInitiated) { () -> [ASRModelChoice: URL] in
-            // All choices resolve concurrently: each verify hashes up to
-            // ~1.2 GB, and parallel keeps the wall time at the slower one
-            // instead of the sum.
-            await withTaskGroup(of: (ASRModelChoice, URL?).self) { group in
+        let resolved = await resolveModelAvailability(resolve: resolve)
+        modelAvailabilityPassesInFlight -= 1
+        guard generation == modelAvailabilityGeneration else { return }
+        publishResolvedModels(resolved)
+    }
+
+    /// Resolves every choice off-main, retires legacy pins of verified
+    /// app-owned current artifacts, and cleans retired canonical legacy files
+    /// before the map is published.
+    private func resolveModelAvailability(
+        resolve: @escaping @Sendable (ASRModelChoice) -> ResolvedASRModel?
+    ) async -> [ASRModelChoice: ResolvedASRModel] {
+        let directory = modelFilesDirectory
+        let retirement = legacyRetirement
+        let verdicts = modelVerdictStore
+        return await Task.detached(priority: .userInitiated) {
+            () -> [ASRModelChoice: ResolvedASRModel] in
+            await withTaskGroup(of: (ASRModelChoice, ResolvedASRModel?).self) { group in
                 for choice in ASRModelChoice.allCases {
                     group.addTask { (choice, resolve(choice)) }
                 }
-                var availability: [ASRModelChoice: URL] = [:]
-                for await (choice, url) in group {
-                    availability[choice] = url
+                var raw: [ASRModelChoice: ResolvedASRModel] = [:]
+                for await (choice, model) in group {
+                    raw[choice] = model
                 }
-                return availability
+                for model in raw.values
+                    where model.source == .downloaded
+                    && model.artifact == model.choice.currentArtifact
+                    && !model.choice.legacyArtifacts.isEmpty
+                {
+                    retirement.retireLegacyArtifacts(of: model.choice)
+                }
+                for choice in ASRModelChoice.allCases where !choice.legacyArtifacts.isEmpty {
+                    let hasRetired = choice.legacyArtifacts.contains { legacy in
+                        retirement.isRetired(legacy, for: choice)
+                    }
+                    if hasRetired {
+                        ModelHousekeeping.removeRetiredLegacyArtifacts(
+                            of: choice, in: directory,
+                            retirement: retirement, verdicts: verdicts
+                        )
+                    }
+                }
+                return raw.filter { _, model in
+                    if model.choice.legacyArtifacts.contains(model.artifact) {
+                        return !retirement.isRetired(model.artifact, for: model.choice)
+                    }
+                    return true
+                }
             }
         }.value
-        modelAvailabilityPassesInFlight -= 1
-        isCheckingModel = modelAvailabilityPassesInFlight > 0
-        guard generation == modelAvailabilityGeneration else { return }
-        // A pass can resolve a file the delete has just unlinked. A tombstoned
-        // path is not a model any more; a re-downloaded file at the same path
-        // is real again, so existence decides.
-        let live = resolved.filter { _, url in
-            guard deletedModelURLs.contains(url) else { return true }
-            if FileManager.default.fileExists(atPath: url.path) {
-                deletedModelURLs.remove(url)
+    }
+
+    /// Publishes the newest pass: tombstones drop deleted paths, the checking
+    /// flag clears, the selected model's URL and phase follow the map, and
+    /// warm-up re-arms unless an update holds that model.
+    private func publishResolvedModels(_ resolved: [ASRModelChoice: ResolvedASRModel]) {
+        isCheckingModel = false
+        let live = resolved.filter { _, model in
+            guard deletedModelURLs.contains(model.url) else { return true }
+            if FileManager.default.fileExists(atPath: model.url.path) {
+                deletedModelURLs.remove(model.url)
                 return true
             }
             return false
         }
         modelAvailability = live
-        // Availability publishes even under the import lock — the Settings
-        // rows and the selection gates read it — but the rest of the tail
-        // defers atomically to the lock-release drain's fresh pass: the
-        // `modelURL` swap, the phase move, and the warm-up, which must not
-        // run during an import run (it could evict the checked-out engine
-        // the producer is using).
+        hasSettledModelAvailability = true
+        clearStickyFailedRecordsIfNeeded()
         guard !importLockActive else {
             pendingModelRefresh = true
             return
         }
+        applyPublishedSelection()
+    }
+
+    /// Applies the selection-dependent tail from the published availability
+    /// map: the active URL and phase follow the selected choice, and the
+    /// selected model re-warms unless it is updating or the runtime is
+    /// quarantined. Used after a pass publishes and when a selection changes
+    /// against an already-published snapshot, so selection needs no extra
+    /// resolve pass of its own.
+    func applyPublishedSelection() {
         let selected = asrModelSettings.selected
-        let url = live[selected]
-        modelURL = url
-        // The machine owns the idle↔needsModel move; the warm-up runs either
-        // way — it is not gated on the phase. It is only scheduled here,
-        // never awaited: publication (and every caller parked on this
-        // pass — adopt, delete) must not wait out the multi-second load.
-        // The retained task still lets a checkout join it.
-        reducePhase(.modelResolved(resolved: url != nil))
-        sessionController.scheduleWarmUpIfNeeded(modelURL: url)
-    }
-
-    // MARK: - Selection
-
-    /// Switches the active ASR model. Only a downloaded + verified model can
-    /// be selected (its resolve result must be cached), and a session that
-    /// exists must never be re-modelled mid-flight — the change applies at
-    /// the next session start, like the translation provider. A lost capture
-    /// and a stop in flight still own the session's engine, so re-resolving
-    /// would close it under the live session.
-    /// Persisting re-resolves (updating `modelURL` and `phase`) and re-warms
-    /// the new engine in the background (`scheduleWarmUpIfNeeded` re-arms
-    /// on the new path, via the refresh tail).
-    func selectModel(_ choice: ASRModelChoice) {
-        guard !SessionPhaseMachine.isLiveOrStopping(phase), modelAvailability[choice] != nil, !importLockActive else { return }
-        asrModelSettings.select(choice)
-        modelSelectionRefresh = Task { await refreshModelAvailability() }
-    }
-
-    /// Called after a Settings download of `choice` completes (the download
-    /// button is explicit intent): re-resolves availability so the new file
-    /// is hashed + verified, then auto-selects it. Under the import lock
-    /// the refresh still publishes availability, but selecting is refused
-    /// and the adopt intent is dropped rather than queued — the active
-    /// model does not change.
-    func adoptDownloadedModel(_ choice: ASRModelChoice) async {
-        await refreshModelAvailability()
-        // Under the import lock the refresh published availability but deferred
-        // its tail; selecting now is refused by the lock anyway, and the adopt
-        // intent is dropped rather than queued — the active model does not
-        // change (same as a mid-session download, where selectModel refuses).
-        guard !importLockActive else { return }
-        selectModel(choice)
-        // `selectModel` re-resolves in a tracked task; awaiting it here (one
-        // extra pass, never overlapping `refreshModelAvailability`) means the
-        // new model is published (`modelURL` updated) before we return; the
-        // warm-up is spawned by the refresh tail, not joined here.
-        await modelSelectionRefresh?.value
-    }
-
-    // MARK: - Deletion
-
-    /// The models the app itself downloaded, in picker order. The map is a
-    /// snapshot: a file deleted outside the app keeps its entry until the next
-    /// check, so a choice whose file is gone is not installed — it neither
-    /// counts toward the last-model rule nor becomes a hand-over target.
-    var installedModels: [ASRModelChoice] {
-        ModelInventory.installed(
-            in: modelAvailability, modelsDirectory: modelFilesDirectory
-        ).filter { choice in
-            guard let url = modelAvailability[choice] else { return false }
-            return FileManager.default.fileExists(atPath: url.path)
+        let model = modelAvailability[selected]
+        modelURL = model?.url
+        reducePhase(.modelResolved(resolved: model != nil))
+        guard !modelTransfers.isUpdateInFlight(for: selected), !isRuntimeQuarantined else {
+            return
         }
-    }
-
-    /// Whether this card may offer its delete control right now.
-    func canDeleteModel(_ choice: ASRModelChoice) -> Bool {
-        !importLockActive
-            && ModelInventory.canDelete(
-                choice,
-                installed: installedModels,
-                isLiveOrStopping: SessionPhaseMachine.isLiveOrStopping(phase)
-            )
-    }
-
-    /// Deletes one downloaded model file. The last installed model is refused
-    /// here as well as hidden in the UI — the rule is enforced twice on purpose.
-    ///
-    /// Deleting the model in use hands over to the first remaining one in picker
-    /// order before any refresh runs, so the selection never resolves to nil and
-    /// the phase never leaves idle. A delete of any other model drops its
-    /// availability entry and nothing else.
-    @discardableResult
-    func deleteDownloadedModel(_ choice: ASRModelChoice) async -> Bool {
-        guard canDeleteModel(choice) else { return false }
-        // An in-flight pass would otherwise publish a map computed before the
-        // unlink and resurrect the entry.
-        await initialModelCheck?.value
-        await modelSelectionRefresh?.value
-        guard canDeleteModel(choice) else { return false }
-
-        let replacement = ModelInventory.replacement(
-            deleting: choice, installed: installedModels
-        )
-        let wasSelected = asrModelSettings.selected == choice
-        // The countable set is all app-owned, so a selected delete always has a
-        // successor; refuse rather than strand the selection if it ever does not.
-        if wasSelected, replacement == nil {
-            return false
-        }
-
-        let removedURL = modelAvailability[choice]
-        // Final lock re-check immediately before the unlink: a delete that
-        // parked across an await aborts here leaving selection and file
-        // intact (the post-await guards above fold the same check in).
-        guard !importLockActive else { return false }
-        do {
-            try modelRemove(choice)
-        } catch {
-            toasts.post(
-                key: ToastKey.modelDelete,
-                style: .yellowAuto,
-                title: "Couldn't delete \(choice.displayName) model",
-                body: "The model is still installed. \(error.localizedDescription)"
-            )
-            return false
-        }
-
-        // A pass that started before the unlink could still publish this path;
-        // the tombstone keeps the deleted file out of every later map.
-        if let removedURL {
-            deletedModelURLs.insert(removedURL)
-        }
-        modelAvailability.removeValue(forKey: choice)
-        if wasSelected, let replacement {
-            // The hand-over refresh publishes the replacement's URL a hop
-            // later; point the active model at it now so no render can start a
-            // session from the path that was just unlinked.
-            modelURL = modelAvailability[replacement]
-            selectModel(replacement) // persists, then runs the one refresh
-            await modelSelectionRefresh?.value
-            // A concurrent selection change owns the switch now; the card flip
-            // is the feedback, and the toast must not claim a stale successor.
-            if asrModelSettings.selected == replacement {
-                toasts.post(
-                    key: ToastKey.modelDelete,
-                    style: .info,
-                    title: "Deleted \(choice.displayName) model",
-                    body: "Switched to \(replacement.displayName)."
-                )
-            }
-        }
-        return true
-    }
-}
-
-/// The model rows' shared reads: both the Settings and onboarding rows ask
-/// whether a choice resolved to a file and whether it is the selected one,
-/// in exactly these terms.
-extension AppModel {
-    /// The verified file for `choice`, or nil while it is missing.
-    func resolvedModelURL(for choice: ASRModelChoice) -> URL? {
-        modelAvailability[choice]
-    }
-
-    /// Whether `choice` is the selected model.
-    func isModelSelected(_ choice: ASRModelChoice) -> Bool {
-        asrModelSettings.selected == choice
+        sessionController.scheduleWarmUpIfNeeded(modelURL: model?.url)
     }
 }

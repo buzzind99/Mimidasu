@@ -132,7 +132,7 @@ struct AppModelStopConfirmationTests {
         #expect(model.captureLostAt == nil)
         #expect(!model.anyOverlayVisible)
         #expect(model.latency.seconds == 0)
-        model.modelAvailability = [.haas: URL(fileURLWithPath: "/tmp/haas-ja-v1.0.gguf")]
+        model.modelAvailability = [.haas: resolvedModel(.haas, url: URL(fileURLWithPath: "/tmp/haas-ja-v1.0.gguf"))]
         let stagingGate = EmptyPaneStagingGate(
             paneIsEmpty: model.pane.entries.isEmpty,
             hasOpenArchive: model.pane.openArchive != nil,

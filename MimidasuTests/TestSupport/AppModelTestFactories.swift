@@ -27,14 +27,38 @@ func makeIdleModel(
     tapLookupResolver: (any TapLookupResolving)? = nil,
     dictionaryPreparation: DictionaryPreparation? = nil,
     initialModelResolve: @escaping @Sendable (ASRModelChoice) -> URL? = { _ in nil },
+    initialResolvedModelResolve: (@Sendable (ASRModelChoice) -> ResolvedASRModel?)? = nil,
     modelFilesDirectory: URL = ModelLocator.modelsDirectory,
-    modelRemove: @escaping @Sendable (ASRModelChoice) throws -> Void = { choice in
-        try ModelRemoval.remove(choice)
+    modelRemove: @escaping @Sendable (ResolvedASRModel) throws -> Void = { resolved in
+        try ModelRemoval.remove(resolved)
     },
+    modelVerdictStore: ModelVerifier.VerdictStore? = nil,
+    legacyRetirement: ModelLegacyRetirement? = nil,
+    modelStagingDirectory: URL? = nil,
     retireWarmEngine: (@Sendable () async -> Void)? = nil,
     willTerminateNotifications: NotificationCenter = .default
 ) -> AppModel {
-    AppModel(
+    let resolvedModelResolve: @Sendable (ASRModelChoice) -> ResolvedASRModel? = if let initialResolvedModelResolve {
+        initialResolvedModelResolve
+    } else {
+        { choice in
+            guard let url = initialModelResolve(choice) else { return nil }
+            return ResolvedASRModel(
+                choice: choice, artifact: choice.currentArtifact, url: url, source: .downloaded
+            )
+        }
+    }
+    let verdictStore = modelVerdictStore ?? ModelVerifier.VerdictStore(
+        url: FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimidasu-test-verdicts-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("verdicts.json")
+    )
+    let retirement = legacyRetirement ?? ModelLegacyRetirement(
+        defaults: UserDefaults(suiteName: "test.\(suite).retirement.\(UUID().uuidString)")!
+    )
+    let staging = modelStagingDirectory ?? FileManager.default.temporaryDirectory
+        .appendingPathComponent("mimidasu-test-staging-\(UUID().uuidString)", isDirectory: true)
+    return AppModel(
         makeSessionController: makeSessionController,
         translationSettings: translationSettings ?? isolatedTranslationSettings(suite: suite),
         overlaySettings: overlaySettings ?? isolatedOverlaySettings(suite: suite),
@@ -46,11 +70,26 @@ func makeIdleModel(
         jmDictLookup: jmDictLookup,
         tapLookupResolver: tapLookupResolver,
         dictionaryPreparation: dictionaryPreparation ?? DictionaryPreparation.shared,
-        initialModelResolve: initialModelResolve,
+        initialModelResolve: resolvedModelResolve,
         modelFilesDirectory: modelFilesDirectory,
         modelRemove: modelRemove,
+        modelVerdictStore: verdictStore,
+        legacyRetirement: retirement,
+        modelStagingDirectory: staging,
         retireWarmEngine: retireWarmEngine,
         willTerminateNotifications: willTerminateNotifications
+    )
+}
+
+/// Builds one typed availability entry for tests that seed `modelAvailability`.
+func resolvedModel(
+    _ choice: ASRModelChoice,
+    url: URL,
+    source: ResolvedASRModel.Source = .downloaded,
+    artifact: ASRModelArtifact? = nil
+) -> ResolvedASRModel {
+    ResolvedASRModel(
+        choice: choice, artifact: artifact ?? choice.currentArtifact, url: url, source: source
     )
 }
 
@@ -84,6 +123,10 @@ func constantStatusTransport(_ status: Int) -> HTTPTranslationTransport {
 /// phase; the queue worker is what actually needs cancelling).
 @MainActor
 func stopTranslation(_ model: AppModel) async {
+    // Quiesce the launch availability pass first: it publishes a phase
+    // transition that could otherwise land after the synthetic session's
+    // teardown and move an idle model back to `.needsModel`.
+    await model.initialModelCheck?.value
     model.phase = .running
     model.stop()
     #expect(

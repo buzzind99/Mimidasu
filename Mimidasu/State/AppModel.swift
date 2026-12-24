@@ -198,18 +198,38 @@ final class AppModel {
     /// tests can await it before asserting on phase state.
     private(set) var initialModelCheck: Task<Void, Never>?
 
+    /// Launch-time discard of stale staging files left behind by an
+    /// interrupted update. Internal so tests can await it before starting a
+    /// transfer.
+    private(set) var initialStagingCleanup: Task<Void, Never>?
+
     /// The model resolver driving every availability refresh (launch check,
     /// selection re-resolve, Settings re-check). Injectable for tests; the
     /// default drives the real locator. Internal: invoked from the
     /// model-selection surface.
-    let modelResolve: @Sendable (ASRModelChoice) -> URL?
+    let modelResolve: @Sendable (ASRModelChoice) -> ResolvedASRModel?
 
     /// Where the app's own model downloads live. Injectable so tests point the
     /// inventory at a temporary directory instead of Application Support.
     let modelFilesDirectory: URL
-    /// Removes one downloaded model file and forgets its verification verdict.
-    /// Injectable so the refusal tests never touch Application Support.
-    let modelRemove: @Sendable (ASRModelChoice) throws -> Void
+    /// Where an update's verified download waits before the commit move.
+    /// Injectable so tests never stage inside Application Support.
+    let modelStagingDirectory: URL
+    /// Removes one resolved downloaded model file and forgets its verification
+    /// verdict. Injectable so the refusal tests never touch Application Support.
+    let modelRemove: @Sendable (ResolvedASRModel) throws -> Void
+    /// Pin-aware verification verdicts consulted by the availability pass, the
+    /// transfer registry, and removal. Injectable so tests never touch the
+    /// shared production cache.
+    let modelVerdictStore: ModelVerifier.VerdictStore
+    /// The persisted one-way record of retired legacy artifacts. Injectable so
+    /// tests never touch the production defaults.
+    let legacyRetirement: ModelLegacyRetirement
+    /// The AppModel-owned registry for every model download and update: one
+    /// record and epoch per choice, its downloader, and the presentation the
+    /// model cards read. Views and tests reach it through the model's model
+    /// surface.
+    let modelTransfers: ModelTransferRegistry
 
     let live = LivePartialState()
     let latency = LatencyState()
@@ -296,11 +316,27 @@ final class AppModel {
     /// once at lock release as one fresh pass.
     @ObservationIgnored var pendingModelRefresh = false
 
+    /// Serial number of the newest coalesced production availability request.
+    @ObservationIgnored var modelAvailabilityRefreshRequest = 0
+
+    /// Serial number of the newest request a completed pass satisfies.
+    @ObservationIgnored var modelAvailabilityRefreshCompleted = 0
+
+    /// The single production availability pass in flight. Production entry
+    /// points join it; a request arriving during it gets one trailing pass.
+    @ObservationIgnored var modelAvailabilityRefreshTask: Task<Void, Never>?
+
     /// Latest resolve result per choice (bundled → downloaded → dev, SHA-256
-    /// verified). The Settings Model section reads it to enable selection;
-    /// `modelURL` is the active choice's entry. Internal setter: written by
-    /// the availability refresh in the model-selection surface.
-    var modelAvailability: [ASRModelChoice: URL] = [:]
+    /// verified), with the artifact and source that resolved. The Settings
+    /// Model section reads it to enable selection and updates; `modelURL` is
+    /// the active choice's entry. Internal setter: written by the availability
+    /// refresh in the model-selection surface.
+    var modelAvailability: [ASRModelChoice: ResolvedASRModel] = [:]
+
+    /// True once a newest-generation availability pass has published. Before
+    /// that the map is not a fact about installed models. Internal setter:
+    /// written by the availability refresh.
+    var hasSettledModelAvailability = false
 
     /// Bumped by every availability pass. A pass publishes only while its
     /// generation is still the newest, so overlapping checks publish in start
@@ -333,11 +369,6 @@ final class AppModel {
     /// marker sets, and the serialized runner. Exposed directly, like the
     /// live session above.
     let retranslate: RetranslateCoordinator
-
-    /// The refresh spawned by the most recent `selectModel` (tracked so
-    /// `adoptDownloadedModel` can await it instead of stacking passes).
-    /// Internal: managed from the model-selection surface.
-    var modelSelectionRefresh: Task<Void, Never>?
 
     /// The in-flight teardown task from `stop()`. `shutdownForTermination`
     /// awaits it so quit never runs a second teardown concurrently with a
@@ -431,13 +462,17 @@ final class AppModel {
         tapLookupResolver: (any TapLookupResolving)? = nil,
         dictionarySearch: DictionarySearchEngine? = nil,
         dictionaryPreparation: DictionaryPreparation = .shared,
-        initialModelResolve: @escaping @Sendable (ASRModelChoice) -> URL? = { choice in
+        initialModelResolve: @escaping @Sendable (ASRModelChoice) -> ResolvedASRModel? = { choice in
             ModelLocator.resolve(for: choice)
         },
         modelFilesDirectory: URL = ModelLocator.modelsDirectory,
-        modelRemove: @escaping @Sendable (ASRModelChoice) throws -> Void = { choice in
-            try ModelRemoval.remove(choice)
+        modelRemove: @escaping @Sendable (ResolvedASRModel) throws -> Void = { resolved in
+            try ModelRemoval.remove(resolved)
         },
+        modelVerdictStore: ModelVerifier.VerdictStore = .shared,
+        legacyRetirement: ModelLegacyRetirement = .shared,
+        modelStagingDirectory: URL = AppSupport.mimidasuDirectory
+            .appendingPathComponent("model-staging", isDirectory: true),
         retireWarmEngine: (@Sendable () async -> Void)? = nil,
         willTerminateNotifications: NotificationCenter = .default
     ) {
@@ -458,6 +493,12 @@ final class AppModel {
         self.dictionaryPreparation = dictionaryPreparation
         modelResolve = initialModelResolve
         (self.modelFilesDirectory, self.modelRemove) = (modelFilesDirectory, modelRemove)
+        self.modelStagingDirectory = modelStagingDirectory
+        self.modelVerdictStore = modelVerdictStore
+        self.legacyRetirement = legacyRetirement
+        modelTransfers = ModelTransferRegistry(
+            verdictStore: modelVerdictStore, stagingDirectory: modelStagingDirectory
+        )
         self.retireWarmEngine = retireWarmEngine
         self.willTerminateNotifications = willTerminateNotifications
         let tierAvailability = AppleTierAvailability(check: highFidelityProbe)
@@ -485,29 +526,30 @@ final class AppModel {
             )
         }
         wireSessionController()
+        wireModelTransfers()
         wireFileImport()
         bindLiveRecording()
-        // The coordinators captured only values (queue, settings) above, so
-        // no `self` escaped before full init. The host wiring below runs
-        // after every stored property is initialized: the coordinators reach
-        // phase, toasts, and the row landing through the host port.
-        translationSession.host = self
-        retranslate.host = self
-        tapLookup.feedback = self
-        // Extends the model's lifetime until the first availability pass
-        // completes (fast in tests, bounded in production) — intentional.
-        initialModelCheck = Task { await refreshModelAvailability() }
-        prepareDictionaries()
-        // A `recording` row left by an unclean exit becomes an Interrupted
-        // recent before anything can list the archive.
-        sweepArchivesOnLaunch()
-        wireArchiveTranslationJob()
-
         willTerminateObserver = willTerminateNotifications.addObserver(
             forName: .mimidasuAppWillTerminate, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in await self?.shutdownForTermination() }
         }
+        completeLaunchWiring()
+    }
+
+    /// Runs after every stored property exists: host ports, the launch
+    /// availability pass, staging cleanup, dictionary prep, and archive sweep.
+    private func completeLaunchWiring() {
+        translationSession.host = self
+        retranslate.host = self
+        tapLookup.feedback = self
+        initialModelCheck = Task { await refreshModelAvailability() }
+        initialStagingCleanup = ModelTransferHousekeeping.discardStaleStagingFiles(
+            in: modelStagingDirectory
+        )
+        prepareDictionaries()
+        sweepArchivesOnLaunch()
+        wireArchiveTranslationJob()
     }
 
     deinit {
