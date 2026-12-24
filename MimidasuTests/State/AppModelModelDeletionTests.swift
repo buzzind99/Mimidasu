@@ -26,7 +26,7 @@ struct AppModelModelDeletionTests {
 
         #expect(!deleted)
         #expect(removals.names.isEmpty)
-        #expect(model.modelAvailability == [.lite: liteURL])
+        #expect(model.modelAvailability.mapValues(\.url) == [.lite: liteURL])
         #expect(model.asrModelSettings.selected == .haas)
     }
 
@@ -80,7 +80,7 @@ struct AppModelModelDeletionTests {
 
         #expect(!deleted)
         #expect(removals.names.isEmpty)
-        #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL])
+        #expect(model.modelAvailability.mapValues(\.url) == [.lite: liteURL, .haas: haasURL])
     }
 
     @Test("a failing unlink warns and changes nothing")
@@ -92,8 +92,8 @@ struct AppModelModelDeletionTests {
         let model = await makeDeletionModel(
             resolve: installedResolver(in: temporary.url),
             directory: temporary.url,
-            modelRemove: { choice in
-                removals.record(choice.rawValue)
+            modelRemove: { resolved in
+                removals.record(resolved.choice.rawValue)
                 throw RemovalFailure()
             }
         )
@@ -103,7 +103,7 @@ struct AppModelModelDeletionTests {
 
         #expect(!deleted)
         #expect(removals.names == [ASRModelChoice.lite.rawValue])
-        #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL])
+        #expect(model.modelAvailability.mapValues(\.url) == [.lite: liteURL, .haas: haasURL])
         #expect(model.asrModelSettings.selected == .haas)
         #expect(model.modelURL == haasURL)
         let deleteToasts = model.toasts.toasts.filter { toast in
@@ -127,8 +127,8 @@ struct AppModelModelDeletionTests {
         let model = await makeDeletionModel(
             resolve: installedResolver(in: temporary.url),
             directory: temporary.url,
-            modelRemove: { choice in
-                removals.record(choice.rawValue)
+            modelRemove: { resolved in
+                removals.record(resolved.choice.rawValue)
                 throw RemovalFailure()
             }
         )
@@ -140,7 +140,7 @@ struct AppModelModelDeletionTests {
         #expect(removals.names == [ASRModelChoice.haas.rawValue])
         #expect(model.asrModelSettings.selected == .haas, "a failed unlink does not switch models")
         #expect(model.modelURL == haasURL)
-        #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL])
+        #expect(model.modelAvailability.mapValues(\.url) == [.lite: liteURL, .haas: haasURL])
         let deleteToasts = model.toasts.toasts.filter { toast in
             toast.key == ToastKey.modelDelete
         }
@@ -179,7 +179,7 @@ struct AppModelModelDeletionTests {
 
             #expect(!deleted, "only one real model file is left, so the delete is refused")
             #expect(removals.names.isEmpty)
-            #expect(model.modelAvailability[.lite] == liteURL)
+            #expect(model.modelAvailability[.lite]?.url == liteURL)
             #expect(model.asrModelSettings.selected == .haas)
             #expect(model.modelURL == haasURL)
         }
@@ -225,8 +225,8 @@ struct AppModelModelDeletionHandoverTests {
         #expect(model.phase == .idle)
         #expect(!phases.values.contains(.needsModel), "the hand-over must never need a model")
         #expect(
-            resolves.names.count - resolvesBefore == ASRModelChoice.allCases.count,
-            "the hand-over runs exactly one availability refresh"
+            resolves.names.count == resolvesBefore,
+            "the hand-over applies the published map without another refresh"
         )
         let deleteToasts = model.toasts.toasts.filter { toast in
             toast.key == ToastKey.modelDelete
@@ -263,8 +263,8 @@ struct AppModelModelDeletionHandoverTests {
         #expect(deleted)
         #expect(removals.names == [ASRModelChoice.full.rawValue])
         #expect(model.modelAvailability[.full] == nil)
-        #expect(model.modelAvailability[.lite] == liteURL)
-        #expect(model.modelAvailability[.haas] == haasURL)
+        #expect(model.modelAvailability[.lite]?.url == liteURL)
+        #expect(model.modelAvailability[.haas]?.url == haasURL)
         #expect(model.asrModelSettings.selected == .haas)
         #expect(model.modelURL == haasURL)
         #expect(resolves.names.count == resolvesBefore, "a non-selected delete must not refresh")
@@ -356,8 +356,8 @@ struct AppModelModelDeletionHandoverTests {
         #expect(!gate.timedOut, "the stale-pass gate opened before its deadline")
 
         #expect(deleted)
-        #expect(model.modelAvailability[.full] == fullURL, "the pass's discovery survives the delete")
-        #expect(model.modelAvailability[.lite] == liteURL)
+        #expect(model.modelAvailability[.full]?.url == fullURL, "the pass's discovery survives the delete")
+        #expect(model.modelAvailability[.lite]?.url == liteURL)
         #expect(model.modelAvailability[.haas] == nil, "the deleted model is not resurrected")
         #expect(model.asrModelSettings.selected == .lite)
         #expect(model.modelURL == liteURL)
@@ -386,7 +386,7 @@ struct AppModelModelDeletionHandoverTests {
         let restored = try install(.haas, in: temporary)
         await model.refreshModelAvailability()
 
-        #expect(model.modelAvailability[.haas] == restored)
+        #expect(model.modelAvailability[.haas]?.url == restored)
         #expect(model.installedModels.contains(.haas), "the restored model counts again")
     }
 }
@@ -399,7 +399,7 @@ struct AppModelModelDeletionHandoverTests {
 private func makeDeletionModel(
     resolve: @escaping @Sendable (ASRModelChoice) -> URL?,
     directory: URL,
-    modelRemove: @escaping @Sendable (ASRModelChoice) throws -> Void
+    modelRemove: @escaping @Sendable (ResolvedASRModel) throws -> Void
 ) async -> AppModel {
     let model = makeIdleModel(
         suite: "test.AppModelDeletion",
@@ -439,12 +439,10 @@ private func installedResolver(
 private func removingFiles(
     in directory: URL,
     loggedBy log: CallLog
-) -> @Sendable (ASRModelChoice) throws -> Void {
-    { choice in
-        log.record(choice.rawValue)
-        try FileManager.default.removeItem(
-            at: directory.appendingPathComponent(choice.ggufFileName)
-        )
+) -> @Sendable (ResolvedASRModel) throws -> Void {
+    { resolved in
+        log.record(resolved.choice.rawValue)
+        try FileManager.default.removeItem(at: resolved.url)
     }
 }
 

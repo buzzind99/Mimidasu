@@ -32,6 +32,8 @@ enum ToastKey {
     static let archiveTranslation = "archive.translation"
     /// A downloaded model was deleted, or could not be.
     static let modelDelete = "model.delete"
+    /// The Balanced model finished updating to the current Haas artifact.
+    static let modelUpdate = "model.update"
     /// An import's sentences saved but its finalize verb failed twice:
     /// the empty-pane card naming the next-launch sweep.
     static let fileImportFinalizeLost = "fileImport.finalizeLost"

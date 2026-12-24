@@ -39,7 +39,8 @@ struct AppModelModelSelectionTests {
             }
         })
 
-        #expect(model.modelAvailability == [.lite: liteURL, .haas: haasURL, .full: fullURL])
+        #expect(model.modelAvailability.mapValues(\.url)
+            == [.lite: liteURL, .haas: haasURL, .full: fullURL])
         #expect(model.modelURL == haasURL, "the active choice's URL becomes modelURL")
     }
 
@@ -111,7 +112,7 @@ struct AppModelModelSelectionTests {
 
         #expect(model.asrModelSettings.selected == .full)
         #expect(model.modelURL == fullURL)
-        #expect(model.modelAvailability[.full] == fullURL)
+        #expect(model.modelAvailability[.full]?.url == fullURL)
     }
 
     @Test("adoptDownloadedModel mid-session refreshes availability without changing the active model")
@@ -136,7 +137,7 @@ struct AppModelModelSelectionTests {
             await model.adoptDownloadedModel(.lite)
 
             #expect(model.asrModelSettings.selected == .haas, "selection must be gated on \(phase)")
-            #expect(model.modelAvailability[.lite] == liteURL)
+            #expect(model.modelAvailability[.lite]?.url == liteURL)
             #expect(model.modelURL == haasURL, "the refresh must not disturb the active model on \(phase)")
             #expect(model.phase == phase, "the refresh's phase move must not touch \(phase)")
         }
