@@ -3,17 +3,12 @@ import Foundation
 import Synchronization
 import Testing
 
-/// Tests `ModelDownloader`'s start/cancel lifecycle over injected
-/// transports — a temp destination plus a no-op or suspended task factory,
-/// so nothing touches the network or the real installed model. The live
-/// download path — the resume-data arm, a real transfer in flight, and the
-/// session/task wiring against HuggingFace — needs a real HuggingFace
-/// transfer and stays excluded. The already-verified arms use a clone of
-/// the repo's dev GGUF (`.enabled(if:)`-gated — see `ModelTestFixtures`)
-/// or a recorded verdict. Delegate-callback
-/// behavior (progress, verification, completion) lives in
-/// `ModelDownloaderDelegateTests`. Verdict stores are injected, so no test
-/// writes to the production `VerdictStore.shared` cache.
+/// Tests `ModelDownloader`'s per-epoch lifecycle over injected transports —
+/// a temp destination plus a no-op or suspended task factory, so nothing
+/// touches the network or the real installed model. The downloader is
+/// single-use, never inspects an existing destination on the main actor, and
+/// emits no failure on cancel. Delegate-callback behavior (progress,
+/// verification, staging, completion) lives in `ModelDownloaderDelegateTests`.
 @MainActor
 @Suite("ModelDownloader", Tier2Trait())
 struct ModelDownloaderTests {
@@ -26,34 +21,67 @@ struct ModelDownloaderTests {
 
     // MARK: - Helpers
 
-    private func makeDownloadTask() throws -> URLSessionDownloadTask {
-        let url = try #require(URL(string: "https://example.invalid/mimidasu-test.gguf"))
-        return URLSession.shared.downloadTask(with: url)
-    }
-
-    /// A transport whose task factory never starts network work: `begin()`
-    /// runs its file-side effects and stops before any transfer. The choice
-    /// defaults to Lite because the cloned repo fixtures match the Lite pin.
+    /// A transport whose task factory never starts network work.
     private func makeOfflineTransport(
+        artifact: ASRModelArtifact = ASRModelChoice.lite.currentArtifact,
         choice: ASRModelChoice = .lite,
-        destination: URL,
+        epoch: UUID = UUID(),
+        mode: ModelDownloaderMode,
         verdictStore: ModelVerifier.VerdictStore,
         makeTask: @escaping (URLSession) -> URLSessionDownloadTask? = { _ in nil }
     ) -> ModelDownloader {
         ModelDownloader(
             choice: choice,
-            destination: destination,
+            artifact: artifact,
+            epoch: epoch,
+            mode: mode,
             verdictStore: verdictStore,
             makeSession: { _ in URLSession(configuration: .ephemeral) },
             makeTask: makeTask
         )
     }
 
+    // MARK: - configuration
+
+    @Test("init exposes its artifact, choice, epoch, mode, and idle state")
+    func initExposesConfiguration() {
+        let destination = temporary.fileURL("derived.gguf")
+        let updateStaging = temporary.fileURL("staging.gguf")
+        let mode = ModelDownloaderMode.fresh(destination: destination)
+        let epoch = UUID()
+        let downloader = makeOfflineTransport(
+            artifact: .haasV10,
+            choice: .haas,
+            epoch: epoch,
+            mode: mode,
+            verdictStore: makeVerdictStore(in: temporary)
+        )
+
+        #expect(downloader.artifact == .haasV10)
+        #expect(downloader.choice == .haas)
+        #expect(downloader.epoch == epoch)
+        #expect(downloader.mode == mode)
+        #expect(downloader.state == .idle)
+        #expect(downloader.onEvent == nil)
+
+        let updateMode = ModelDownloaderMode.update(stagingURL: updateStaging)
+        #expect(updateMode == .update(stagingURL: updateStaging))
+        #expect(updateMode != mode)
+
+        let event = ModelDownloaderEvent.downloading(epoch: epoch, progress: 0.5, bytes: 5, total: 10)
+        #expect(event == .downloading(epoch: epoch, progress: 0.5, bytes: 5, total: 10))
+        #expect(event != .downloading(epoch: UUID(), progress: 0.5, bytes: 5, total: 10))
+        #expect(ModelDownloaderEvent.done(epoch: epoch, destination: destination) != .staged(epoch: epoch, stagingURL: destination))
+    }
+
     // MARK: - cancel
 
     @Test("cancel while idle is a no-op that republishes nothing")
     func cancelWhileIdle() async {
-        let downloader = ModelDownloader()
+        let downloader = makeOfflineTransport(
+            mode: .fresh(destination: temporary.fileURL("idle.gguf")),
+            verdictStore: makeVerdictStore(in: temporary)
+        )
         let emissions = ObservedValuesRecorder(read: { downloader.state })
 
         downloader.cancel()
@@ -61,200 +89,32 @@ struct ModelDownloaderTests {
         await emissions.settle()
 
         #expect(emissions.values.isEmpty, "idle cancel must not republish .idle")
+        #expect(downloader.state == .idle)
     }
 
-    // MARK: - start
-
-    /// The downloader derives its destination from the choice it was
-    /// constructed with, and an injected destination overrides the
-    /// choice-derived one.
-    @Test("destination derives from the choice")
-    func perChoiceURLDerivation() {
-        for choice in ASRModelChoice.allCases {
-            let downloader = ModelDownloader(choice: choice)
-
-            #expect(downloader.destination == ModelLocator.downloadedURL(for: choice))
-        }
-        // An injected destination (test seam) overrides the choice-derived one.
-        let injected = URL(fileURLWithPath: "/tmp/injected.gguf")
-        #expect(
-            ModelDownloader(choice: .full, destination: injected).destination == injected
-        )
-
-        // The default initializer derives the default (Balanced) destination too.
-        #expect(ModelDownloader().destination == ModelLocator.downloadedURL(for: .haas))
-    }
-
-    @Test(
-        "start finishes done for a verified file at the destination",
-        .enabled(if: TestEnvironment.repoDevModelInstalled)
-    )
-    func startWithVerifiedDestinationFinishesDone() async throws {
-        let file = try #require(try ModelTestFixtures.cloneRepoModel())
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary))
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: 30) {
-                if case .done = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "state should reach .done via the already-verified-model arm"
-        )
-        #expect(downloader.state == .done(file))
-    }
-
-    /// A recorded verdict lets `begin()` finish done for a file the pin
-    /// cannot match — the persisted store is trusted without a re-hash — so
-    /// the disk re-check in `start()` runs offline.
-    @Test("start re-checks the disk and keeps done from the persisted verdict")
-    func startRechecksDiskFromPersistedVerdict() async throws {
-        let file = try temporary.write(Data([0x00]), named: "installed.gguf")
-        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
-        let key = try ModelVerifier.CacheKey(
-            path: file.path,
-            size: #require(attrs[.size] as? Int64),
-            modified: #require(attrs[.modificationDate] as? Date)
-        )
-        let store = makeVerdictStore(in: temporary)
-        store.record(key)
-
-        let downloader = makeOfflineTransport(destination: file, verdictStore: store)
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                if case .done = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "the recorded verdict finishes done without a re-hash"
-        )
-
-        let emissions = ObservedValuesRecorder(read: { downloader.state })
-        downloader.start()
-        await emissions.settle()
-
-        #expect(downloader.state == .done(file), "the re-check trusts the persisted verdict again")
-        #expect(
-            emissions.values.isEmpty,
-            "re-checking a present, verified file settles on the same .done without a .downloading flash"
-        )
-    }
-
-    @Test("start after a done whose file vanished downloads again")
-    func startAfterVanishedVerdictDownloadsAgain() async throws {
-        let file = try temporary.write(Data([0x00]), named: "vanished.gguf")
-        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
-        let key = try ModelVerifier.CacheKey(
-            path: file.path,
-            size: #require(attrs[.size] as? Int64),
-            modified: #require(attrs[.modificationDate] as? Date)
-        )
-        let store = makeVerdictStore(in: temporary)
-        store.record(key)
-        let downloader = makeOfflineTransport(destination: file, verdictStore: store)
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: resultTimeout) { downloader.state == .done(file) },
-            "the recorded verdict finishes done"
-        )
-        try FileManager.default.removeItem(at: file)
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                if case .downloading = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "a deleted model must be downloadable again, not stuck on .done"
-        )
-        downloader.cancel()
-    }
-
-    /// Omitting the session factory exercises the production default: a real
-    /// `URLSession` wired to the downloader. The nil task keeps the transfer
-    /// from ever starting.
-    @Test("the default session factory runs begin() over a real session without a transfer")
-    func defaultSessionFactoryRunsBeginWithoutNetwork() async {
-        let downloader = ModelDownloader(
-            destination: temporary.fileURL("default-session.gguf"),
-            verdictStore: makeVerdictStore(in: temporary),
-            makeTask: { _ in nil }
-        )
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                if case .downloading = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "begin() runs over the production default session with a nil task"
-        )
-        #expect(downloader.state == .downloading(progress: 0, bytes: 0, total: nil))
-
-        // The session strongly retains its delegate, and with a nil task
-        // no terminal state ever triggers `invalidateSession()` — cancel
-        // (which invalidates even without an in-flight task) breaks the
-        // cycle so the pair does not leak for the rest of the process.
-        downloader.cancel()
-    }
-
-    @Test("start removes an unverified file at the destination and creates the download task")
-    func startRemovesUnverifiedDestination() async throws {
-        let file = try temporary.write(Data([0x00, 0x01, 0x02]), named: ASRModelChoice.lite.ggufFileName)
-        let createdTasks = Mutex(0)
-        let downloader = makeOfflineTransport(destination: file, verdictStore: makeVerdictStore(in: temporary)) { _ in
-            createdTasks.withLock { count in count += 1 }
-            return nil
-        }
-
-        downloader.start()
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                if case .downloading = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "state should reach .downloading after clearing the bad file"
-        )
-        #expect(downloader.state == .downloading(progress: 0, bytes: 0, total: nil))
-        #expect(!FileManager.default.fileExists(atPath: file.path), "an unverifiable destination is removed")
-        #expect(createdTasks.withLock { count in count } == 1, "the download task is created after clearing")
-
-        let emissions = ObservedValuesRecorder(read: { downloader.state })
-        downloader.start()
-        await emissions.settle()
-
-        #expect(emissions.values.isEmpty, "a second start while already downloading is a no-op")
-    }
-
-    @Test("cancel while a task is in flight returns to idle without a failure")
+    @Test("cancel while a suspended task is in flight returns to idle without any failure event")
     func cancelWhileTaskInFlight() async throws {
         let url = try #require(URL(string: "https://example.invalid/mimidasu-test.gguf"))
         let downloader = ModelDownloader(
-            destination: temporary.fileURL("in-flight.gguf"),
+            choice: .haas,
+            artifact: .haasV15,
+            epoch: UUID(),
+            mode: .fresh(destination: temporary.fileURL("in-flight.gguf")),
+            verdictStore: makeVerdictStore(in: temporary),
             makeSession: { _ in URLSession(configuration: .ephemeral) },
             makeTask: { session in
                 let task = session.downloadTask(with: url)
-                // Suspend twice: begin()'s resume() consumes one suspension,
-                // leaving the task suspended so no network ever starts. A
-                // single suspend would let the task run and race cancel()
-                // against a real DNS failure for the invalid host.
+                // Suspend twice: start()'s resume() consumes one suspension,
+                // leaving the task suspended so no network ever starts.
                 task.suspend()
                 task.suspend()
                 return task
             }
         )
-        let emissions = ObservedValuesRecorder(read: { downloader.state })
+        let events = Mutex<[ModelDownloaderEvent]>([])
+        downloader.onEvent = { event in
+            events.withLock { recorded in recorded.append(event) }
+        }
 
         downloader.start()
         #expect(
@@ -266,44 +126,162 @@ struct ModelDownloaderTests {
             }
         )
         downloader.cancel()
-        #expect(
-            await pollUntil(timeout: resultTimeout) {
-                if case .idle = downloader.state {
-                    return true
-                }
-                return false
-            },
-            "cancel() publishes the idle state"
-        )
+        #expect(await pollUntil(timeout: resultTimeout) { downloader.state == .idle })
+        await flushObservations()
+
         #expect(downloader.state == .idle)
-        // The .idle emission is recorded via a main-actor hop; gate on it.
-        #expect(await pollUntil { emissions.values.last == .idle })
+        #expect(events.withLock { recorded in recorded.isEmpty }, "cancel emits nothing and the cancelled completion is ignored")
     }
 
-    // MARK: - didWriteData
+    // MARK: - start
 
-    @Test("a restart republishes the remembered expected total")
-    func restartRepublishesRememberedTotal() async throws {
+    @Test("start moves straight to downloading without inspecting, hashing, or removing the destination")
+    func startDoesNotInspectDestination() throws {
+        let existingData = Data("corrupt-existing-destination".utf8)
+        let destination = try temporary.write(existingData, named: "existing.gguf")
+        let store = makeVerdictStore(in: temporary)
+        let createdTasks = Mutex(0)
+        let events = Mutex<[ModelDownloaderEvent]>([])
         let downloader = makeOfflineTransport(
-            destination: temporary.fileURL("restart.gguf"), verdictStore: makeVerdictStore(in: temporary)
+            mode: .fresh(destination: destination),
+            verdictStore: store,
+            makeTask: { _ in
+                createdTasks.withLock { count in count += 1 }
+                return nil
+            }
         )
-        let task = try makeDownloadTask()
+        downloader.onEvent = { event in
+            events.withLock { recorded in recorded.append(event) }
+        }
 
-        downloader.urlSession(
-            .shared, downloadTask: task,
-            didWriteData: 100, totalBytesWritten: 100, totalBytesExpectedToWrite: 1000
+        downloader.start()
+
+        #expect(downloader.state == .downloading(progress: 0, bytes: 0, total: nil))
+        #expect(createdTasks.withLock { count in count } == 1)
+        #expect(FileManager.default.fileExists(atPath: destination.path), "start never removes an existing destination")
+        let stored = try Data(contentsOf: destination)
+        #expect(stored == existingData)
+        #expect(!FileManager.default.fileExists(atPath: store.url.path), "start records no verdict")
+        #expect(events.withLock { recorded in recorded.isEmpty })
+    }
+
+    @Test("a second start and a start after cancel are no-ops")
+    func secondStartIsANoOp() {
+        let createdTasks = Mutex(0)
+        let downloader = makeOfflineTransport(
+            mode: .fresh(destination: temporary.fileURL("single-use.gguf")),
+            verdictStore: makeVerdictStore(in: temporary),
+            makeTask: { _ in
+                createdTasks.withLock { count in count += 1 }
+                return nil
+            }
         )
-        #expect(
-            await pollUntil { downloader.state == .downloading(progress: 0.1, bytes: 100, total: 1000) },
-            "the delegate remembers the expected total"
+
+        downloader.start()
+        let firstState = downloader.state
+        downloader.start()
+
+        #expect(downloader.state == firstState)
+        #expect(createdTasks.withLock { count in count } == 1)
+
+        downloader.cancel()
+        #expect(downloader.state == .idle)
+        downloader.start()
+
+        #expect(downloader.state == .idle, "a cancelled instance is never restarted")
+        #expect(createdTasks.withLock { count in count } == 1)
+    }
+
+    @Test("the default session factory runs start() over a real session without a transfer")
+    func defaultSessionFactoryRunsStartWithoutNetwork() {
+        let downloader = ModelDownloader(
+            choice: .lite,
+            artifact: ASRModelChoice.lite.currentArtifact,
+            epoch: UUID(),
+            mode: .fresh(destination: temporary.fileURL("default-session.gguf")),
+            verdictStore: makeVerdictStore(in: temporary),
+            makeTask: { _ in nil }
+        )
+
+        downloader.start()
+
+        #expect(downloader.state == .downloading(progress: 0, bytes: 0, total: nil))
+
+        // The session strongly retains its delegate, and with a nil task
+        // no terminal state ever triggers invalidation — cancel breaks the
+        // cycle so the pair does not leak for the rest of the process.
+        downloader.cancel()
+        #expect(downloader.state == .idle)
+    }
+
+    @Test("the default task factory requests the artifact's download URL")
+    func defaultTaskFactoryRequestsArtifactURL() async {
+        RecordingURLProtocol.requestedURLs.withLock { urls in urls.removeAll() }
+        let artifact = ASRModelArtifact.haasV15
+        let downloader = ModelDownloader(
+            choice: .haas,
+            artifact: artifact,
+            epoch: UUID(),
+            mode: .fresh(destination: temporary.fileURL("default-task.gguf")),
+            verdictStore: makeVerdictStore(in: temporary),
+            makeSession: { delegate in
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.protocolClasses = [RecordingURLProtocol.self]
+                return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            }
         )
 
         downloader.start()
         #expect(
-            await pollUntil {
-                downloader.state == .downloading(progress: 0, bytes: 0, total: 1000)
+            await pollUntil(timeout: resultTimeout) {
+                RecordingURLProtocol.requestedURLs.withLock { urls in
+                    urls.contains(artifact.downloadURL)
+                }
             },
-            "the restart republishes the remembered total, not nil"
+            "the default transfer task is built from the artifact download URL"
+        )
+        downloader.cancel()
+    }
+
+    // MARK: - failure copy
+
+    @Test("failure message helpers keep their existing user-facing copy")
+    func failureMessageCopy() {
+        let verification = ModelVerifier.VerificationError(message: "bad digest")
+        #expect(ModelDownloader.verificationFailureMessage(verification) == "Verification failed: bad digest")
+
+        let transport = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorNotConnectedToInternet,
+            userInfo: [NSLocalizedDescriptionKey: "offline"]
+        )
+        #expect(
+            ModelDownloader.downloadFailureMessage(transport)
+                == "Download failed: offline. Retry, or drop the GGUF into "
+                + "\(ModelLocator.modelsDirectory.path) manually."
         )
     }
+}
+
+/// A URLProtocol that records the requested URL and fails the transfer
+/// without any network access.
+private final class RecordingURLProtocol: URLProtocol {
+    static let requestedURLs = Mutex<[URL]>([])
+
+    override static func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        if let url = request.url {
+            Self.requestedURLs.withLock { urls in urls.append(url) }
+        }
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
 }
