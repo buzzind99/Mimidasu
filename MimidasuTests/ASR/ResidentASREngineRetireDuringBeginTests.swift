@@ -27,7 +27,8 @@ extension ResidentASREngineTests {
                 }
             },
             makeCapture: { capture },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { gate.open() }
         // Prepare the cached engine first so retirement has a real native

@@ -28,9 +28,10 @@ extension ResidentASREngine {
         }.value
         if !drainedCleanly {
             runtimePoisoned = true
+            quarantine.latch()
             return
         }
-        guard !runtimePoisoned else { return }
+        guard !runtimeQuarantined else { return }
         if let shutdownRuntime {
             shutdownRuntime()
         } else {
@@ -40,10 +41,12 @@ extension ResidentASREngine {
 
     /// Latches retirement and poisons the runtime without closing the
     /// cached engine; references are dropped and the abandoned engine and
-    /// session leak to process exit. The latch holds for this owner.
+    /// session leak to process exit. The latch holds for this owner and
+    /// latches the process-wide runtime quarantine.
     func latchRetiredWithoutClose() {
         retired = true
         runtimePoisoned = true
+        quarantine.latch()
         cachedEngine = nil
         cachedPath = nil
         warmedModelPath = nil

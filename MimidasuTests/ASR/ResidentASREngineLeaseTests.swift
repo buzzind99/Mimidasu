@@ -27,7 +27,8 @@ extension ResidentASREngineTests {
                 return ASREngineBuild(engine: engine)
             },
             makeCapture: { capture },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-live.gguf")
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-live-other.gguf")
@@ -83,7 +84,8 @@ extension ResidentASREngineTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: engine) },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-begin-fail.gguf")
         var unavailable: [ASREngineError] = []
@@ -107,7 +109,7 @@ extension ResidentASREngineTests {
         let native = ScriptedASREngine(log: log, isMock: false)
         let mock = ScriptedASREngine(log: log, isMock: true)
         let calls = Mutex(0)
-        let owner = ResidentASREngine { url, _ in
+        let owner = makeIsolatedResident { url, _ in
             _ = calls.withLock { count in count += 1 }
             if url == nil { return ASREngineBuild(engine: mock) }
             return ASREngineBuild(engine: native)
@@ -268,7 +270,7 @@ extension ResidentASREngineTests {
     @Test("cancelled checkout holds no lease and leaves the owner claim-free")
     func cancelledCheckoutHoldsNoLease() async {
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             _ = calls.withLock { count in count += 1 }
             return ASREngineBuild()
         }
@@ -289,7 +291,7 @@ extension ResidentASREngineTests {
     @Test("failed checkout holds no lease for mock, non-native, or failed builds")
     func failedCheckoutHoldsNoLease() async throws {
         let url = URL(fileURLWithPath: "/tmp/mimidasu-resident-failed-checkout.gguf")
-        let mockOwner = ResidentASREngine { _, _ in ASREngineBuild(engine: MockASREngine()) }
+        let mockOwner = makeIsolatedResident { _, _ in ASREngineBuild(engine: MockASREngine()) }
         let mockThrown = await #expect(throws: ASREngineError.self) {
             _ = try await mockOwner.checkoutWarmEngine(
                 modelURL: url, shouldContinue: { true }, wireEngine: { _ in }
@@ -301,7 +303,7 @@ extension ResidentASREngineTests {
         #expect(!mockOwner.checkoutInProgress)
         #expect(mockOwner.cachedEngine == nil && mockOwner.warmedModelPath == nil)
 
-        let scriptedOwner = ResidentASREngine { _, _ in
+        let scriptedOwner = makeIsolatedResident { _, _ in
             ASREngineBuild(engine: ScriptedASREngine(isMock: false))
         }
         let scriptedThrown = await #expect(throws: ASREngineError.self) {
@@ -316,7 +318,7 @@ extension ResidentASREngineTests {
         #expect(scriptedOwner.warmedModelPath == nil)
 
         let failure = ASREngineError.runtimeNotFound("missing dylib")
-        let failedOwner = ResidentASREngine { _, _ in ASREngineBuild(failure: failure) }
+        let failedOwner = makeIsolatedResident { _, _ in ASREngineBuild(failure: failure) }
         let failedThrown = await #expect(throws: ASREngineError.self) {
             _ = try await failedOwner.checkoutWarmEngine(
                 modelURL: url, shouldContinue: { true }, wireEngine: { _ in }
@@ -366,7 +368,8 @@ extension ResidentASREngineTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: engine) },
             makeCapture: { capture },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { gate.open() }
         var unavailable: [ASREngineError] = []
@@ -412,7 +415,8 @@ extension ResidentASREngineTests {
                 }
             },
             makeCapture: { ScriptedCapture() },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-import-begin.gguf")
         let loan = try await controller.checkoutWarmEngine(modelURL: modelURL) { true }
@@ -466,7 +470,8 @@ extension ResidentASREngineTests {
                 }
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
         let warmUpURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-stale-warm.gguf")
@@ -517,7 +522,8 @@ extension ResidentASREngineTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: crispEngine) },
             makeCapture: { ScriptedCapture() },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         let gate = AsyncGate()
         defer { gate.open() }
@@ -575,7 +581,7 @@ extension ResidentASREngineTests {
     func warmUpWithoutNativeEngineClearsWarmedPath() async {
         let log = CallLog()
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             let call = calls.withLock { count -> Int in
                 count += 1
                 return count

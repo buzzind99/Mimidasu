@@ -19,7 +19,7 @@ extension ResidentASREngineTests {
         let firstURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-evict-stale.gguf")
         let freshURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-evict-fresh.gguf")
         let calls = Mutex(0)
-        let owner = ResidentASREngine { _, _ in
+        let owner = makeIsolatedResident { _, _ in
             let call = calls.withLock { count -> Int in
                 count += 1
                 return count
@@ -147,7 +147,7 @@ extension ResidentASREngineTests {
     func retirementSkipsShutdownForNonNativeEngine() async {
         let log = CallLog()
         let scripted = ScriptedASREngine(log: log, isMock: false)
-        let owner = ResidentASREngine { _, _ in ASREngineBuild(engine: scripted) }
+        let owner = makeIsolatedResident { _, _ in ASREngineBuild(engine: scripted) }
         let url = URL(fileURLWithPath: "/tmp/mimidasu-resident-non-native.gguf")
         await owner.warmUpIfNeeded(modelURL: url)
         #expect(owner.cachedEngine === scripted)
@@ -184,7 +184,8 @@ extension ResidentASREngineTests {
                 }
             },
             makeCapture: { ScriptedCapture() },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
         let firstURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-first-checkout.gguf")
@@ -307,7 +308,7 @@ private func makeEvictionRaceFixture() async throws -> EvictionRaceFixture {
     let firstURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-retire-race-a.gguf")
     let freshURL = URL(fileURLWithPath: "/tmp/mimidasu-resident-retire-race-b.gguf")
     let calls = ResidentCrispCallCounter()
-    let owner = ResidentASREngine { _, _ in
+    let owner = makeIsolatedResident { _, _ in
         do {
             if calls.bump() == 1 {
                 return try ASREngineBuild(engine: CrispASREngine(
