@@ -410,9 +410,10 @@ struct ModelChoiceCard: View {
         } label: {
             VStack(alignment: .leading, spacing: density.contentSpacing) {
                 title
-                Text(presentation.subtitle)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Palette.primaryText)
+                presentation.subtitleSegments.reduce(Text("")) { combined, segment in
+                    combined + Text(segment.text).font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(segment.isUpdateArrowSuffix ? Palette.engineText : Palette.primaryText)
+                }
                 Text(choice.blurb)
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.secondaryText)
@@ -516,8 +517,8 @@ private extension ModelChoiceCard {
                 style: CircleOverlayButtonStyle(
                     icon: "arrow.up.circle",
                     iconSize: 14,
-                    tint: Palette.accent,
-                    hoverTint: Palette.accent,
+                    tint: Palette.engineText,
+                    hoverTint: Palette.engineText,
                     hoverOpacity: 0.12,
                     help: enabled ? updateHelp : (reason ?? updateHelp),
                     accessibilityLabel: updateHelp,

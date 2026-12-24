@@ -221,13 +221,45 @@ enum ModelDisplay {
         isInstalling: Bool,
         updateOffered: Bool
     ) -> String {
-        if isInstalling {
-            let legacyName = choice.legacyArtifacts.first?.modelName ?? choice.currentArtifact.modelName
-            return "\(legacyName) → v\(choice.currentArtifact.version)"
+        let parts = settingsSubtitleParts(
+            for: choice, resolved: resolved, isInstalling: isInstalling,
+            updateOffered: updateOffered
+        )
+        return parts.prefix + (parts.updateArrowSuffix ?? "")
+    }
+
+    /// The Settings subtitle as its two tinting parts: the installed-name
+    /// prefix and, for the version-change arrow form, the ` → v<target>`
+    /// suffix the card tints in the shared engine-text color. Plain
+    /// subtitles have no suffix.
+    static func settingsSubtitleParts(
+        for choice: ASRModelChoice,
+        resolved: ResolvedASRModel?,
+        isInstalling: Bool,
+        updateOffered: Bool
+    ) -> (prefix: String, updateArrowSuffix: String?) {
+        if showsUpdateArrow(resolved: resolved, isInstalling: isInstalling, updateOffered: updateOffered) {
+            let suffix = " → v\(choice.currentArtifact.version)"
+            if isInstalling {
+                let legacyName = choice.legacyArtifacts.first?.modelName ?? choice.currentArtifact.modelName
+                return (legacyName, suffix)
+            }
+            if let resolved {
+                return (resolved.artifact.modelName, suffix)
+            }
         }
-        if updateOffered, let resolved {
-            return "\(resolved.artifact.modelName) → v\(choice.currentArtifact.version)"
-        }
-        return modelName(for: choice, resolved: resolved)
+        return (modelName(for: choice, resolved: resolved), nil)
+    }
+
+    /// Whether the Settings subtitle takes the version-change arrow form:
+    /// pinned while installing, or for an offered update over a resolved
+    /// model. `settingsSubtitleParts` routes through this predicate, so
+    /// the string, its suffix split, and the card tint cannot drift apart.
+    static func showsUpdateArrow(
+        resolved: ResolvedASRModel?,
+        isInstalling: Bool,
+        updateOffered: Bool
+    ) -> Bool {
+        isInstalling || (updateOffered && resolved != nil)
     }
 }

@@ -10,7 +10,7 @@ struct ModelChoiceCardTests {
         modelName: String = "Haas-ja-v1.5",
         subtitle: String = "Haas-ja-v1.5"
     ) -> ModelCardPresentation {
-        ModelCardPresentation(modelName: modelName, subtitle: subtitle, transfer: transfer)
+        ModelCardPresentation(modelName: modelName, subtitlePrefix: subtitle, updateArrowSuffix: nil, transfer: transfer)
     }
 
     private final class Recorder {
@@ -337,6 +337,7 @@ struct ModelChoiceCardTests {
         await model.initialModelCheck?.value
         let settingsCard = SettingsModelRow(choice: .haas, model: model, deleteMode: false).makeCard()
         #expect(settingsCard.presentation.subtitle == "Haas-ja-v1.0 → v1.5")
+        #expect(settingsCard.presentation.subtitleSegments.map(\.isUpdateArrowSuffix) == [false, true])
         #expect(settingsCard.chrome.overlay == .update(enabled: true, reason: nil))
         #expect(settingsCard.chrome.footer == .sizeAndStatus(
             size: ASRModelChoice.haas.approximateSize, downloaded: true
@@ -345,6 +346,7 @@ struct ModelChoiceCardTests {
         #expect(deleteCard.chrome.overlay == .delete)
         let onboardingCard = OnboardingModelRow(choice: .haas, model: model).makeCard()
         #expect(onboardingCard.presentation.subtitle == "Haas-ja-v1.0")
+        #expect(onboardingCard.presentation.subtitleSegments.map(\.isUpdateArrowSuffix) == [false])
         #expect(onboardingCard.chrome.overlay == ModelChoiceCard.Overlay.none)
         #expect(onboardingCard.chrome.footer == .sizeOnly(size: ASRModelChoice.haas.approximateSize))
         #expect(model.modelCardPresentation(for: .haas, surface: .onboarding).transfer

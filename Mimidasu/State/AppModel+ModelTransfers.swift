@@ -101,19 +101,22 @@ extension AppModel {
         }
         guard hasSettledModelAvailability, !isCheckingModel else {
             return ModelCardPresentation(
-                modelName: modelName, subtitle: Self.checkingModelSubtitle, transfer: .checking
+                modelName: modelName, subtitlePrefix: Self.checkingModelSubtitle,
+                updateArrowSuffix: nil, transfer: .checking
             )
         }
         if let record, case let .failed(message) = record.state {
             if record.kind == .update {
                 if isResolvedLegacyAppOwned(resolved, for: choice) {
                     let state = updateGateState()
+                    let subtitle = cardSubtitle(
+                        for: choice, surface: surface, resolved: resolved,
+                        isInstalling: false, arrowOffered: true
+                    )
                     return ModelCardPresentation(
                         modelName: modelName,
-                        subtitle: cardSubtitle(
-                            for: choice, surface: surface, resolved: resolved,
-                            isInstalling: false, arrowOffered: true
-                        ),
+                        subtitlePrefix: subtitle.prefix,
+                        updateArrowSuffix: subtitle.updateArrowSuffix,
                         transfer: .failed(
                             message: message, retryEnabled: state.enabled, reason: state.reason
                         )
@@ -121,12 +124,14 @@ extension AppModel {
                 }
             } else if resolved == nil {
                 let state = freshRetryState()
+                let subtitle = cardSubtitle(
+                    for: choice, surface: surface, resolved: resolved,
+                    isInstalling: false, arrowOffered: updateOffered
+                )
                 return ModelCardPresentation(
                     modelName: modelName,
-                    subtitle: cardSubtitle(
-                        for: choice, surface: surface, resolved: resolved,
-                        isInstalling: false, arrowOffered: updateOffered
-                    ),
+                    subtitlePrefix: subtitle.prefix,
+                    updateArrowSuffix: subtitle.updateArrowSuffix,
                     transfer: .failed(
                         message: message, retryEnabled: state.enabled, reason: state.reason
                     )
@@ -141,7 +146,8 @@ extension AppModel {
             isInstalling: false, arrowOffered: updateOffered
         )
         return ModelCardPresentation(
-            modelName: modelName, subtitle: subtitle, transfer: .idle(action: action)
+            modelName: modelName, subtitlePrefix: subtitle.prefix,
+            updateArrowSuffix: subtitle.updateArrowSuffix, transfer: .idle(action: action)
         )
     }
 
@@ -163,7 +169,8 @@ extension AppModel {
         )
         if record.state == .installing, let message = record.installingError {
             return ModelCardPresentation(
-                modelName: modelName, subtitle: subtitle,
+                modelName: modelName, subtitlePrefix: subtitle.prefix,
+                updateArrowSuffix: subtitle.updateArrowSuffix,
                 transfer: .failed(
                     message: message, retryEnabled: false,
                     reason: ModelUpdateCopy.unconfirmedRetryReason
@@ -171,7 +178,8 @@ extension AppModel {
             )
         }
         return ModelCardPresentation(
-            modelName: modelName, subtitle: subtitle,
+            modelName: modelName, subtitlePrefix: subtitle.prefix,
+            updateArrowSuffix: subtitle.updateArrowSuffix,
             transfer: activeTransferPresentation(record.state)
         )
     }
@@ -197,15 +205,15 @@ extension AppModel {
         resolved: ResolvedASRModel?,
         isInstalling: Bool,
         arrowOffered: Bool
-    ) -> String {
+    ) -> (prefix: String, updateArrowSuffix: String?) {
         switch surface {
         case .settings:
-            ModelDisplay.settingsSubtitle(
+            ModelDisplay.settingsSubtitleParts(
                 for: choice, resolved: resolved, isInstalling: isInstalling,
                 updateOffered: arrowOffered
             )
         case .onboarding:
-            ModelDisplay.modelName(for: choice, resolved: resolved)
+            (ModelDisplay.modelName(for: choice, resolved: resolved), nil)
         }
     }
 

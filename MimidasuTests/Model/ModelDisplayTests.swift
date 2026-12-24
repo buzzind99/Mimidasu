@@ -112,4 +112,53 @@ struct ModelDisplayTests {
             ) == "FunASR-Nano-2512"
         )
     }
+
+    @Test("showsUpdateArrow mirrors the settings subtitle arrow form")
+    func showsUpdateArrowMirrorsSubtitle() {
+        // Installing pins the arrow regardless of resolution or offer.
+        #expect(ModelDisplay.showsUpdateArrow(
+            resolved: nil, isInstalling: true, updateOffered: false
+        ))
+        #expect(ModelDisplay.showsUpdateArrow(
+            resolved: resolved(.haas, current), isInstalling: true, updateOffered: false
+        ))
+        // An offered update over a resolved model shows it.
+        #expect(ModelDisplay.showsUpdateArrow(
+            resolved: resolved(.haas, legacy), isInstalling: false, updateOffered: true
+        ))
+        // An offer with nothing resolved, or no offer, falls back to the name.
+        #expect(!ModelDisplay.showsUpdateArrow(
+            resolved: nil, isInstalling: false, updateOffered: true
+        ))
+        #expect(!ModelDisplay.showsUpdateArrow(
+            resolved: resolved(.haas, legacy), isInstalling: false, updateOffered: false
+        ))
+        #expect(!ModelDisplay.showsUpdateArrow(
+            resolved: nil, isInstalling: false, updateOffered: false
+        ))
+    }
+
+    @Test("settingsSubtitleParts splits only the arrow suffix from the name")
+    func settingsSubtitlePartsSplit() {
+        let installing = ModelDisplay.settingsSubtitleParts(
+            for: .haas, resolved: nil, isInstalling: true, updateOffered: false
+        )
+        #expect(installing.prefix == "Haas-ja-v1.0")
+        #expect(installing.updateArrowSuffix == " → v1.5")
+        let offered = ModelDisplay.settingsSubtitleParts(
+            for: .haas, resolved: resolved(.haas, legacy), isInstalling: false, updateOffered: true
+        )
+        #expect(offered.prefix == "Haas-ja-v1.0")
+        #expect(offered.updateArrowSuffix == " → v1.5")
+        let plain = ModelDisplay.settingsSubtitleParts(
+            for: .haas, resolved: resolved(.haas, current), isInstalling: false, updateOffered: false
+        )
+        #expect(plain.prefix == "Haas-ja-v1.5")
+        #expect(plain.updateArrowSuffix == nil)
+        let unresolvedOffer = ModelDisplay.settingsSubtitleParts(
+            for: .haas, resolved: nil, isInstalling: false, updateOffered: true
+        )
+        #expect(unresolvedOffer.prefix == "Haas-ja-v1.5")
+        #expect(unresolvedOffer.updateArrowSuffix == nil)
+    }
 }
