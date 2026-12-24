@@ -3,7 +3,8 @@
 **Mimidasu** — a real-time Japanese livestream transcriber/translator for
 macOS (Apple Silicon, 15.5+). Captures system audio via a Core Audio process
 tap, streams it through a selectable ASR GGUF — **Lite** (SenseVoice-Small),
-**Balanced** (Haas-ja-v1.0, default) or **Full** (FunASR-Nano) — via the
+**Balanced** (Haas-ja-v1.5, default; existing Haas-ja-v1.0 installs keep
+working and can opt in to the one-way update) or **Full** (FunASR-Nano) — via the
 CrispASR 0.8.61 runtime with FireRedVAD endpointing, and translates
 finalized sentences to a selectable target language (English by default)
 with Apple's on-device Translation framework — or Apple Intelligence where
@@ -786,37 +787,76 @@ for the CLI and dev builds.
   re-select. The dictionary engine itself never learns Favorites exist.
 
 ### Model choice (`Model/`)
-- `ASRModelChoice` — `.lite` / `.haas` / `.full`, each carrying its
-  metadata (GGUF name, HF repo + pinned revision, pinned SHA-256, size,
-  tradeoff copy): Lite = `sensevoice-small-q8_0.gguf` (~250 MB, lightweight
-  choice), Balanced = `haas-ja-v1.0-q8_0.gguf` (~650 MB, default), Full =
-  `funasr-nano-2512-q8_0.gguf` (~1.2 GB, kept for compatibility).
-  Selection persists to UserDefaults key `"asr.model"`; all GGUFs live
-  side-by-side in the shared models directory, and the choice's repo id
-  doubles as the session file's `model` metadata. The three cases are
-  ordered Lite, Balanced, Full everywhere; Settings shows two cards at a
-  time and scrolls to the in-use one.
-- Resolution per choice: `Bundle.main` →
-  `~/Library/Application Support/Mimidasu/models/` → dev checkout
-  (DEBUG builds only) — every candidate, bundled included, must pass
-  SHA-256 verification. `ModelVerifier` checks the pinned SHA-256 behind a
-  two-tier positive-verdict cache keyed (path, size, mtime) — an in-process
-  hot set plus a persisted `verification-cache.json`, so switching never
-  re-hashes any other model; `ModelDownloader` handles resume / cancel /
-  verify-and-replace, verifying at the temp location so a bad download
-  never reaches the model path.
+- `ASRModelChoice` — `.lite` / `.haas` / `.full`; each exposes a typed
+  `ASRModelArtifact` (GGUF name, Hugging Face repo + pinned revision, pinned
+  SHA-256, size) and resolves to a `ResolvedASRModel` (choice + artifact +
+  URL + source). Current targets: Lite = `sensevoice-small-q8_0.gguf`
+  (~250 MB), Balanced = Haas-ja-v1.5 (`haas-ja-v1.5-q8_0.gguf`, ~650 MB,
+  default), Full = `funasr-nano-2512-q8_0.gguf` (~1.2 GB, kept for
+  compatibility). Balanced also recognises the legacy Haas-ja-v1.0 Q8_0
+  artifact (`haas-ja-v1.0-q8_0.gguf`) so existing installs keep working
+  without a redownload; Lite and Full have no legacy artifact. Selection
+  persists to UserDefaults key `"asr.model"` (raw values unchanged); all
+  GGUFs live side-by-side in the shared models directory, and the resolved
+  artifact's repo id doubles as the session file's `model` metadata
+  (`Haas-ja-v1.0-GGUF` vs `Haas-ja-v1.5-GGUF`, frozen at session/import
+  begin). The three cases are ordered Lite, Balanced, Full everywhere;
+  Settings shows two cards at a time and scrolls to the in-use one.
+- Resolution per choice: app-owned downloaded files directly in
+  `~/Library/Application Support/Mimidasu/models/` → `Bundle.main` → dev
+  checkout (DEBUG builds only), trying the current target before recognised
+  legacy artifacts and verifying every candidate against its own SHA-256 pin.
+  Available display labels come from the resolved artifact, so a surface
+  naming what is installed shows v1.0 while a surface naming the target
+  shows v1.5. `ModelVerifier` keeps a pin-aware two-tier positive-verdict
+  cache keyed (pin, path, size, mtime) — an in-process hot set plus a
+  persisted `verification-cache.json`; old unpinned entries are ignored and
+  rehashed once. It also remembers digest mismatches in memory for
+  (pin, path, size, mtime) so a corrupt sibling is hashed once rather than
+  on every pass; read/I/O errors are never cached. Availability hashing and
+  registry destination preflight run off the main actor.
+- Model transfers: `AppModel` owns a `ModelTransferRegistry` (per-choice
+  record, epoch token, one fresh `ModelDownloader`/URLSession per epoch)
+  shared by Settings and onboarding. Fresh downloads verify at the temp
+  location, move to the canonical destination, then refresh and auto-select.
+  The Balanced v1.0 → v1.5 update is explicit, idle-only, and selection-neutral:
+  it claims its gate synchronously (`.preparing`), joins and evicts only the
+  v1.0 warm engine, downloads to a per-epoch staging file, and commits on the
+  main actor (`.installing`, cancel no longer possible): move v1.5 into place,
+  record its verdict, persist the one-way retirement marker, best-effort
+  remove legacy v1.0, publish typed v1.5 availability (other refresh tails are
+  deferred until then), clear the gate, warm the selected model, and post a
+  toast. The persisted marker retires legacy v1.0 permanently, even if v1.5 is
+  later deleted; launch housekeeping removes retired legacy files only inside
+  the app models directory and never touches dev-checkout or bundled copies.
+- Engine safety: update eviction is target-scoped, joins any in-flight target
+  warm-up, checks the native close result, and leaves other models' warm
+  engines untouched; while the gate is held another model's warm-up may not
+  evict the updating target. A leaked native close or poisoned runtime latches
+  a process-wide runtime quarantine (until relaunch) that refuses session
+  start, import, warm-up, Retry and new updates. While an update is in flight,
+  session start, import staging/press, selecting or warming the updating Haas
+  choice, and delete mode are refused; other choices' transfers stay
+  independent.
 - A model must be downloaded **and verified** before selection. Selection
   is refused while a session exists — `.starting` / `.running` /
   `.sourceLost` / `.paused` / `.stopping` (Settings disables the rows);
-  there is no queued mid-session switch. Completing a Settings download
-  auto-selects (engines are built per session; the path-keyed warm-up
-  re-arms on the new model so the next start loads it hot). No resolvable
-  model → `.needsModel` and onboarding; a resolved model whose native runtime
-  cannot load fails Start with the captured error in Release (DEBUG runs the
-  labeled mock and records the reason). Downloaded models can be deleted
-  from Settings when more than one is installed and no session is live or
-  stopping; deleting the selected model falls back to another installed
-  model.
+  there is no queued mid-session switch. Download/Update/Retry stay dimmed
+  until the first availability pass settles (`hasSettledModelAvailability`
+  / `isCheckingModel`); a checking pass never classifies a fresh download.
+  Completing a fresh download auto-selects (engines are built per session;
+  the path-keyed warm-up re-arms on the new model so the next start loads it
+  hot); completing an update never changes selection. No resolvable model →
+  `.needsModel` and onboarding; a resolved model whose native runtime cannot
+  load fails Start with the captured error in Release (DEBUG runs the labeled
+  mock and records the reason). Installed app-owned models can be deleted from
+  Settings when more than one is installed and no session, import, or model
+  transfer is active; deleting the selected model falls back to another
+  installed model. Trash controls appear only in a transient **delete mode**
+  toggled from the speech-model card header (off on every Settings open,
+  auto-exits when eligibility is lost); removal deletes the resolved
+  artifact's file (legacy v1.0 or current v1.5) and best-effort cleans
+  recognised legacy siblings.
 
 ### Onboarding
 - First launch with no verified model swaps the main shell for
@@ -1221,8 +1261,9 @@ opaque C handles stay inside the engine and HAL ownership types.
                                    // for a future ASR auto-detect)
     "target_lang": "en",           // the session's selected target (BCP-47;
                                    // English is the default)
-    "model": "sensevoice-small-GGUF",   // the active choice's modelID
-                                        // ("Haas-ja-v1.0-GGUF" for Balanced;
+    "model": "sensevoice-small-GGUF",   // the resolved artifact's modelID
+                                        // ("Haas-ja-v1.5-GGUF" for Balanced,
+                                        // or "Haas-ja-v1.0-GGUF" for legacy;
                                         // "funasr-nano-GGUF" for Full;
                                         // "mock" for the mock transcriber)
     "chunk_ms": 160
@@ -1355,7 +1396,7 @@ built it.
 | CrispASR runtime (+ ggml) | MIT | Embedded dylib set (0.8.61); dlopen'd, Metal backend |
 | FireRedVAD (GGUF) | Apache-2.0 | Bundled beside the dylibs, endpointing |
 | SenseVoice-Small GGUF (Q8_0) — Lite | Apache-2.0 | First-launch download, SHA-256 pinned, lightweight choice |
-| Haas-ja-v1.0 GGUF (Q8_0) — Balanced | Apache-2.0 | First-launch download, SHA-256 pinned, default choice |
+| Haas-ja-v1.5 GGUF (Q8_0) — Balanced | Apache-2.0 | First-launch download, SHA-256 pinned, default choice; legacy Haas-ja-v1.0 recognised for existing installs and opt-in one-way update |
 | FunASR-Nano GGUF (Q8_0) — Full | Apache-2.0 | First-launch download, SHA-256 pinned (HF LFS oid), compatibility choice |
 | Dictionary tokenizer (vendored vibrato runtime) | Apache-2.0 OR MIT | Embedded as `libdictionary.dylib`; crate tracked under `ffi/vibrato-ffi/` |
 | IPADIC v2.7.0 dictionary model | Custom permissive (NAIST et al.) | Bundled as `system.dic.zst`; decompressed on first launch |

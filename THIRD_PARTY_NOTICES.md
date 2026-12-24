@@ -10,11 +10,19 @@
   — format conversion only, no modification of weights or architecture)
 - License: Apache-2.0
 
-## Haas-ja-v1.0 (GGUF Q8_0)
+## Haas-ja-v1.5 (GGUF Q8_0)
+- Source: https://huggingface.co/cstr/Haas-ja-v1.5-GGUF
+  (GGUF quantization of https://huggingface.co/third-intelligence/Haas-ja-v1.5
+  — format conversion only, no modification of weights or architecture)
+- License: Apache-2.0
+
+## Haas-ja-v1.0 (GGUF Q8_0) — legacy
 - Source: https://huggingface.co/cstr/Haas-ja-v1.0-GGUF
   (GGUF quantization of https://huggingface.co/third-intelligence/Haas-ja-v1.0
   — format conversion only, no modification of weights or architecture)
 - License: Apache-2.0
+- Retained only so existing installs keep working until the user opts in to
+  the one-way v1.5 update; fresh installs download v1.5.
 
 ## FunASR-Nano (GGUF Q8_0)
 - Source: https://huggingface.co/cstr/funasr-nano-GGUF
