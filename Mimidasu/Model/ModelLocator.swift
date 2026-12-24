@@ -10,22 +10,29 @@ enum AppSupport {
 }
 
 /// Resolves the ASR GGUF for a chosen `ASRModelChoice` in priority order:
-///   1. Bundled: `Bundle.main` → `models/` (downloader skipped)
-///   2. Downloaded: `~/Library/Application Support/Mimidasu/models/`
+///   1. Downloaded: `~/Library/Application Support/Mimidasu/models/` (the
+///      app-owned files the user installed by downloading)
+///   2. Bundled: `Bundle.main` → `models/` (if ever shipped)
 ///   3. Dev checkout: `<repo>/models/` (DEBUG only)
-/// All choices live side-by-side in the shared models directory.
+/// Within each source layer the current target is tried first, then legacy
+/// artifacts newest first; a legacy artifact retired by the one-way marker is
+/// skipped entirely. Every candidate is gated on existence and verification
+/// against that artifact's own pin. All artifacts live side-by-side in the
+/// shared models directory.
 enum ModelLocator {
     static var modelsDirectory: URL {
         AppSupport.mimidasuDirectory.appendingPathComponent("models", isDirectory: true)
     }
 
-    static func bundledURL(for choice: ASRModelChoice) -> URL? {
-        Bundle.main.url(forResource: choice.ggufFileName, withExtension: nil, subdirectory: "models")
-            ?? Bundle.main.url(forResource: choice.ggufFileName, withExtension: nil)
+    static func bundledURL(for artifact: ASRModelArtifact) -> URL? {
+        Bundle.main.url(forResource: artifact.ggufFileName, withExtension: nil, subdirectory: "models")
+            ?? Bundle.main.url(forResource: artifact.ggufFileName, withExtension: nil)
     }
 
-    static func downloadedURL(for choice: ASRModelChoice) -> URL {
-        modelsDirectory.appendingPathComponent(choice.ggufFileName)
+    static func downloadedURL(
+        for artifact: ASRModelArtifact, in directory: URL = ModelLocator.modelsDirectory
+    ) -> URL {
+        directory.appendingPathComponent(artifact.ggufFileName)
     }
 
     /// Development checkout candidate: the dev GGUF is downloaded manually
@@ -33,13 +40,13 @@ enum ModelLocator {
     /// checkout; anchored to the repo root rather than the cwd because the
     /// working directory is not the checkout under `xcodebuild test` —
     /// mirrors `DictionaryStore.debugRepoURL` (same directory depth).
-    static func devCheckoutURL(for choice: ASRModelChoice) -> URL? {
+    static func devCheckoutURL(for artifact: ASRModelArtifact) -> URL? {
         #if DEBUG
             let repoRoot = URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent() // Model/
                 .deletingLastPathComponent() // Mimidasu/
                 .deletingLastPathComponent() // checkout root
-            return repoRoot.appendingPathComponent("models/\(choice.ggufFileName)")
+            return repoRoot.appendingPathComponent("models/\(artifact.ggufFileName)")
         #else
             return nil
         #endif
@@ -47,28 +54,43 @@ enum ModelLocator {
 
     /// Resolve the model for a session; nil means the onboarding/downloader
     /// must run first (or the user drops a GGUF in manually). Candidates,
-    /// existence, and verification are injectable so tests can pin the
-    /// search order without touching the real model locations; the defaults
-    /// drive the bundled → downloaded → dev lookup.
+    /// existence, verification, and the retirement marker are injectable so
+    /// tests can pin the search order without touching the real model
+    /// locations; the defaults drive the downloaded → bundled → dev lookup.
     static func resolve(
         for choice: ASRModelChoice,
-        bundled: (ASRModelChoice) -> URL? = { choice in ModelLocator.bundledURL(for: choice) },
-        downloaded: (ASRModelChoice) -> URL = { choice in ModelLocator.downloadedURL(for: choice) },
-        dev: (ASRModelChoice) -> URL? = { choice in ModelLocator.devCheckoutURL(for: choice) },
+        modelsDirectory: URL = ModelLocator.modelsDirectory,
+        bundled: (ASRModelArtifact) -> URL? = { artifact in ModelLocator.bundledURL(for: artifact) },
+        downloaded: (ASRModelArtifact) -> URL = { artifact in
+            ModelLocator.downloadedURL(for: artifact, in: modelsDirectory)
+        },
+        dev: (ASRModelArtifact) -> URL? = { artifact in ModelLocator.devCheckoutURL(for: artifact) },
         fileExists: (String) -> Bool = { path in FileManager.default.fileExists(atPath: path) },
-        isVerified: (URL, ASRModelChoice) -> Bool = { url, choice in
-            ModelVerifier.VerdictStore.shared.isVerified(url, for: choice)
+        isVerified: (URL, ASRModelArtifact) -> Bool = { url, artifact in
+            ModelVerifier.VerdictStore.shared.isVerified(url, for: artifact)
+        },
+        retirement: ModelLegacyRetirement = .shared
+    ) -> ResolvedASRModel? {
+        let candidates = choice.artifacts.filter { artifact in
+            !retirement.isRetired(artifact, for: choice)
         }
-    ) -> URL? {
-        if let bundledURL = bundled(choice), isVerified(bundledURL, choice) {
-            return bundledURL
+        for artifact in candidates {
+            let url = downloaded(artifact)
+            if fileExists(url.path), isVerified(url, artifact) {
+                return ResolvedASRModel(choice: choice, artifact: artifact, url: url, source: .downloaded)
+            }
         }
-        let downloadedURL = downloaded(choice)
-        if fileExists(downloadedURL.path), isVerified(downloadedURL, choice) {
-            return downloadedURL
+        for artifact in candidates {
+            if let url = bundled(artifact), fileExists(url.path), isVerified(url, artifact) {
+                return ResolvedASRModel(choice: choice, artifact: artifact, url: url, source: .bundled)
+            }
         }
-        if let devURL = dev(choice), fileExists(devURL.path), isVerified(devURL, choice) {
-            return devURL
+        for artifact in candidates {
+            if let url = dev(artifact), fileExists(url.path), isVerified(url, artifact) {
+                return ResolvedASRModel(
+                    choice: choice, artifact: artifact, url: url, source: .debugCheckout
+                )
+            }
         }
         return nil
     }

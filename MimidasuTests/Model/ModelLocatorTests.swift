@@ -2,17 +2,30 @@ import Foundation
 @testable import Mimidasu
 import Testing
 
-/// Tests `ModelLocator` per-choice path composition and `resolve(for:)`'s
-/// bundled → downloaded → dev ordering — the order pinned over injected
-/// candidates, so no real model location is touched. The end-to-end check
-/// against the real downloaded model is environment-gated. The dev fallback
-/// (`models/` at the checkout root via `#filePath`, DEBUG-only) and
-/// `resolve(for:)`'s final `nil` return sit behind the downloaded-model
-/// branch in production and are unreachable via the default locators in the
-/// test host whenever an installed model exists; the nil return itself is
-/// pinned by the injected-candidates tests below.
+/// Tests `ModelLocator`'s artifact path composition and `resolve(for:)`'s
+/// source order — app-owned downloaded files outrank bundled artifacts, which
+/// outrank the DEBUG dev checkout — with the current artifact tried before
+/// legacy artifacts in every layer. Candidates, existence, verification, and
+/// the retirement marker are injected, so no real model location is touched.
 @Suite("ModelLocator", Tier2Trait())
 struct ModelLocatorTests {
+
+    private let temporary: TemporaryDirectory
+
+    init() throws {
+        temporary = try TemporaryDirectory(prefix: "mimidasu-locator")
+    }
+
+    private var modelsDirectory: URL {
+        temporary.url.appendingPathComponent("models", isDirectory: true)
+    }
+
+    private func downloaded(_ artifact: ASRModelArtifact) -> URL {
+        modelsDirectory.appendingPathComponent(artifact.ggufFileName)
+    }
+}
+
+extension ModelLocatorTests {
 
     // MARK: - Path composition
 
@@ -24,35 +37,44 @@ struct ModelLocatorTests {
         #expect(ModelLocator.modelsDirectory.lastPathComponent == "models")
     }
 
-    @Test("downloadedURL composes the choice's file name inside the shared models directory")
+    @Test("downloadedURL composes each artifact's file name inside the models directory")
     func downloadedURLPath() {
         for choice in ASRModelChoice.allCases {
-            #expect(
-                ModelLocator.downloadedURL(for: choice)
-                    == ModelLocator.modelsDirectory.appendingPathComponent(choice.ggufFileName)
-            )
-            #expect(ModelLocator.downloadedURL(for: choice).lastPathComponent == choice.ggufFileName)
-            #expect(
-                ModelLocator.downloadedURL(for: choice).deletingLastPathComponent()
-                    == ModelLocator.modelsDirectory,
-                "every choice lives in the shared models directory"
-            )
+            for artifact in choice.artifacts {
+                #expect(
+                    ModelLocator.downloadedURL(for: artifact)
+                        == ModelLocator.modelsDirectory.appendingPathComponent(artifact.ggufFileName)
+                )
+                #expect(ModelLocator.downloadedURL(for: artifact).lastPathComponent == artifact.ggufFileName)
+                #expect(
+                    ModelLocator.downloadedURL(for: artifact).deletingLastPathComponent()
+                        == ModelLocator.modelsDirectory,
+                    "every artifact lives in the shared models directory"
+                )
+                #expect(
+                    ModelLocator.downloadedURL(for: artifact, in: modelsDirectory)
+                        == modelsDirectory.appendingPathComponent(artifact.ggufFileName)
+                )
+            }
         }
-        let downloadedURLs = Set(
-            ASRModelChoice.allCases.map { choice in ModelLocator.downloadedURL(for: choice) }
-        )
+        let artifacts = ASRModelChoice.allCases.flatMap(\.artifacts)
+        let downloadedURLs = Set(artifacts.map { artifact in ModelLocator.downloadedURL(for: artifact) })
+        #expect(downloadedURLs.count == artifacts.count, "every artifact has a distinct side-by-side path")
+
+        let haas = ASRModelChoice.haas
+        #expect(haas.currentArtifact.ggufFileName != haas.legacyArtifacts[0].ggufFileName)
         #expect(
-            downloadedURLs.count == ASRModelChoice.allCases.count,
-            "each choice resolves to a distinct side-by-side file"
+            ModelLocator.downloadedURL(for: haas.currentArtifact)
+                != ModelLocator.downloadedURL(for: haas.legacyArtifacts[0])
         )
     }
 
-    @Test("downloadURL points at the HuggingFace model file for each choice")
+    @Test("downloadURL points at the HuggingFace model file for each artifact")
     func downloadURLPointsAtHuggingFace() {
-        for choice in ASRModelChoice.allCases {
+        for artifact in ASRModelChoice.allCases.flatMap(\.artifacts) {
             #expect(
-                choice.downloadURL.absoluteString ==
-                    "https://huggingface.co/cstr/\(choice.modelID)/resolve/\(choice.revision)/\(choice.ggufFileName)"
+                artifact.downloadURL.absoluteString ==
+                    "https://huggingface.co/cstr/\(artifact.modelID)/resolve/\(artifact.revision)/\(artifact.ggufFileName)"
             )
         }
     }
@@ -62,8 +84,8 @@ struct ModelLocatorTests {
     /// The app bundle ships no model resource; bundling is a packaging concern.
     @Test("bundledURL is nil when the test host bundle ships no model")
     func bundledURLNilInTestHost() {
-        for choice in ASRModelChoice.allCases {
-            #expect(ModelLocator.bundledURL(for: choice) == nil)
+        for artifact in ASRModelChoice.allCases.flatMap(\.artifacts) {
+            #expect(ModelLocator.bundledURL(for: artifact) == nil)
         }
     }
 
@@ -72,74 +94,119 @@ struct ModelLocatorTests {
     @Test(
         "resolve returns the downloaded Lite model when it is verified",
         .enabled(if: ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
-            ModelLocator.downloadedURL(for: .lite), for: .lite
+            ModelLocator.downloadedURL(for: ASRModelChoice.lite.currentArtifact),
+            for: ASRModelChoice.lite.currentArtifact
         ))
     )
     func resolveReturnsVerifiedDownloaded() {
-        #expect(ModelLocator.resolve(for: .lite) == ModelLocator.downloadedURL(for: .lite))
+        let resolved = ModelLocator.resolve(for: .lite)
+
+        #expect(resolved?.url == ModelLocator.downloadedURL(for: ASRModelChoice.lite.currentArtifact))
+        #expect(resolved?.artifact == ASRModelChoice.lite.currentArtifact)
+        #expect(resolved?.source == .downloaded)
     }
 
-    @Test("the default lookup over the real environment returns nil or a verified file")
+    @Test("the default lookup over the real environment returns nil or a verified artifact")
     func defaultResolveIsSelfConsistent() {
         for choice in ASRModelChoice.allCases {
             let resolved = ModelLocator.resolve(for: choice)
 
             if let resolved {
-                #expect(FileManager.default.fileExists(atPath: resolved.path))
-                #expect(ModelVerifier.VerdictStore.sharedReadOnly.isVerified(resolved, for: choice))
+                #expect(FileManager.default.fileExists(atPath: resolved.url.path))
+                #expect(ModelVerifier.VerdictStore.sharedReadOnly.isVerified(resolved.url, for: resolved.artifact))
+                #expect(resolved.choice == choice)
+                #expect(choice.artifacts.contains(resolved.artifact))
             }
         }
     }
 
     // MARK: - resolve (injected candidates)
 
-    @Test("a verified bundled model wins over a verified download")
-    func verifiedBundledWins() {
-        let bundled = URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf")
+    @Test("a verified app-owned download outranks a verified bundled copy and dev fallback")
+    func downloadedOutranksBundledAndDev() {
+        let bundledURL = URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf")
+        let devURL = URL(fileURLWithPath: "/tmp/mimidasu-dev.gguf")
 
         let resolved = ModelLocator.resolve(
             for: .lite,
-            bundled: { _ in bundled },
-            downloaded: { _ in URL(fileURLWithPath: "/tmp/mimidasu-downloaded.gguf") },
-            dev: { _ in nil },
+            bundled: { _ in bundledURL },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in devURL },
             fileExists: { _ in true },
-            isVerified: { url, _ in url == bundled }
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
         )
 
-        #expect(resolved == bundled)
+        #expect(
+            resolved == makeResolvedModel(
+                choice: .lite, artifact: .senseVoiceSmall, url: downloaded(.senseVoiceSmall), source: .downloaded
+            )
+        )
+        #expect(resolved?.isAppOwned == true)
     }
 
-    @Test("an unverified bundled model falls through to a verified download")
-    func unverifiedBundledFallsThroughToDownloaded() {
-        let bundled = URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf")
-        let downloaded = URL(fileURLWithPath: "/tmp/mimidasu-downloaded.gguf")
+    @Test("a verified bundled copy wins over the dev fallback when no download verifies")
+    func bundledWinsOverDev() {
+        let bundledURL = URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf")
+        let devURL = URL(fileURLWithPath: "/tmp/mimidasu-dev.gguf")
 
         let resolved = ModelLocator.resolve(
             for: .lite,
-            bundled: { _ in bundled },
-            downloaded: { _ in downloaded },
-            dev: { _ in nil },
+            bundled: { _ in bundledURL },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in devURL },
             fileExists: { _ in true },
-            isVerified: { url, _ in url == downloaded }
+            isVerified: { url, _ in url == bundledURL },
+            retirement: makeRetirement()
         )
 
-        #expect(resolved == downloaded)
+        #expect(
+            resolved == makeResolvedModel(
+                choice: .lite, artifact: .senseVoiceSmall, url: bundledURL, source: .bundled
+            )
+        )
+        #expect(resolved?.isAppOwned == false)
     }
 
-    @Test("an unverified download falls through to a verified dev checkout model")
-    func unverifiedDownloadedFallsThroughToDev() {
-        let dev = URL(fileURLWithPath: "/tmp/mimidasu-dev/models/model.gguf")
+    @Test("an unverified download falls through to a verified bundled copy")
+    func unverifiedDownloadedFallsThroughToBundled() {
+        let bundledURL = URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf")
+
+        let resolved = ModelLocator.resolve(
+            for: .lite,
+            bundled: { _ in bundledURL },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { _ in true },
+            isVerified: { url, _ in url == bundledURL },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved?.url == bundledURL)
+        #expect(resolved?.source == .bundled)
+        #expect(resolved?.artifact == .senseVoiceSmall)
+    }
+
+    @Test("the dev checkout is the last-resort source and is never app-owned")
+    func devIsLastResort() {
+        let devURL = URL(fileURLWithPath: "/tmp/mimidasu-dev/models/model.gguf")
 
         let resolved = ModelLocator.resolve(
             for: .lite,
             bundled: { _ in nil },
-            downloaded: { _ in URL(fileURLWithPath: "/tmp/mimidasu-downloaded.gguf") },
-            dev: { _ in dev },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in devURL },
             fileExists: { _ in true },
-            isVerified: { url, _ in url == dev }
+            isVerified: { url, _ in url == devURL },
+            retirement: makeRetirement()
         )
 
-        #expect(resolved == dev)
+        #expect(
+            resolved == makeResolvedModel(
+                choice: .lite, artifact: .senseVoiceSmall, url: devURL, source: .debugCheckout
+            )
+        )
+        #expect(resolved?.isAppOwned == false)
     }
 
     @Test("resolve is nil when no candidate exists or verifies")
@@ -147,44 +214,294 @@ struct ModelLocatorTests {
         let resolved = ModelLocator.resolve(
             for: .full,
             bundled: { _ in URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf") },
-            downloaded: { _ in URL(fileURLWithPath: "/tmp/mimidasu-downloaded.gguf") },
+            downloaded: { artifact in downloaded(artifact) },
             dev: { _ in URL(fileURLWithPath: "/tmp/mimidasu-dev.gguf") },
             fileExists: { _ in false },
-            isVerified: { _, _ in false }
+            isVerified: { _, _ in false },
+            retirement: makeRetirement()
         )
 
         #expect(resolved == nil)
     }
 
-    @Test("resolve composes the choice's candidates per choice")
-    func resolveUsesChoiceCandidates() {
-        let liteURL = URL(fileURLWithPath: "/tmp/lite.gguf")
-        let fullURL = URL(fileURLWithPath: "/tmp/full.gguf")
+    @Test("a verified candidate that does not exist never resolves")
+    func existenceGatesEveryLayer() {
+        let resolved = ModelLocator.resolve(
+            for: .full,
+            bundled: { _ in URL(fileURLWithPath: "/tmp/mimidasu-bundled.gguf") },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in URL(fileURLWithPath: "/tmp/mimidasu-dev.gguf") },
+            fileExists: { _ in false },
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
+        )
 
+        #expect(resolved == nil)
+    }
+
+    @Test("resolve composes each choice's current artifact per choice")
+    func resolveUsesChoiceArtifacts() {
         let resolvedLite = ModelLocator.resolve(
             for: .lite,
             bundled: { _ in nil },
-            downloaded: { _ in liteURL },
+            downloaded: { artifact in downloaded(artifact) },
             dev: { _ in nil },
             fileExists: { _ in true },
-            isVerified: { _, _ in true }
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
         )
         let resolvedFull = ModelLocator.resolve(
             for: .full,
             bundled: { _ in nil },
-            downloaded: { _ in fullURL },
+            downloaded: { artifact in downloaded(artifact) },
             dev: { _ in nil },
             fileExists: { _ in true },
-            isVerified: { _, _ in true }
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
         )
 
-        #expect(resolvedLite == liteURL)
-        #expect(resolvedFull == fullURL)
+        #expect(resolvedLite?.artifact == ASRModelChoice.lite.currentArtifact)
+        #expect(resolvedLite?.url == downloaded(ASRModelChoice.lite.currentArtifact))
+        #expect(resolvedFull?.artifact == ASRModelChoice.full.currentArtifact)
+        #expect(resolvedFull?.url == downloaded(ASRModelChoice.full.currentArtifact))
     }
+
+    @Test("within a layer the current target is tried before legacy, then bundled, then dev")
+    func currentBeforeLegacyAndLayerOrder() {
+        let haas = ASRModelChoice.haas
+        let current = haas.currentArtifact
+        let legacy = haas.legacyArtifacts[0]
+        let bundledURL = URL(fileURLWithPath: "/tmp/bundled/models.gguf")
+        let devURL = URL(fileURLWithPath: "/tmp/dev/models.gguf")
+        var verifiedChecks: [String] = []
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in bundledURL },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in devURL },
+            fileExists: { _ in true },
+            isVerified: { _, artifact in
+                verifiedChecks.append(artifact.ggufFileName)
+                return false
+            },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved == nil)
+        #expect(verifiedChecks == [
+            current.ggufFileName, legacy.ggufFileName,
+            current.ggufFileName, legacy.ggufFileName,
+            current.ggufFileName, legacy.ggufFileName
+        ])
+    }
+
+    @Test("a verified current v1.5 download wins over legacy and reports its own identity")
+    func currentV15WinsOverLegacy() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let current = haas.currentArtifact
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { _ in true },
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved?.artifact == current)
+        #expect(resolved?.artifact.modelID == "Haas-ja-v1.5-GGUF")
+        #expect(resolved?.url == downloaded(current))
+        #expect(resolved?.source == .downloaded)
+        #expect(resolved?.artifact != legacy)
+    }
+
+    @Test("an app-owned verified legacy v1.0 resolves when v1.5 is missing or unverified")
+    func verifiedLegacyResolvesWhenCurrentMissing() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let currentURL = downloaded(haas.currentArtifact)
+        let legacyURL = downloaded(legacy)
+
+        let missingCurrent = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { path in path == legacyURL.path },
+            isVerified: { _, _ in true },
+            retirement: makeRetirement()
+        )
+        #expect(missingCurrent?.artifact == legacy)
+        #expect(missingCurrent?.url == legacyURL)
+        #expect(missingCurrent?.source == .downloaded)
+        #expect(missingCurrent?.isAppOwned == true)
+        #expect(missingCurrent?.artifact.modelID == "Haas-ja-v1.0-GGUF")
+
+        let corruptCurrent = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { _ in true },
+            isVerified: { url, _ in url == legacyURL },
+            retirement: makeRetirement()
+        )
+        #expect(corruptCurrent?.artifact == legacy)
+        #expect(corruptCurrent?.url == legacyURL)
+        #expect(corruptCurrent?.url != currentURL)
+    }
+
+    @Test("a corrupt legacy file with no usable current target resolves to nil")
+    func corruptLegacyResolvesNil() {
+        let haas = ASRModelChoice.haas
+        let legacyURL = downloaded(haas.legacyArtifacts[0])
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { path in path == legacyURL.path },
+            isVerified: { _, _ in false },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved == nil)
+    }
+
+    @Test("wrong bytes at the v1.5 path are rejected, never resolved as v1.5")
+    func wrongV15BytesRejected() {
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { _ in true },
+            isVerified: { _, _ in false },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved == nil)
+    }
+
+    @Test("a retired legacy pin is skipped in every layer, even if its file verifies")
+    func retiredLegacyIsSkipped() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let defaults = makeIsolatedDefaults("ModelLocatorRetirement")
+        let retirement = ModelLegacyRetirement(defaults: defaults)
+        retirement.retire(legacy, for: .haas)
+        var seenByDownloaded: [String] = []
+        var seenByBundled: [String] = []
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { artifact in
+                seenByBundled.append(artifact.ggufFileName)
+                return downloaded(artifact)
+            },
+            downloaded: { artifact in
+                seenByDownloaded.append(artifact.ggufFileName)
+                return downloaded(artifact)
+            },
+            dev: { artifact in downloaded(artifact) },
+            fileExists: { _ in true },
+            isVerified: { _, artifact in artifact == legacy },
+            // A fresh instance over the same defaults sees the persisted marker.
+            retirement: ModelLegacyRetirement(defaults: defaults)
+        )
+
+        #expect(resolved == nil, "no layer may resolve the retired legacy artifact")
+        #expect(seenByDownloaded == [haas.currentArtifact.ggufFileName])
+        #expect(seenByBundled == [haas.currentArtifact.ggufFileName])
+    }
+
+    @Test("a dev-checkout v1.5 copy never hides a verified app-owned legacy v1.0")
+    func devV15DoesNotHideDownloadedLegacy() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let legacyDownloaded = downloaded(legacy)
+        let devDirectory = temporary.url.appendingPathComponent("dev-models", isDirectory: true)
+        let currentDownloaded = downloaded(haas.currentArtifact)
+        let currentDev = devDirectory.appendingPathComponent(haas.currentArtifact.ggufFileName)
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { artifact in devDirectory.appendingPathComponent(artifact.ggufFileName) },
+            fileExists: { path in
+                path == legacyDownloaded.path || path == currentDev.path
+            },
+            isVerified: { url, _ in
+                url == legacyDownloaded || url == currentDev
+            },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved?.artifact == legacy)
+        #expect(resolved?.url == legacyDownloaded)
+        #expect(resolved?.source == .downloaded)
+        #expect(resolved?.url != currentDev)
+        #expect(resolved?.url != currentDownloaded)
+    }
+
+    @Test("a dev-only legacy artifact resolves as non-app-owned debug fallback")
+    func devOnlyLegacyIsNotAppOwned() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let devDirectory = temporary.url.appendingPathComponent("dev-models", isDirectory: true)
+        let devLegacy = devDirectory.appendingPathComponent(legacy.ggufFileName)
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { _ in nil },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { artifact in devDirectory.appendingPathComponent(artifact.ggufFileName) },
+            fileExists: { path in path == devLegacy.path },
+            isVerified: { url, _ in url == devLegacy },
+            retirement: makeRetirement()
+        )
+
+        #expect(resolved?.artifact == legacy)
+        #expect(resolved?.url == devLegacy)
+        #expect(resolved?.source == .debugCheckout)
+        #expect(resolved?.isAppOwned == false)
+    }
+
+    @Test("an app-owned legacy does not fall back to a bundled legacy when retired")
+    func retiredLegacySkipsBundledFallback() {
+        let haas = ASRModelChoice.haas
+        let legacy = haas.legacyArtifacts[0]
+        let retirement = makeRetirement()
+        retirement.retireLegacyArtifacts(of: .haas)
+
+        let resolved = ModelLocator.resolve(
+            for: .haas,
+            bundled: { artifact in downloaded(artifact) },
+            downloaded: { artifact in downloaded(artifact) },
+            dev: { _ in nil },
+            fileExists: { _ in true },
+            isVerified: { url, artifact in
+                artifact == legacy && url == downloaded(legacy)
+            },
+            retirement: retirement
+        )
+
+        #expect(resolved == nil)
+    }
+
+    // MARK: - default closures
 
     @Test("the default candidate locators fall through to nil when nothing exists")
     func defaultClosuresFallThroughToNil() {
-        let resolved = ModelLocator.resolve(for: .full, fileExists: { _ in false })
+        let resolved = ModelLocator.resolve(
+            for: .full, fileExists: { _ in false }, retirement: makeRetirement()
+        )
 
         #expect(resolved == nil)
     }
@@ -192,12 +509,12 @@ struct ModelLocatorTests {
     /// Skipping the bundled and dev candidates drives the default
     /// verification gate against the real downloaded-model candidate: a
     /// missing/uninstalled file fails the pinned-digest check, so nothing
-    /// resolves. Machines with an authentic installed `.full` model skip —
-    /// there the downloaded arm legitimately wins.
+    /// resolves.
     @Test(
         "the default verification gate consults the real verifier",
         .enabled(if: !ModelVerifier.VerdictStore.sharedReadOnly.isVerified(
-            ModelLocator.downloadedURL(for: .full), for: .full
+            ModelLocator.downloadedURL(for: ASRModelChoice.full.currentArtifact),
+            for: ASRModelChoice.full.currentArtifact
         ))
     )
     func defaultIsVerifiedGateConsultsRealVerifier() {
@@ -205,7 +522,8 @@ struct ModelLocatorTests {
             for: .full,
             bundled: { _ in URL(fileURLWithPath: "/tmp/mimidasu-missing.gguf") },
             dev: { _ in nil },
-            fileExists: { _ in true }
+            fileExists: { _ in true },
+            retirement: makeRetirement()
         )
 
         #expect(resolved == nil, "only an authentic model passes the default gate")
@@ -213,10 +531,10 @@ struct ModelLocatorTests {
 
     @Test("the dev checkout points at the repo-relative models directory")
     func devCheckoutURLIsRepoRelative() {
-        for choice in ASRModelChoice.allCases {
-            let url = ModelLocator.devCheckoutURL(for: choice)
+        for artifact in ASRModelChoice.allCases.flatMap(\.artifacts) {
+            let url = ModelLocator.devCheckoutURL(for: artifact)
 
-            #expect(url?.path.hasSuffix("models/\(choice.ggufFileName)") == true)
+            #expect(url?.path.hasSuffix("models/\(artifact.ggufFileName)") == true)
         }
     }
 }
