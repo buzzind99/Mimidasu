@@ -361,10 +361,11 @@ enum FileImportUICopy {
 
     // MARK: - Steps copy
 
-    /// Step one's subtitle, naming the picked model.
-    static func stepOneSubtitle(model: ASRModelChoice) -> String {
+    /// Step one's subtitle, naming the picked model choice and the resolved
+    /// artifact the run will load.
+    static func stepOneSubtitle(model: ASRModelChoice, modelName: String) -> String {
         "Transcribes Japanese speech from the audio track using the "
-            + "\(model.displayName) (\(model.modelName)) model."
+            + "\(model.displayName) (\(modelName)) model."
     }
 
     /// Step two's subtitle.

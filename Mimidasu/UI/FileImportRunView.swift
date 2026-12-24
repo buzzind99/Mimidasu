@@ -15,11 +15,17 @@ struct FileImportRunView: View {
         staging.progress
     }
 
+    /// The resolved display name of the artifact this run will use: the
+    /// installed legacy name while v1.0 is resolved, otherwise the target.
+    private var modelName: String {
+        model.resolvedModelName(for: staging.picks.modelChoice)
+    }
+
     private var brief: (title: String, body: String) {
         FileImportUICopy.runBrief(
             jobState: staging.jobState,
             fileName: staging.fileName,
-            modelName: staging.picks.modelChoice.modelName,
+            modelName: modelName,
             sentencesSaved: progress?.sentencesSaved
         )
     }
@@ -28,7 +34,7 @@ struct FileImportRunView: View {
         FileImportUICopy.runStripReadouts(
             jobState: staging.jobState,
             progress: progress,
-            modelName: staging.picks.modelChoice.modelName
+            modelName: modelName
         )
     }
 
@@ -122,7 +128,9 @@ struct FileImportRunView: View {
 
     private var stepSubtitles: [String] {
         [
-            FileImportUICopy.stepOneSubtitle(model: staging.picks.modelChoice),
+            FileImportUICopy.stepOneSubtitle(
+                model: staging.picks.modelChoice, modelName: modelName
+            ),
             FileImportUICopy.stepTwoSubtitle,
             FileImportUICopy.stepThreeSubtitle(
                 translateAfter: staging.picks.translateAfter,

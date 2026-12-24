@@ -202,7 +202,7 @@ struct FileImportSurfaceTests {
 
     @Test("step subtitles name the model, the archive, and the translation")
     func stepSubtitleCopy() {
-        #expect(FileImportUICopy.stepOneSubtitle(model: .haas)
+        #expect(FileImportUICopy.stepOneSubtitle(model: .haas, modelName: "Haas-ja-v1.0")
             == "Transcribes Japanese speech from the audio track using the "
             + "Balanced (Haas-ja-v1.0) model.")
         #expect(FileImportUICopy.stepTwoSubtitle

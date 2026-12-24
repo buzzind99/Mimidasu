@@ -59,8 +59,8 @@ extension FileImportSurfaceTests {
     private func surfaceModel(staging: StagedImportState) -> AppModel {
         let model = makeIdleModel(suite: "test.FileImportSurfaceRender.\(UUID().uuidString)")
         model.modelAvailability = [
-            .haas: URL(fileURLWithPath: "/tmp/haas-ja-v1.0.gguf"),
-            .lite: URL(fileURLWithPath: "/tmp/sensevoice-small.gguf")
+            .haas: resolvedModel(.haas, url: URL(fileURLWithPath: "/tmp/haas-ja-v1.5.gguf")),
+            .lite: resolvedModel(.lite, url: URL(fileURLWithPath: "/tmp/sensevoice-small.gguf"))
         ]
         model.importStaging = staging
         return model

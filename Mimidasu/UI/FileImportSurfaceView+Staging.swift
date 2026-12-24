@@ -169,7 +169,7 @@ extension FileImportStagingView {
     /// One model card: the radio, the name with its Default tag, the
     /// model file name, and the not-downloaded end note.
     func modelCard(_ choice: ASRModelChoice) -> some View {
-        let isAvailable = model.resolvedModelURL(for: choice) != nil
+        let isAvailable = model.resolvedModel(for: choice) != nil
         let isSelected = choice == picks.modelChoice
         let isDefault = isAvailable && choice == model.asrModelSettings.selected
         return Button {
@@ -222,7 +222,7 @@ extension FileImportStagingView {
                             .background(Capsule().fill(FileImportPalette.tealSoft))
                     }
                 }
-                Text(choice.modelName)
+                Text(model.resolvedModelName(for: choice))
                     .font(.system(size: 10.2))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
@@ -240,7 +240,7 @@ extension FileImportStagingView {
     /// The card's spoken name: the model, its file name, and the
     /// Default or not-downloaded state when either stands.
     func modelCardLabel(choice: ASRModelChoice, isDefault: Bool, isAvailable: Bool) -> String {
-        var label = "\(choice.displayName), \(choice.modelName)"
+        var label = "\(choice.displayName), \(model.resolvedModelName(for: choice))"
         if isDefault {
             label += ", Default"
         }
