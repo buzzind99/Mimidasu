@@ -20,10 +20,14 @@ struct ModelInventoryTests {
     @Test("installed returns app-owned entries in picker order regardless of dictionary order")
     func installedKeepsPickerOrder() {
         let directory = temporary.url
-        let availability: [ASRModelChoice: URL] = [
-            .full: directory.appendingPathComponent("full.gguf"),
-            .lite: directory.appendingPathComponent("lite.gguf"),
-            .haas: directory.appendingPathComponent("haas.gguf")
+        let availability: [ASRModelChoice: ResolvedASRModel] = [
+            .full: makeResolvedModel(choice: .full, url: directory.appendingPathComponent("full.gguf")),
+            .lite: makeResolvedModel(choice: .lite, url: directory.appendingPathComponent("lite.gguf")),
+            .haas: makeResolvedModel(
+                choice: .haas,
+                artifact: .haasV10,
+                url: directory.appendingPathComponent("haas.gguf")
+            )
         ]
 
         #expect(
@@ -35,16 +39,47 @@ struct ModelInventoryTests {
     @Test("installed drops entries whose file is not directly in the models directory")
     func installedDropsOutsideEntries() {
         let directory = temporary.url
-        let availability: [ASRModelChoice: URL] = [
-            .lite: directory.appendingPathComponent("lite.gguf"),
-            .haas: directory.appendingPathComponent("sub").appendingPathComponent("haas.gguf"),
-            .full: directory.deletingLastPathComponent().appendingPathComponent("full.gguf")
+        let availability: [ASRModelChoice: ResolvedASRModel] = [
+            .lite: makeResolvedModel(choice: .lite, url: directory.appendingPathComponent("lite.gguf")),
+            .haas: makeResolvedModel(
+                choice: .haas,
+                url: directory.appendingPathComponent("sub").appendingPathComponent("haas.gguf")
+            ),
+            .full: makeResolvedModel(
+                choice: .full,
+                url: directory.deletingLastPathComponent().appendingPathComponent("full.gguf")
+            )
         ]
 
         #expect(
             ModelInventory.installed(in: availability, modelsDirectory: directory) == [.lite],
             "a nested or sibling file is not app-owned"
         )
+    }
+
+    @Test("installed treats bundled and dev-checkout resolutions outside the directory as non-app-owned")
+    func installedDropsNonAppOwnedSources() {
+        let directory = temporary.url
+        let availability: [ASRModelChoice: ResolvedASRModel] = [
+            .lite: makeResolvedModel(
+                choice: .lite,
+                url: URL(fileURLWithPath: "/tmp/bundled/lite.gguf"),
+                source: .bundled
+            ),
+            .haas: makeResolvedModel(
+                choice: .haas,
+                artifact: .haasV10,
+                url: directory.appendingPathComponent("haas.gguf"),
+                source: .downloaded
+            ),
+            .full: makeResolvedModel(
+                choice: .full,
+                url: URL(fileURLWithPath: "/tmp/dev/full.gguf"),
+                source: .debugCheckout
+            )
+        ]
+
+        #expect(ModelInventory.installed(in: availability, modelsDirectory: directory) == [.haas])
     }
 
     // MARK: - isAppOwned
