@@ -33,7 +33,8 @@ struct SessionControllerCheckoutEdgeTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: makeEngine,
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
     }
 
@@ -382,6 +383,8 @@ struct SessionControllerCheckoutEdgeTests {
 
         #expect(controller.resident.retired)
         #expect(controller.resident.runtimePoisoned)
+        #expect(controller.runtimeQuarantined)
+        #expect(controller.runtimeQuarantine.isQuarantined)
         #expect(controller.resident.cachedEngine == nil)
         #expect(controller.resident.warmedModelPath == nil)
         #expect(library.closeSessionCount == 0, "the latch drops the engine without closing it")

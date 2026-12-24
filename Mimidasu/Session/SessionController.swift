@@ -45,6 +45,20 @@ final class SessionController {
     /// retirement, and borrower leases. `begin`, checkout, warm-up, and quit
     /// all go through it.
     let resident: ResidentASREngine
+    /// Reports whether a model update is in flight; session starts and
+    /// checkouts refuse while it returns true. Nil blocks nothing.
+    var isModelUpdateInFlight: (() -> Bool)?
+
+    /// The process-wide runtime quarantine consulted by every ASR entry point.
+    var runtimeQuarantine: ASRRuntimeQuarantine {
+        resident.quarantine
+    }
+
+    /// True when the runtime is poisoned or quarantined and speech models
+    /// must not be used until the app restarts.
+    var runtimeQuarantined: Bool {
+        resident.runtimeQuarantined
+    }
 
     /// A session is about to run: clear transcript state.
     var onSessionBegin: (() -> Void)?
@@ -139,7 +153,8 @@ final class SessionController {
         },
         silenceGracePeriod: Duration = SessionController.noAudioWarningDelay,
         translationDrainTimeout: TimeInterval = SessionController.translationDrainTimeout,
-        resident: ResidentASREngine? = nil
+        resident: ResidentASREngine? = nil,
+        quarantine: ASRRuntimeQuarantine = .shared
     ) {
         self.live = live
         self.latency = latency
@@ -149,10 +164,21 @@ final class SessionController {
         self.warmUpEnabled = warmUpEnabled
         self.silenceGracePeriod = silenceGracePeriod
         self.translationDrainTimeout = translationDrainTimeout
-        self.resident = resident ?? ResidentASREngine(makeEngine: makeEngine)
+        self.resident = resident
+            ?? ResidentASREngine(makeEngine: makeEngine, quarantine: quarantine)
     }
 
     // MARK: - Session control
+
+    /// Refuses session work while a model update claims the runtime, before
+    /// any claim or suspension; the refusal surfaces on the unavailable
+    /// channel and is thrown.
+    func throwIfModelUpdateInFlight() throws {
+        guard isModelUpdateInFlight?() == true else { return }
+        let failure = ASREngineError.createFailed("Model update in progress")
+        onEngineUnavailable?(failure)
+        throw failure
+    }
 
     /// Brings up engine → capture → buffer. Returns `false` when no model is
     /// available (caller maps that to `.needsModel`); throws an
@@ -165,6 +191,7 @@ final class SessionController {
     /// `targetLang` is the selected translation target's BCP-47 code for
     /// session metadata.
     func begin(modelURL: URL?, modelID: String, targetLang: String = "en") async throws -> Bool {
+        try throwIfModelUpdateInFlight()
         // Claim the begin slot synchronously at entry, before any
         // suspension (transition tail, capture, prepare): a checkout
         // arriving while this begin is suspended still sees the claim

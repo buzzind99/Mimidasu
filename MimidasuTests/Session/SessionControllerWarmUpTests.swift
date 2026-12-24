@@ -43,7 +43,8 @@ struct SessionControllerWarmUpTests {
                 return ASREngineBuild(engine: call == 2 ? bad : good)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         let otherURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
 
@@ -78,7 +79,8 @@ struct SessionControllerWarmUpTests {
                 return ASREngineBuild(engine: engine)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
 
@@ -125,7 +127,8 @@ struct SessionControllerWarmUpTests {
                 return ASREngineBuild(engine: good)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
         let successorURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
@@ -303,7 +306,8 @@ struct SessionControllerWarmUpTests {
             makeCapture: {
                 ScriptedCapture(log: log, startError: outcome.captureStartError)
             },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
     }
 
@@ -376,7 +380,8 @@ struct SessionControllerWarmUpTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: crispEngine) },
             makeCapture: { ScriptedCapture(log: nativeLog) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
 
         let started = try await native.begin(modelURL: modelFileURL, modelID: sessionModelID)
@@ -390,12 +395,96 @@ struct SessionControllerWarmUpTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: mock) },
             makeCapture: { ScriptedCapture(log: mockLog) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
 
         let mockStarted = try await mockController.begin(modelURL: warmUpModelURL, modelID: sessionModelID)
 
         #expect(mockStarted)
         #expect(mockController.resident.warmedModelPath == nil, "a mock loads nothing, so it records nothing")
+    }
+}
+
+@MainActor
+@Suite("SessionController update gate", Tier2Trait())
+struct SessionControllerUpdateGateTests {
+    private let warmUpModelURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup.gguf")
+
+    @Test("a held update target freezes warm-up and defers other-model warm-up through the controller")
+    func holdUpdateTargetDefersOtherWarmUp() async {
+        let log = CallLog()
+        let factoryCalls = SessionControllerWarmUpTests.FactoryCallCounter()
+        let engine = ScriptedASREngine(log: log, isMock: false)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                _ = factoryCalls.bump()
+                log.record("factory")
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
+        )
+        let targetURL = URL(fileURLWithPath: "/tmp/mimidasu-update-target.gguf")
+        let liteURL = URL(fileURLWithPath: "/tmp/mimidasu-update-lite.gguf")
+        await controller.warmUpIfNeeded(modelURL: targetURL)
+        #expect(controller.resident.warmedModelPath == targetURL.path)
+
+        controller.holdUpdateTarget(targetURL.path)
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: targetURL) == nil)
+        await controller.warmUpIfNeeded(modelURL: liteURL)
+
+        #expect(factoryCalls.current == 1, "the held target was neither rebuilt nor evicted")
+        #expect(log.names == ["factory", "engine.prepare"])
+        #expect(controller.resident.cachedEngine === engine)
+        #expect(controller.resident.cachedPath == targetURL.path)
+        #expect(controller.resident.warmedModelPath == targetURL.path)
+        #expect(controller.releaseUpdateHold() == liteURL.path)
+
+        let outcome = await controller.prepareUpdateEviction(targetPath: targetURL.path)
+        #expect(outcome == .evicted)
+        #expect(controller.resident.cachedEngine == nil)
+        #expect(controller.resident.warmedModelPath == nil)
+    }
+
+    @Test("a quarantined controller refuses warm-up scheduling until reset")
+    func quarantineBlocksWarmUpScheduling() async {
+        let quarantine = ASRRuntimeQuarantine()
+        let log = CallLog()
+        let factoryCalls = SessionControllerWarmUpTests.FactoryCallCounter()
+        let engine = ScriptedASREngine(log: log, isMock: false)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                _ = factoryCalls.bump()
+                log.record("factory")
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true },
+            quarantine: quarantine
+        )
+        quarantine.latch()
+
+        #expect(controller.runtimeQuarantine === quarantine)
+        #expect(controller.runtimeQuarantined)
+        #expect(controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL) == nil)
+        await controller.warmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(factoryCalls.current == 0)
+        #expect(log.names.isEmpty)
+        #expect(controller.resident.warmedModelPath == nil)
+        #expect(
+            await controller.prepareUpdateEviction(targetPath: warmUpModelURL.path) == .runtimePoisoned
+        )
+
+        quarantine.resetForTesting()
+        #expect(!controller.runtimeQuarantined)
+        let task = controller.scheduleWarmUpIfNeeded(modelURL: warmUpModelURL)
+        #expect(task != nil)
+        await task?.value
+        #expect(controller.resident.warmedModelPath == warmUpModelURL.path)
+        #expect(factoryCalls.current == 1)
     }
 }

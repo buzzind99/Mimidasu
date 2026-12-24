@@ -35,11 +35,11 @@ enum ProductionSiteTable {
     static let sites: [Site] = [
         Site(
             number: 1, file: "Mimidasu/State/AppModel+Session.swift",
-            function: "refreshModelAvailability", action: .modelResolved(resolved: false)
+            function: "applyPublishedSelection", action: .modelResolved(resolved: false)
         ),
         Site(
             number: 2, file: "Mimidasu/State/AppModel+Session.swift",
-            function: "refreshModelAvailability", action: .modelResolved(resolved: true)
+            function: "applyPublishedSelection", action: .modelResolved(resolved: true)
         ),
         Site(
             number: 3, file: "Mimidasu/State/AppModel.swift",

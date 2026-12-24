@@ -24,7 +24,8 @@ struct SessionControllerEngineBuildTests {
             translationQueue: TranslationQueue(),
             makeEngine: build,
             makeCapture: { capture },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         return (controller, capture)
     }

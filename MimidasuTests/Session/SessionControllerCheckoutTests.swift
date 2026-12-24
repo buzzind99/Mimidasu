@@ -109,7 +109,8 @@ struct SessionControllerCheckoutTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { url, allowMock in factory.makeEngine(url: url, allowMock: allowMock) },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
         let successorURL = URL(fileURLWithPath: "/tmp/mimidasu-warmup-other.gguf")
@@ -167,7 +168,8 @@ struct SessionControllerCheckoutTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: mock) },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         var unavailable: [ASREngineError] = []
         var resolvedFired = false
@@ -195,7 +197,8 @@ struct SessionControllerCheckoutTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(failure: failure) },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         var unavailable: [ASREngineError] = []
         controller.onEngineUnavailable = { buildFailure in unavailable.append(buildFailure) }
@@ -227,7 +230,8 @@ struct SessionControllerCheckoutTests {
                 return ASREngineBuild(engine: good)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         var unavailable: [ASREngineError] = []
         var resolvedFired = false
@@ -274,7 +278,8 @@ struct SessionControllerCheckoutTests {
                 return ASREngineBuild(engine: crispEngine)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         var resolvedFired = false
         controller.onCheckoutResolved = { _, _ in resolvedFired = true }
@@ -291,6 +296,73 @@ struct SessionControllerCheckoutTests {
             "resolution fires only on delivery — this checkout aborted before prepare"
         )
         #expect(library.openSessionCount == 0, "prepare never ran")
+    }
+
+    @Test("checkout refuses while a model update is in flight without building or claiming")
+    func checkoutRefusesDuringModelUpdate() async {
+        let log = CallLog()
+        let calls = Mutex(0)
+        let engine = ScriptedASREngine(log: log, isMock: false)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                _ = calls.withLock { count in count += 1 }
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
+        )
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        controller.isModelUpdateInFlight = { true }
+        let failure = ASREngineError.createFailed("Model update in progress")
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }
+        }
+
+        #expect(thrown == failure)
+        #expect(unavailable == [failure], "the refusal surfaces once on the unavailable channel")
+        #expect(calls.withLock { count in count } == 0)
+        #expect(log.names.isEmpty)
+        #expect(!controller.resident.checkoutInProgress)
+        #expect(!controller.resident.importLeaseHeld && !controller.resident.hasActiveLease)
+        #expect(controller.resident.cachedEngine == nil)
+    }
+
+    @Test("checkout refuses with the restart message once the runtime is quarantined")
+    func checkoutRefusesWhenQuarantined() async {
+        let quarantine = ASRRuntimeQuarantine()
+        let log = CallLog()
+        let calls = Mutex(0)
+        let engine = ScriptedASREngine(log: log, isMock: false)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                _ = calls.withLock { count in count += 1 }
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { ScriptedCapture(log: log) },
+            warmUpEnabled: { true },
+            quarantine: quarantine
+        )
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { failure in unavailable.append(failure) }
+        quarantine.latch()
+        let expected = ASREngineError.createFailed(ASRRuntimeQuarantine.restartMessage)
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.checkoutWarmEngine(modelURL: warmUpModelURL) { true }
+        }
+
+        #expect(thrown == expected)
+        #expect(unavailable == [expected], "the quarantine refusal surfaces on the unavailable channel")
+        #expect(calls.withLock { count in count } == 0)
+        #expect(log.names.isEmpty)
+        #expect(!controller.resident.checkoutInProgress)
+        #expect(!controller.resident.importLeaseHeld && !controller.resident.hasActiveLease)
+        #expect(controller.runtimeQuarantined)
     }
 }
 

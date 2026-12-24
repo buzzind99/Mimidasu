@@ -22,7 +22,8 @@ extension SessionControllerBeginTests {
                 ASREngineBuild(engine: url == nil ? failing : good)
             },
             makeCapture: { ScriptedCapture(log: failingLog) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         let modelURL = URL(fileURLWithPath: "/tmp/mimidasu-model-less-begin.gguf")
         await controller.warmUpIfNeeded(modelURL: modelURL)

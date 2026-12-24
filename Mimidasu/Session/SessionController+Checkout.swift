@@ -16,8 +16,9 @@ extension SessionController {
 
     /// Claims the owner's warm-up task slot and spawns the background load
     /// without awaiting it. Returns nil when warm-up is disabled, no URL is
-    /// supplied, or the owner refuses the spawn (retired, checkout, begin,
-    /// active lease, or already warmed with no task queued).
+    /// supplied, or the owner refuses the spawn (quarantined runtime, held
+    /// update target, retired, checkout, begin, active lease, or already
+    /// warmed with no task queued).
     @discardableResult
     func scheduleWarmUpIfNeeded(modelURL: URL?) -> Task<Void, Never>? {
         guard warmUpEnabled() else { return nil }
@@ -35,6 +36,7 @@ extension SessionController {
     func checkoutWarmEngine(
         modelURL: URL, shouldContinue: @Sendable () -> Bool
     ) async throws -> ResidentASREngine.CheckoutLoan {
+        try throwIfModelUpdateInFlight()
         do {
             return try await resident.checkoutWarmEngine(
                 modelURL: modelURL,
@@ -65,5 +67,25 @@ extension SessionController {
     /// session under a running decode.
     func latchRetiredWithoutClose() {
         resident.latchRetiredWithoutClose()
+    }
+
+    /// Freezes the updating model's path so warm-up and generic eviction
+    /// leave its warm engine for the settlement operation.
+    func holdUpdateTarget(_ path: String) {
+        resident.holdUpdateTarget(path)
+    }
+
+    /// Releases the update hold and returns the non-target warm-up path that
+    /// was deferred while the hold was active, if any.
+    @discardableResult
+    func releaseUpdateHold() -> String? {
+        resident.releaseUpdateHold()
+    }
+
+    /// Evicts only the engine cached at the updating model's path, joining
+    /// any warm-up chain to completion and reporting whether its close
+    /// drained cleanly.
+    func prepareUpdateEviction(targetPath: String) async -> UpdateEvictionOutcome {
+        await resident.prepareUpdateEviction(targetPath: targetPath)
     }
 }

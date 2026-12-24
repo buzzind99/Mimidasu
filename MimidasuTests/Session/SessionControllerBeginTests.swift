@@ -41,7 +41,8 @@ struct SessionControllerBeginTests {
                 return ASREngineBuild(engine: engine)
             },
             makeCapture: { capture },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
         return SUT(controller: controller, engine: engine, capture: capture, log: log)
     }
@@ -156,5 +157,65 @@ struct SessionControllerBeginTests {
             ],
             "the rollback did not poison the controller: the retry runs the happy path in order"
         )
+    }
+
+    // MARK: - Update gate and quarantine
+
+    @Test("begin refuses while a model update is in flight before claiming the begin slot")
+    func beginRefusesDuringModelUpdate() async {
+        let sut = makeSUT()
+        let failure = ASREngineError.createFailed("Model update in progress")
+        var unavailable: [ASREngineError] = []
+        sut.controller.onEngineUnavailable = { error in unavailable.append(error) }
+        sut.controller.isModelUpdateInFlight = { true }
+        let modelURL = warmUpModelURL
+        let modelID = sessionModelID
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await sut.controller.begin(modelURL: modelURL, modelID: modelID)
+        }
+
+        #expect(thrown == failure)
+        #expect(unavailable == [failure])
+        #expect(!sut.controller.resident.beginInProgress, "the hook refuses before beginClaim")
+        #expect(sut.log.names.isEmpty, "no factory, capture, or engine work starts")
+        #expect(sut.controller.sessionMetadata == nil)
+    }
+
+    @Test("begin refuses with the restart message once the runtime is quarantined")
+    func beginRefusesWhenQuarantined() async {
+        let quarantine = ASRRuntimeQuarantine()
+        let log = CallLog()
+        let engine = ScriptedASREngine(log: log, isMock: false)
+        let capture = ScriptedCapture(log: log)
+        let controller = SessionController(
+            live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
+            makeEngine: { _, _ in
+                log.record("factory")
+                return ASREngineBuild(engine: engine)
+            },
+            makeCapture: { capture },
+            warmUpEnabled: { false },
+            quarantine: quarantine
+        )
+        quarantine.latch()
+        var unavailable: [ASREngineError] = []
+        controller.onEngineUnavailable = { error in unavailable.append(error) }
+        let expected = ASREngineError.createFailed(ASRRuntimeQuarantine.restartMessage)
+        let modelURL = warmUpModelURL
+        let modelID = sessionModelID
+
+        let thrown = await #expect(throws: ASREngineError.self) {
+            _ = try await controller.begin(modelURL: modelURL, modelID: modelID)
+        }
+
+        #expect(thrown == expected)
+        #expect(unavailable == [expected])
+        #expect(controller.runtimeQuarantine === quarantine)
+        #expect(controller.runtimeQuarantined)
+        #expect(!controller.resident.beginInProgress)
+        #expect(log.names.isEmpty, "no capture or engine work starts under quarantine")
+        #expect(!capture.started)
+        #expect(controller.sessionMetadata == nil)
     }
 }

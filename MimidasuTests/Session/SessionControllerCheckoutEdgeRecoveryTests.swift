@@ -15,7 +15,8 @@ extension SessionControllerCheckoutEdgeTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: engine) },
             makeCapture: { ScriptedCapture() },
-            warmUpEnabled: { false }
+            warmUpEnabled: { false },
+            quarantine: ASRRuntimeQuarantine()
         )
     }
 

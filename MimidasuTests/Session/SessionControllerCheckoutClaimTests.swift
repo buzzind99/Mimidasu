@@ -119,7 +119,8 @@ struct SessionControllerCheckoutClaimTests {
                 return ASREngineBuild(engine: crispEngine)
             },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         defer { release.signal() }
         var unavailable: [ASREngineError] = []
@@ -163,7 +164,8 @@ struct SessionControllerCheckoutClaimTests {
             live: LivePartialState(), latency: LatencyState(), translationQueue: TranslationQueue(),
             makeEngine: { _, _ in ASREngineBuild(engine: mock) },
             makeCapture: { ScriptedCapture(log: log) },
-            warmUpEnabled: { true }
+            warmUpEnabled: { true },
+            quarantine: ASRRuntimeQuarantine()
         )
         let gateOpen = Mutex(false)
         defer { gateOpen.withLock { isOpen in isOpen = true } }
